@@ -1,10 +1,9 @@
 use axum::{
     body::Body,
     http::{header, HeaderValue, StatusCode},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use rust_embed::RustEmbed;
-use std::path::Path;
 
 #[derive(RustEmbed)]
 #[folder = "public/"]
@@ -21,27 +20,37 @@ pub async fn static_handler(uri: axum::http::Uri) -> Response {
         let mime = mime_guess::from_path(&path).first_or_octet_stream();
         return Response::builder()
             .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).unwrap())
+            .header(header::CACHE_CONTROL, "no-cache")
+            .header(
+                header::CONTENT_TYPE,
+                HeaderValue::from_str(mime.as_ref()).unwrap(),
+            )
             .body(Body::from(file.data))
             .unwrap();
     }
 
-    // 2. Fallback to local filesystem
-    let local_file = Path::new("public").join(&path);
-    if local_file.exists() && local_file.is_file() {
-        if let Ok(bytes) = tokio::fs::read(&local_file).await {
-            let mime = mime_guess::from_path(&path).first_or_octet_stream();
+    if let Some(index) = EmbeddedAssets::get("index.html") {
+        if path == "api" || path.starts_with("api/") {
             return Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).unwrap())
-                .body(Body::from(bytes))
+                .status(StatusCode::NOT_FOUND)
+                .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+                .body(Body::from(r#"{"error":"API 路径不存在"}"#))
                 .unwrap();
         }
-    }
-    if let Some(index) = EmbeddedAssets::get("index.html") {
+        if std::path::Path::new(&path).extension().is_some() {
+            return Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+                .body(Body::from("404 Not Found"))
+                .unwrap();
+        }
         Response::builder()
             .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
+            .header(header::CACHE_CONTROL, "no-cache")
+            .header(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            )
             .body(Body::from(index.data))
             .unwrap()
     } else {
@@ -49,5 +58,23 @@ pub async fn static_handler(uri: axum::http::Uri) -> Response {
             .status(StatusCode::NOT_FOUND)
             .body(Body::from("404 Not Found"))
             .unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn missing_assets_and_api_paths_do_not_fall_back_to_the_spa() {
+        let missing_asset =
+            static_handler(axum::http::Uri::from_static("/vendor/missing.js")).await;
+        assert_eq!(missing_asset.status(), StatusCode::NOT_FOUND);
+
+        let missing_api = static_handler(axum::http::Uri::from_static("/api")).await;
+        assert_eq!(missing_api.status(), StatusCode::NOT_FOUND);
+
+        let spa_route = static_handler(axum::http::Uri::from_static("/settings")).await;
+        assert_eq!(spa_route.status(), StatusCode::OK);
     }
 }

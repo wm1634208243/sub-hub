@@ -14,7 +14,13 @@ pub struct ProxyNode {
     pub password: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cipher: Option<String>,
-    #[serde(default, rename = "alterId", alias = "alter_id", alias = "alterId", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "alterId",
+        alias = "alter_id",
+        alias = "alterId",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub alter_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
@@ -28,19 +34,61 @@ pub struct ProxyNode {
     pub sni: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpn: Option<Vec<String>>,
-    #[serde(default, rename = "skip-cert-verify", alias = "skip_cert_verify", alias = "skipCertVerify", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "skip-cert-verify",
+        alias = "skip_cert_verify",
+        alias = "skipCertVerify",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub skip_cert_verify: Option<bool>,
-    #[serde(default, rename = "client-fingerprint", alias = "client_fingerprint", alias = "clientFingerprint", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "client-fingerprint",
+        alias = "client_fingerprint",
+        alias = "clientFingerprint",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub client_fingerprint: Option<String>,
-    #[serde(default, rename = "ws-opts", alias = "ws_opts", alias = "wsOpts", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "ws-opts",
+        alias = "ws_opts",
+        alias = "wsOpts",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub ws_opts: Option<serde_json::Value>,
-    #[serde(default, rename = "grpc-opts", alias = "grpc_opts", alias = "grpcOpts", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "grpc-opts",
+        alias = "grpc_opts",
+        alias = "grpcOpts",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub grpc_opts: Option<serde_json::Value>,
-    #[serde(default, rename = "reality-opts", alias = "reality_opts", alias = "realityOpts", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "reality-opts",
+        alias = "reality_opts",
+        alias = "realityOpts",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub reality_opts: Option<serde_json::Value>,
-    #[serde(default, rename = "h2-opts", alias = "h2_opts", alias = "h2Opts", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "h2-opts",
+        alias = "h2_opts",
+        alias = "h2Opts",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub h2_opts: Option<serde_json::Value>,
-    #[serde(default, rename = "http-opts", alias = "http_opts", alias = "httpOpts", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "http-opts",
+        alias = "http_opts",
+        alias = "httpOpts",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub http_opts: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<String>,

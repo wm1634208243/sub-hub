@@ -1,0 +1,21 @@
+{
+  "name": "subhub-web-tests",
+  "private": true,
+  "version": "2.6.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:web": "node scripts/build-web.mjs",
+    "check:web": "node scripts/build-web.mjs --check",
+    "test:ui": "npm run build:web && cargo build --locked && playwright test",
+    "test:ui:install": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.1",
+    "@vue/compiler-dom": "3.5.21",
+    "codemirror": "5.65.16",
+    "tailwindcss": "3.4.17",
+    "vue": "3.5.21"
+  }
+}

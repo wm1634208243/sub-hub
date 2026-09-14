@@ -1,14 +1,29 @@
-version: '3.8'
-
 services:
-  rule-hub:
+  subhub:
     build: .
-    container_name: clash-rule-hub
-    restart: always
+    container_name: subhub
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${SUBHUB_PORT:-3000}:3000"
+    command: ["--host", "0.0.0.0", "--port", "3000", "--trust-proxy", "--config-dir", "/app/config"]
     volumes:
-      - ./data:/app/data
+      - subhub-config:/app/config
     environment:
-      - PORT=3000
-      - NODE_ENV=production
+      SUBHUB_ADMIN_PASSWORD: "${SUBHUB_ADMIN_PASSWORD:?set SUBHUB_ADMIN_PASSWORD in .env}"
+      SUBHUB_ALLOW_REGISTRATION: "${SUBHUB_ALLOW_REGISTRATION:-false}"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:3000/readyz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  subhub-config:

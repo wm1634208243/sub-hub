@@ -1,0 +1,663 @@
+        <!-- ========================================== -->
+        <!-- Tab 1: GUI 规则可视化模式 -->
+        <!-- ========================================== -->
+        <div v-show="activeTab === 'gui'" class="space-y-5">
+
+          <!-- 云端模式：纯规则分流与 JS 覆写直链横幅 (仅用规则分流场景) -->
+          <div v-if="storageMode === 'cloud' && !currentUser.isGuest" class="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/40 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-purple-500/10 border border-purple-500/25 flex items-center justify-center text-purple-400 shrink-0 text-base">
+                  ⚡
+                </div>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-white">纯规则分流 / 预处理覆写脚本链接 (Rules & Script Override)</span>
+                    <span class="text-[10px] bg-purple-500/15 text-purple-300 px-2 py-0.5 rounded-full border border-purple-500/30 font-medium">Clash Verge Rev / Mihomo / CFW</span>
+                  </div>
+                  <p class="text-xs text-slate-400 mt-0.5">
+                    不想更换原有机场订阅？直接将此链接填入客户端「扩展脚本 / Script」，即可无侵入注入当前配置的全部策略组、DNS 与分流规则。
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 链接展示与一键复制 -->
+            <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div class="min-w-0 flex-1 font-mono text-xs text-purple-300 truncate select-all">
+                {{ rulesJsUrl }}
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button
+                  @click="copyRulesJsUrl"
+                  class="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-purple-500/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
+                  <span>复制规则脚本直链</span>
+                </button>
+                <button
+                  @click="activeTab = 'clients'"
+                  class="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 rounded-xl text-xs transition-colors cursor-pointer"
+                >
+                  客户端配置指南 →
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 浏览器本地模式：配置仅在浏览器持久化，服务端瞬时处理 -->
+          <div v-else class="bg-gradient-to-r from-purple-950/40 via-slate-900 to-slate-900 border border-purple-500/30 rounded-3xl p-5 shadow-xl space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-500/30 flex items-center justify-center text-purple-300 shrink-0 text-base">
+                  🛡️
+                </div>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-white">浏览器本地规则工作台</span>
+                    <span class="text-[10px] bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded-full border border-purple-500/30 font-medium">配置仅在浏览器持久化</span>
+                  </div>
+                  <p class="text-xs text-slate-400 mt-0.5">
+                    当前配置只在本浏览器持久化。生成文件时配置会临时提交到当前 SubHub 服务端处理，但不会写入用户配置文件；本地模式不提供订阅直链。
+                  </p>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2 shrink-0">
+                <button
+                  @click="downloadLocalCompiled('js')"
+                  :disabled="!!compilingLocalTarget"
+                  class="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-purple-500/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                  <span>📥 下载 JS 覆写脚本</span>
+                </button>
+                <button
+                  @click="activeTab = 'clients'"
+                  class="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 rounded-xl text-xs transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  📥 导出各客户端配置 →
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 模式说明与全局策略 -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <label class="text-xs text-slate-400 block mb-1.5 font-medium">未匹配流量兜底策略 (Fallback)</label>
+              <select v-model="config.fallbackRule" @change="markDirty" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500">
+                <option value="DIRECT">🌟 MATCH, DIRECT (直连兜底)</option>
+                <option value="PROXY">⚠️ MATCH, Proxy (代理兜底)</option>
+              </select>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+              <div>
+                <div class="text-sm font-semibold text-white">中国域名库 (GEOSITE, cn)</div>
+                <div class="text-xs text-slate-400 mt-0.5">自动直连国内主流网站与服务</div>
+              </div>
+              <input type="checkbox" v-model="config.enableGeoSiteCn" @change="markDirty" class="w-5 h-5 accent-cyan-500 rounded cursor-pointer">
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+              <div>
+                <div class="text-sm font-semibold text-white">中国 IP 库 (GEOIP, CN)</div>
+                <div class="text-xs text-slate-400 mt-0.5">自动直连大陆物理机房 IP 列表</div>
+              </div>
+              <input type="checkbox" v-model="config.enableGeoIpCn" @change="markDirty" class="w-5 h-5 accent-cyan-500 rounded cursor-pointer">
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+              <div>
+                <div class="text-sm font-semibold text-white flex items-center gap-1.5">
+                  <span>Loyalsoldier 规则库</span>
+                  <span class="text-[10px] bg-emerald-500/10 text-emerald-400 px-1.5 py-0.2 rounded font-normal">极速 CDN</span>
+                </div>
+                <div class="text-xs text-slate-400 mt-0.5">GFW、代理、直连、广告完整规则库</div>
+              </div>
+              <input type="checkbox" v-model="config.enableLoyalsoldier" @change="markDirty" class="w-5 h-5 accent-cyan-500 rounded cursor-pointer">
+            </div>
+          </div>
+
+          <!-- 目标客户端平台与自适应分流 -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
+              <div class="flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 shrink-0 text-lg">
+                  📱
+                </div>
+                <div>
+                  <h3 class="text-sm font-bold text-white leading-normal">目标客户端平台与多端自适应分流</h3>
+                  <p class="text-xs text-slate-400 mt-0.5 leading-normal">支持多选/单选目标平台；移动端（iOS/Android）将自动过滤不支持的 PROCESS-NAME 进程规则</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 shrink-0">
+                <input type="checkbox" id="autoPlatform" v-model="config.enableAutoPlatformDetect" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+                <label for="autoPlatform" class="text-xs text-slate-300 font-medium cursor-pointer">根据请求 UA 自动适配</label>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <label class="flex items-center gap-2.5 bg-slate-950 p-3 rounded-xl border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
+                <input type="checkbox" value="macos" v-model="config.targetPlatforms" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded">
+                <span class="text-xs font-semibold text-white">🍎 macOS</span>
+              </label>
+              <label class="flex items-center gap-2.5 bg-slate-950 p-3 rounded-xl border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
+                <input type="checkbox" value="windows" v-model="config.targetPlatforms" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded">
+                <span class="text-xs font-semibold text-white">🪟 Windows</span>
+              </label>
+              <label class="flex items-center gap-2.5 bg-slate-950 p-3 rounded-xl border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
+                <input type="checkbox" value="ios" v-model="config.targetPlatforms" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded">
+                <span class="text-xs font-semibold text-white">📱 iOS / Stash</span>
+              </label>
+              <label class="flex items-center gap-2.5 bg-slate-950 p-3 rounded-xl border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors">
+                <input type="checkbox" value="android" v-model="config.targetPlatforms" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded">
+                <span class="text-xs font-semibold text-white">🤖 Android</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 🎯 场景化专属分流策略组 (NEW!) -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+            <div class="flex items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
+              <div class="flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-2xl bg-purple-500/10 border border-purple-500/25 flex items-center justify-center text-purple-400 shrink-0 text-lg">
+                  🎯
+                </div>
+                <div>
+                  <h3 class="text-sm font-bold text-white leading-normal">场景化专属分流策略组 (AI / 流媒体 / Telegram / 游戏等)</h3>
+                  <p class="text-xs text-slate-400 mt-0.5 leading-normal">为常用应用场景生成独立策略组，支持在客户端内对不同业务单独指定节点或自动优选</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <!-- 1. AI 专线 -->
+              <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <span>🤖 AI 专线</span>
+                    <span class="text-[10px] bg-cyan-500/10 text-cyan-400 px-1.5 py-0.2 rounded font-normal">ChatGPT / Claude</span>
+                  </div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">OpenAI, Claude, Gemini, Copilot</div>
+                </div>
+                <input type="checkbox" v-model="config.enableAiGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+              </div>
+
+              <!-- 2. 国际流媒体 -->
+              <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <span>🎬 国际流媒体</span>
+                    <span class="text-[10px] bg-rose-500/10 text-rose-400 px-1.5 py-0.2 rounded font-normal">YouTube / Netflix</span>
+                  </div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">YouTube, Netflix, Disney+, Spotify</div>
+                </div>
+                <input type="checkbox" v-model="config.enableMediaGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+              </div>
+
+              <!-- 3. Telegram -->
+              <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <span>📲 Telegram 消息</span>
+                    <span class="text-[10px] bg-blue-500/10 text-blue-400 px-1.5 py-0.2 rounded font-normal">官方专用段</span>
+                  </div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">Telegram 域名与官方专用 IP 段</div>
+                </div>
+                <input type="checkbox" v-model="config.enableTelegramGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+              </div>
+
+              <!-- 4. 游戏平台 -->
+              <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <span>🎮 游戏平台</span>
+                    <span class="text-[10px] bg-emerald-500/10 text-emerald-400 px-1.5 py-0.2 rounded font-normal">Steam / Epic</span>
+                  </div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">Steam, Epic, EA, Riot, PSN (默认直连)</div>
+                </div>
+                <input type="checkbox" v-model="config.enableGameGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+              </div>
+
+              <!-- 5. Apple / 微软 -->
+              <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <span>🍎 Apple / 微软</span>
+                    <span class="text-[10px] bg-purple-500/10 text-purple-400 px-1.5 py-0.2 rounded font-normal">App Store / 更新</span>
+                  </div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">Apple, iCloud, Windows Update, GitHub</div>
+                </div>
+                <input type="checkbox" v-model="config.enableAppleGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+              </div>
+
+              <!-- 6. 广告与隐私拦截 -->
+              <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <span>🛑 广告拦截</span>
+                    <span class="text-[10px] bg-amber-500/10 text-amber-400 px-1.5 py-0.2 rounded font-normal">REJECT 阻断</span>
+                  </div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">国内外常见广告与数据遥测</div>
+                </div>
+                <input type="checkbox" v-model="config.enableAdBlock" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+              </div>
+            </div>
+          </div>
+
+          <!-- 核心加速与调优折叠卡片 -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+            <div class="flex items-center justify-between cursor-pointer" @click="showCoreConfig = !showCoreConfig">
+              <div class="flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 shrink-0 text-lg">
+                  ⚡
+                </div>
+                <div>
+                  <h3 class="text-sm font-bold text-white leading-normal">Mihomo / Clash 内核调优与网络加速</h3>
+                  <p class="text-xs text-slate-400 mt-0.5 leading-normal">Sniffer 域名嗅探、TCP 并发握手、IP 规则 no-resolve 与策略组智能匹配</p>
+                </div>
+              </div>
+              <button class="text-xs text-slate-400 hover:text-white flex items-center gap-1 shrink-0">
+                <span>{{ showCoreConfig ? '收起' : '展开设置' }}</span>
+                <svg class="w-4 h-4 transform transition-transform" :class="showCoreConfig ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+              </button>
+            </div>
+
+            <div v-show="showCoreConfig" class="mt-4 pt-4 border-t border-slate-800/80 space-y-4">
+              <!-- 自定义策略组名与 Sniffer -->
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                  <label class="text-xs font-semibold text-slate-300 block mb-1">主代理策略组名称 (Proxy Group)</label>
+                  <input
+                    v-model="config.customProxyGroupName"
+                    @input="markDirty"
+                    placeholder="留空则自动智能识别（如 节点选择/PROXY/🚀 等）"
+                    class="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono"
+                  />
+                  <p class="text-[11px] text-slate-500 mt-1">如留空，系统将优先自动匹配“节点选择 / 手动选择 / PROXY”等策略组名称。</p>
+                </div>
+
+                <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div class="text-xs font-semibold text-white">开启域名嗅探 (Sniffer)</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">自动嗅探 TLS/HTTP 流量真实 SNI 域名，精准分流直连 IP</div>
+                  </div>
+                  <input type="checkbox" v-model="config.enableSniffer" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+                </div>
+              </div>
+
+              <!-- 4个加速调优开关 -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div class="text-xs font-semibold text-white">TCP 并发握手</div>
+                    <div class="text-[10px] text-slate-400">tcp-concurrent 降低延迟</div>
+                  </div>
+                  <input type="checkbox" v-model="config.enableTcpConcurrent" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+                </div>
+
+                <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div class="text-xs font-semibold text-white">IP no-resolve</div>
+                    <div class="text-[10px] text-slate-400">避免域名触发逆向 DNS</div>
+                  </div>
+                  <input type="checkbox" v-model="config.enableNoResolve" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+                </div>
+
+                <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div class="text-xs font-semibold text-white">统一 RTT 测速</div>
+                    <div class="text-[10px] text-slate-400">unified-delay 真实延迟</div>
+                  </div>
+                  <input type="checkbox" v-model="config.enableUnifiedDelay" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+                </div>
+
+                <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div class="text-xs font-semibold text-white">严格进程匹配</div>
+                    <div class="text-[10px] text-slate-400">strict 模式防进程逃逸</div>
+                  </div>
+                  <input type="checkbox" v-model="config.enableProcessStrict" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- DNS 配置折叠卡片 -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+            <div class="flex items-center justify-between cursor-pointer" @click="showDnsConfig = !showDnsConfig">
+              <div class="flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 shrink-0 text-lg">
+                  🌐
+                </div>
+                <div>
+                  <h3 class="text-sm font-bold text-white leading-normal">上游 DNS 高级配置</h3>
+                  <p class="text-xs text-slate-400 mt-0.5 leading-normal">国内常规 DNS 与境外加密 DoH 节点设置</p>
+                </div>
+              </div>
+              <button class="text-xs text-slate-400 hover:text-white flex items-center gap-1 shrink-0">
+                <span>{{ showDnsConfig ? '收起' : '展开编辑' }}</span>
+                <svg class="w-4 h-4 transform transition-transform" :class="showDnsConfig ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+              </button>
+            </div>
+
+            <div v-show="showDnsConfig" class="mt-4 pt-4 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <rule-section-card
+                title="国内 DNS (nameserver)"
+                placeholder="输入 DNS 如 223.5.5.5 / 119.29.29.29"
+                :items="config.nameservers"
+                rule-type="general"
+                badge-color="bg-cyan-500/10 text-cyan-300 border-cyan-500/20"
+                @change="markDirty"
+              />
+              <rule-section-card
+                title="境外加密 DNS (fallback)"
+                placeholder="输入 DoH/DNS 如 https://1.1.1.1/dns-query"
+                :items="config.fallbackDns"
+                rule-type="general"
+                badge-color="bg-blue-500/10 text-blue-300 border-blue-500/20"
+                @change="markDirty"
+              />
+            </div>
+          </div>
+
+          <!-- ==================================================== -->
+          <!-- 核心规则网格 (带分类 Sub-Tab 切换) -->
+          <!-- ==================================================== -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+            <!-- 强制代理 (Force Proxy) -->
+            <div class="bg-slate-900 border border-rose-500/25 rounded-2xl p-5 shadow-xl flex flex-col">
+              <div class="flex items-center justify-between mb-3.5 pb-3 border-b border-slate-800">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse"></span>
+                  <h2 class="text-base font-bold text-white">强制走代理 (Force Proxy)</h2>
+                </div>
+                <span class="text-xs bg-rose-500/10 text-rose-400 px-2.5 py-0.5 rounded-full font-mono border border-rose-500/20">
+                  共 {{ (config.proxyDomains || []).length + (config.proxyKeywords || []).length + (config.proxyIps || []).length + (config.proxyProcesses || []).length }} 条
+                </span>
+              </div>
+
+              <!-- 代理规则分类切换 Tab 胶囊 -->
+              <div class="grid grid-cols-4 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 mb-4 text-xs font-medium">
+                <button
+                  @click="proxyTab = 'domain'"
+                  :class="proxyTab === 'domain' ? 'bg-rose-500 text-slate-950 font-bold shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="py-1.5 rounded-lg transition-all text-center flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span>🌐 域名</span>
+                  <span class="text-[10px] font-mono opacity-80">({{ (config.proxyDomains || []).length }})</span>
+                </button>
+                <button
+                  @click="proxyTab = 'keyword'"
+                  :class="proxyTab === 'keyword' ? 'bg-rose-500 text-slate-950 font-bold shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="py-1.5 rounded-lg transition-all text-center flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span>🔍 关键词</span>
+                  <span class="text-[10px] font-mono opacity-80">({{ (config.proxyKeywords || []).length }})</span>
+                </button>
+                <button
+                  @click="proxyTab = 'ip'"
+                  :class="proxyTab === 'ip' ? 'bg-rose-500 text-slate-950 font-bold shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="py-1.5 rounded-lg transition-all text-center flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span>🔢 IP段</span>
+                  <span class="text-[10px] font-mono opacity-80">({{ (config.proxyIps || []).length }})</span>
+                </button>
+                <button
+                  @click="proxyTab = 'process'"
+                  :class="proxyTab === 'process' ? 'bg-rose-500 text-slate-950 font-bold shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="py-1.5 rounded-lg transition-all text-center flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span>💻 进程名</span>
+                  <span class="text-[10px] font-mono opacity-80">({{ (config.proxyProcesses || []).length }})</span>
+                </button>
+              </div>
+
+              <!-- 代理域名 -->
+              <div v-show="proxyTab === 'domain'">
+                <rule-section-card
+                  title="代理域名后缀 (DOMAIN-SUFFIX)"
+                  placeholder="输入域名如 google.com，支持多行/批量粘贴"
+                  :items="config.proxyDomains"
+                  rule-type="domain"
+                  badge-color="bg-rose-500/10 text-rose-300 border-rose-500/20 hover:border-rose-500/40"
+                  @change="markDirty"
+                />
+              </div>
+
+              <!-- 代理关键词 -->
+              <div v-show="proxyTab === 'keyword'">
+                <rule-section-card
+                  title="代理关键词 (DOMAIN-KEYWORD)"
+                  placeholder="输入关键词如 speedtest / openai / walkai"
+                  :items="config.proxyKeywords"
+                  rule-type="keyword"
+                  badge-color="bg-pink-500/10 text-pink-300 border-pink-500/20"
+                  @change="markDirty"
+                />
+              </div>
+
+              <!-- 代理 IP -->
+              <div v-show="proxyTab === 'ip'">
+                <rule-section-card
+                  title="代理 IP 段 (IP-CIDR)"
+                  placeholder="输入 IP 如 152.53.83.157/32"
+                  :items="config.proxyIps"
+                  rule-type="ip"
+                  badge-color="bg-amber-500/10 text-amber-300 border-amber-500/20"
+                  @change="markDirty"
+                />
+              </div>
+
+              <!-- 代理进程 -->
+              <div v-show="proxyTab === 'process'">
+                <rule-section-card
+                  title="代理程序进程名 (PROCESS-NAME - 强制代理应用)"
+                  placeholder="输入进程名如 Antigravity / Kiro.exe，支持多行批量粘贴"
+                  :items="config.proxyProcesses"
+                  rule-type="process"
+                  badge-color="bg-purple-500/10 text-purple-300 border-purple-500/20"
+                  @change="markDirty"
+                />
+              </div>
+            </div>
+
+            <!-- 强制直连 (Force Direct) -->
+            <div class="bg-slate-900 border border-emerald-500/25 rounded-2xl p-5 shadow-xl flex flex-col">
+              <div class="flex items-center justify-between mb-3.5 pb-3 border-b border-slate-800">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <h2 class="text-base font-bold text-white">强制走直连 (Force Direct)</h2>
+                </div>
+                <span class="text-xs bg-emerald-500/10 text-emerald-400 px-2.5 py-0.5 rounded-full font-mono border border-emerald-500/20">
+                  共 {{ (config.directDomains || []).length + (config.directKeywords || []).length + (config.directIps || []).length + (config.directProcesses || []).length }} 条
+                </span>
+              </div>
+
+              <!-- 直连规则分类切换 Tab 胶囊 -->
+              <div class="grid grid-cols-4 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 mb-4 text-xs font-medium">
+                <button
+                  @click="directTab = 'domain'"
+                  :class="directTab === 'domain' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="py-1.5 rounded-lg transition-all text-center flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span>🌐 域名</span>
+                  <span class="text-[10px] font-mono opacity-80">({{ (config.directDomains || []).length }})</span>
+                </button>
+                <button
+                  @click="directTab = 'keyword'"
+                  :class="directTab === 'keyword' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="py-1.5 rounded-lg transition-all text-center flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span>🔍 关键词</span>
+                  <span class="text-[10px] font-mono opacity-80">({{ (config.directKeywords || []).length }})</span>
+                </button>
+                <button
+                  @click="directTab = 'ip'"
+                  :class="directTab === 'ip' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="py-1.5 rounded-lg transition-all text-center flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span>🔢 IP段</span>
+                  <span class="text-[10px] font-mono opacity-80">({{ (config.directIps || []).length }})</span>
+                </button>
+                <button
+                  @click="directTab = 'process'"
+                  :class="directTab === 'process' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="py-1.5 rounded-lg transition-all text-center flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span>💻 进程名</span>
+                  <span class="text-[10px] font-mono opacity-80">({{ (config.directProcesses || []).length }})</span>
+                </button>
+              </div>
+
+              <!-- 直连域名 -->
+              <div v-show="directTab === 'domain'">
+                <rule-section-card
+                  title="直连域名后缀 (DOMAIN-SUFFIX)"
+                  placeholder="输入域名如 mi.com / gitee.com，支持多行粘贴"
+                  :items="config.directDomains"
+                  rule-type="domain"
+                  badge-color="bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
+                  @change="markDirty"
+                />
+              </div>
+
+              <!-- 直连关键词 -->
+              <div v-show="directTab === 'keyword'">
+                <rule-section-card
+                  title="直连关键词 (DOMAIN-KEYWORD)"
+                  placeholder="输入关键词如 bilivideo / 123pan / wps"
+                  :items="config.directKeywords"
+                  rule-type="keyword"
+                  badge-color="bg-teal-500/10 text-teal-300 border-teal-500/20"
+                  @change="markDirty"
+                />
+              </div>
+
+              <!-- 直连 IP -->
+              <div v-show="directTab === 'ip'">
+                <rule-section-card
+                  title="直连 IP 段 (IP-CIDR)"
+                  placeholder="输入直连 IP 如 156.238.228.226/32"
+                  :items="config.directIps"
+                  rule-type="ip"
+                  badge-color="bg-blue-500/10 text-blue-300 border-blue-500/20"
+                  @change="markDirty"
+                />
+              </div>
+
+              <!-- 直连进程 -->
+              <div v-show="directTab === 'process'">
+                <rule-section-card
+                  title="直连程序进程名 (PROCESS-NAME - 强制直连应用)"
+                  placeholder="输入进程名如 WeChat / QQ / wpsoffice，支持多行批量粘贴"
+                  :items="config.directProcesses"
+                  rule-type="process"
+                  badge-color="bg-cyan-500/10 text-cyan-300 border-cyan-500/20"
+                  @change="markDirty"
+                />
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Fake-IP 过滤名单 -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+            <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
+              <div>
+                <h3 class="text-sm font-bold text-white">Fake-IP 排除名单 (本地直连解析真实 IP 防风控)</h3>
+                <p class="text-xs text-slate-400 mt-0.5">这些域名跳过 Fake-IP 模式，防止阿里/极验/微信/网易等登录风控校验报错</p>
+              </div>
+              <span class="text-xs bg-slate-800 text-slate-300 px-2.5 py-0.5 rounded-full font-mono">
+                {{ (config.fakeIpFilter || []).length }} 条
+              </span>
+            </div>
+            <rule-section-card
+              title=""
+              placeholder="输入如 +.mi.com / +.bilibili.com，支持多行粘贴"
+              :items="config.fakeIpFilter"
+              rule-type="general"
+              badge-color="bg-slate-800 text-slate-200 border-slate-700"
+              @change="markDirty"
+            />
+          </div>
+
+        </div>
+
+        <!-- ========================================== -->
+        <!-- Tab 2: 纯 JS 代码编辑器 -->
+        <!-- ========================================== -->
+        <div v-show="activeTab === 'editor'" class="space-y-4">
+          <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4.5">
+            <div>
+              <div class="text-sm font-semibold text-white flex items-center gap-2">
+                <span>运行模式切换</span>
+                <span class="text-xs font-normal text-slate-400">(自由选择编译机制)</span>
+              </div>
+              <p class="text-xs text-slate-400 mt-1">
+                {{ config.mode === 'gui' ? '当前为【GUI 模板自动编译模式】，编辑器只读呈现编译后 JS' : '当前为【全自由纯 JS 模式】，系统将直接分发你在下方编写的代码' }}
+              </p>
+            </div>
+            <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+              <button
+                @click="switchMode('gui')"
+                :class="config.mode === 'gui' ? 'bg-cyan-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
+                class="px-3.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+              >
+                GUI 模板编译
+              </button>
+              <button
+                @click="switchMode('custom')"
+                :class="config.mode === 'custom' ? 'bg-cyan-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
+                class="px-3.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer"
+              >
+                自由纯 JS 脚本
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4.5 shadow-xl">
+            <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+              <span class="text-xs text-slate-400 font-mono">main(config, profileName) 代码预览与编辑</span>
+              <div class="flex items-center gap-2">
+                <button
+                  v-if="storageMode === 'cloud' && !currentUser.isGuest"
+                  @click="copyRulesJsUrl"
+                  class="text-xs text-purple-300 hover:text-white bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all font-semibold cursor-pointer"
+                  title="复制直接可供客户端引入的 JS 规则脚本 URL 链接"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+                  <span>⚡ 复制 JS 脚本直链</span>
+                </button>
+                <button
+                  v-else
+                  @click="downloadLocalCompiled('js')"
+                  class="text-xs text-purple-300 hover:text-white bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all font-semibold cursor-pointer"
+                  title="下载当前本地 JS 覆写脚本文件"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                  <span>📥 下载 JS 脚本文件</span>
+                </button>
+                <button
+                  @click="parseCurrentEditorToGui"
+                  class="text-xs text-cyan-400 hover:text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all font-semibold cursor-pointer"
+                  title="将当前编辑器里的 JS 脚本逆向解析并映射到 GUI 可视化模式"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
+                  <span>📥 智能解析当前代码到 GUI</span>
+                </button>
+                <button
+                  @click="copyCode"
+                  class="text-xs text-slate-300 hover:text-white flex items-center gap-1 bg-slate-950 px-3 py-1.5 rounded-lg border border-slate-800 transition-colors cursor-pointer"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 002-2h2a2 2 0 002-2m0 0h2a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
+                  <span>复制代码</span>
+                </button>
+              </div>
+            </div>
+            <div id="code-editor-container" class="rounded-xl overflow-hidden border border-slate-800"></div>
+          </div>
+        </div>

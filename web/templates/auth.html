@@ -1,0 +1,206 @@
+    <!-- 登录 / 注册界面 -->
+    <div v-if="!isLoggedIn" class="flex-1 flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-3xl p-8 max-w-md w-full shadow-2xl relative overflow-hidden">
+        <div class="absolute -top-24 -right-24 w-48 h-48 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="absolute -bottom-24 -left-24 w-48 h-48 bg-blue-600/10 rounded-full blur-3xl pointer-events-none"></div>
+
+        <div class="flex items-center gap-3.5 mb-6">
+          <div class="w-12 h-12 bg-gradient-to-tr from-cyan-500 to-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-cyan-500/25">
+            <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+          </div>
+          <div>
+            <h1 class="text-xl font-bold text-white tracking-wide">Clash Sub Hub</h1>
+            <p class="text-xs text-slate-400">多订阅聚合 · 配额状态展示 · 规则覆写中台</p>
+          </div>
+        </div>
+
+        <!-- 登录 / 注册 切换选项卡 -->
+        <div v-if="systemSettings.allowRegistration" class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
+          <button
+            type="button"
+            @click="switchAuthMode('login')"
+            :class="authMode === 'login' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
+            class="flex-1 py-1.5 text-xs rounded-lg transition-all cursor-pointer text-center"
+          >
+            用户登录
+          </button>
+          <button
+            type="button"
+            @click="switchAuthMode('register')"
+            :class="authMode === 'register' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
+            class="flex-1 py-1.5 text-xs rounded-lg transition-all cursor-pointer text-center"
+          >
+            注册新账号
+          </button>
+        </div>
+
+        <!-- 登录表单 -->
+        <form v-if="authMode === 'login'" @submit.prevent="login" class="space-y-4">
+          <div>
+            <label for="login-username" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">用户名</label>
+            <input
+              id="login-username"
+              name="username"
+              autocomplete="username"
+              v-model="usernameInput"
+              type="text"
+              placeholder="请输入用户名"
+              maxlength="64"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors"
+              autofocus
+              required
+            />
+          </div>
+          <div>
+            <label for="login-password" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">密码</label>
+            <div class="relative">
+              <input
+                id="login-password"
+                name="password"
+                autocomplete="current-password"
+                v-model="passwordInput"
+                :type="showLoginPassword ? 'text' : 'password'"
+                placeholder="请输入密码"
+                maxlength="72"
+                class="w-full bg-slate-950 border border-slate-800 rounded-xl pl-4 pr-11 py-3 text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors"
+                required
+              />
+              <button
+                type="button"
+                @click="showLoginPassword = !showLoginPassword"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 transition-colors p-1 cursor-pointer"
+                :title="showLoginPassword ? '隐藏密码' : '显示密码'"
+              >
+                <svg v-if="!showLoginPassword" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18"/></svg>
+              </button>
+            </div>
+          </div>
+          <button
+            type="submit"
+            :disabled="loading"
+            class="w-full mt-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-50 text-white font-medium py-3 rounded-xl transition-all shadow-lg shadow-cyan-500/25 flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span v-if="loading">登录中...</span>
+            <span v-else>立即登录</span>
+          </button>
+        </form>
+
+        <!-- 注册表单 -->
+        <form v-else @submit.prevent="register" class="space-y-4">
+          <div>
+            <label for="register-username" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置用户名</label>
+            <input
+              id="register-username"
+              name="username"
+              autocomplete="username"
+              v-model="usernameInput"
+              type="text"
+              placeholder="3-64 位 ASCII 字母、数字或 _-.@"
+              minlength="3"
+              maxlength="64"
+              pattern="[A-Za-z0-9_@.-]+"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors"
+              autofocus
+              required
+            />
+          </div>
+          <div>
+            <label for="register-password" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置密码</label>
+            <div class="relative">
+              <input
+                id="register-password"
+                name="password"
+                autocomplete="new-password"
+                v-model="passwordInput"
+                :type="showRegisterPassword ? 'text' : 'password'"
+                placeholder="至少 12 位字符"
+                maxlength="72"
+                class="w-full bg-slate-950 border border-slate-800 rounded-xl pl-4 pr-11 py-3 text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors"
+                required
+              />
+              <button
+                type="button"
+                @click="showRegisterPassword = !showRegisterPassword"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 transition-colors p-1 cursor-pointer"
+                :title="showRegisterPassword ? '隐藏密码' : '显示密码'"
+              >
+                <svg v-if="!showRegisterPassword" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18"/></svg>
+              </button>
+            </div>
+          </div>
+          <div>
+            <label for="register-password-confirm" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">确认密码</label>
+            <div class="relative">
+              <input
+                id="register-password-confirm"
+                name="password-confirm"
+                autocomplete="new-password"
+                v-model="registerPasswordConfirm"
+                :type="showRegisterConfirmPassword ? 'text' : 'password'"
+                placeholder="再次输入密码确认"
+                maxlength="72"
+                class="w-full bg-slate-950 border border-slate-800 rounded-xl pl-4 pr-11 py-3 text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors"
+                required
+              />
+              <button
+                type="button"
+                @click="showRegisterConfirmPassword = !showRegisterConfirmPassword"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 transition-colors p-1 cursor-pointer"
+                :title="showRegisterConfirmPassword ? '隐藏密码' : '显示密码'"
+              >
+                <svg v-if="!showRegisterConfirmPassword" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18"/></svg>
+              </button>
+            </div>
+          </div>
+          <p class="text-[11px] text-slate-500">💡 注册后默认获得个人规则与独立订阅管理权限；管理员可在后台随时调整权限。</p>
+          <button
+            type="submit"
+            :disabled="loading"
+            class="w-full mt-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 disabled:opacity-50 text-white font-medium py-3 rounded-xl transition-all shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span v-if="loading">注册中...</span>
+            <span v-else>立即注册并开始使用</span>
+          </button>
+        </form>
+
+        <!-- 分隔线与免登录浏览器本地工作台入口 -->
+        <div class="relative my-5">
+          <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-800"></div></div>
+          <div class="relative flex justify-center text-[11px]"><span class="bg-slate-900 px-3 text-slate-500 font-medium">或者 免登录直接使用</span></div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            @click="enterGuestOfflineMode(); activeTab = 'converter';"
+            class="bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/30 hover:border-cyan-500/60 font-semibold py-2.5 px-3 rounded-xl transition-all shadow-lg shadow-cyan-500/10 flex items-center justify-center gap-1.5 cursor-pointer text-xs group"
+          >
+            <span class="text-base group-hover:scale-110 transition-transform">🔄</span>
+            <span>通用订阅转换</span>
+          </button>
+
+          <button
+            type="button"
+            @click="enterGuestOfflineMode(); activeTab = 'subs';"
+            class="bg-slate-950 hover:bg-slate-800 text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/60 font-semibold py-2.5 px-3 rounded-xl transition-all shadow-lg shadow-emerald-500/10 flex items-center justify-center gap-1.5 cursor-pointer text-xs group"
+          >
+            <span class="text-base group-hover:scale-110 transition-transform">🛡️</span>
+            <span>浏览器本地工作台</span>
+          </button>
+        </div>
+        <p class="text-[10px] text-slate-500 text-center mt-2">无需注册账号 · 随开随转 · 不写入账号配置</p>
+
+        <div class="flex items-center justify-center mt-4 pt-3 border-t border-slate-850">
+          <button
+            type="button"
+            @click="showBoundaryModal = true"
+            class="text-[11px] text-cyan-400 hover:text-cyan-300 transition-colors flex items-center gap-1 cursor-pointer font-medium"
+          >
+            <span>⚖️ 浏览器本地模式 vs 账号云端模式 功能边界对照表</span>
+          </button>
+        </div>
+      </div>
+    </div>

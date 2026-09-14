@@ -1,0 +1,895 @@
+        <!-- ========================================== -->
+        <!-- Tab 3: 多端客户端接入配置 & 安全设置 -->
+        <!-- ========================================== -->
+        <div v-show="activeTab === 'clients'" class="space-y-6">
+
+          <!-- 顶部：全局订阅 Token (云端模式) 或 离线模式提示 (本地模式) -->
+          <div v-if="storageMode === 'cloud' && !currentUser.isGuest" class="bg-gradient-to-r from-slate-900 via-slate-900 to-slate-850 border border-slate-800 rounded-3xl p-5 shadow-xl">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-sm font-bold text-white">🔑 我的专属安全访问密钥 (Subscription & Rules Token)</span>
+                  <span class="text-[10px] bg-cyan-500/10 text-cyan-300 px-2 py-0.5 rounded-full border border-cyan-500/20 font-mono">通用鉴权</span>
+                  <span v-if="isTokenExpired" class="bg-rose-500/20 text-rose-300 text-[10px] px-2 py-0.5 rounded-full border border-rose-500/30 font-medium">⚠️ 密钥已过期</span>
+                  <span v-else-if="config.tokenExpiresAt" class="bg-amber-500/20 text-amber-300 text-[10px] px-2 py-0.5 rounded-full border border-amber-500/30 font-medium">到期: {{ formatDate(config.tokenExpiresAt) }}</span>
+                  <span v-else class="bg-emerald-500/20 text-emerald-300 text-[10px] px-2 py-0.5 rounded-full border border-emerald-500/30 font-medium">✨ 永久有效</span>
+                </div>
+                <div class="text-xs text-slate-400 font-mono flex items-center gap-2 flex-wrap">
+                  <span>密钥 Token:</span>
+                  <span class="text-cyan-300 font-bold bg-slate-950 px-2.5 py-0.5 rounded border border-slate-800 select-all">{{ config.subscriptionToken }}</span>
+                  <span class="text-[11px] text-slate-500 font-sans hidden sm:inline">（统一鉴权聚合订阅与纯规则分流脚本）</span>
+                </div>
+              </div>
+
+              <!-- 操作按钮与到期设定 -->
+              <div class="flex items-center gap-2 flex-wrap">
+                <div class="relative flex items-center">
+                  <span class="absolute left-2.5 flex items-center pointer-events-none text-cyan-400 z-10">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                  </span>
+                  <input
+                    type="date"
+                    style="color-scheme: dark;"
+                    v-model="tokenExpiryInput"
+                    class="left-calendar-input bg-slate-950 text-xs text-cyan-300 border border-slate-800 rounded-xl pl-8 pr-2.5 py-1.5 focus:outline-none focus:border-cyan-500 font-mono cursor-pointer relative z-0"
+                  />
+                </div>
+                <button
+                  @click="saveTokenExpiry"
+                  class="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs px-3 py-1.5 rounded-xl transition-all cursor-pointer"
+                >
+                  保存有效期
+                </button>
+                <button
+                  @click="clearTokenExpiry"
+                  class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-3 py-1.5 rounded-xl transition-all border border-slate-700 cursor-pointer"
+                >
+                  设为永久
+                </button>
+                <button
+                  @click="regenerateToken"
+                  class="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs px-3 py-1.5 rounded-xl transition-all cursor-pointer"
+                >
+                  重置 Token
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 本地离线模式顶部横幅 (替代 Token 卡片) -->
+          <div v-else class="bg-gradient-to-r from-emerald-950/50 via-slate-900 to-slate-850 border border-emerald-500/30 rounded-3xl p-5 shadow-xl">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-sm font-bold text-white flex items-center gap-1.5">
+                    <span>🛡️ 浏览器本地模式</span>
+                  </span>
+                  <span class="text-[10px] bg-emerald-500/10 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/20 font-mono">本地持久化 · 服务端不落盘</span>
+                </div>
+                <p class="text-xs text-slate-400 leading-relaxed">
+                  所有订阅与分流规则仅持久化在当前浏览器 LocalStorage 中。生成文件时服务端会临时处理配置但不落盘；本地模式不提供自动更新直链。
+                </p>
+              </div>
+
+              <div class="flex items-center gap-2 shrink-0">
+                <button
+                  v-if="currentUser.isGuest && systemSettings.allowRegistration"
+                  @click="showPromoteModal = true"
+                  class="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-cyan-500/20 transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                >
+                  <span>☁️ 注册并升级云端 (开启 24h 自动拉取)</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 主体：客户端接入中心 -->
+          <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
+
+            <!-- 顶部：大类模式选择栏 (云端模式显示 规则 vs 聚合订阅; 本地模式显示 导出配置 vs 导入指引) -->
+            <!-- 云端模式标签 -->
+            <div v-if="storageMode === 'cloud' && !currentUser.isGuest" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <!-- 类别 1: 纯规则分流 -->
+              <button
+                @click="clientCategory = 'rules'"
+                :class="clientCategory === 'rules' ? 'bg-purple-950/40 border-purple-500 shadow-lg shadow-purple-950/50' : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-70 hover:opacity-100'"
+                class="text-left p-4 rounded-2xl border transition-all cursor-pointer flex items-start gap-3.5"
+              >
+                <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center justify-center text-lg shrink-0">
+                  ⚡
+                </div>
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-white">纯规则分流接入</span>
+                    <span v-if="clientCategory === 'rules'" class="text-[10px] bg-purple-500 text-white px-1.5 py-0.2 rounded-full font-semibold">当前</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 leading-relaxed">无需更换机场订阅，保持原节点，无侵入式注入策略组分流与防污染 DNS</p>
+                </div>
+              </button>
+
+              <!-- 类别 2: 全托管聚合订阅 -->
+              <button
+                @click="clientCategory = 'subs'"
+                :class="clientCategory === 'subs' ? 'bg-cyan-950/40 border-cyan-500 shadow-lg shadow-cyan-950/50' : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-70 hover:opacity-100'"
+                class="text-left p-4 rounded-2xl border transition-all cursor-pointer flex items-start gap-3.5"
+              >
+                <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 flex items-center justify-center text-lg shrink-0">
+                  🛰️
+                </div>
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-white">全托管聚合订阅</span>
+                    <span v-if="clientCategory === 'subs'" class="text-[10px] bg-cyan-500 text-slate-950 px-1.5 py-0.2 rounded-full font-bold">当前</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 leading-relaxed">SubHub 统一托管多机场，自动清洗节点名称与国旗，统一下发多客户端配置</p>
+                </div>
+              </button>
+
+              <!-- 类别 3: FAQ 常见疑问 -->
+              <button
+                @click="clientCategory = 'faq'"
+                :class="clientCategory === 'faq' ? 'bg-slate-800/80 border-slate-600 shadow-lg' : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-70 hover:opacity-100'"
+                class="text-left p-4 rounded-2xl border transition-all cursor-pointer flex items-start gap-3.5"
+              >
+                <div class="w-10 h-10 rounded-xl bg-slate-800 text-slate-300 border border-slate-700 flex items-center justify-center text-lg shrink-0">
+                  ❓
+                </div>
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-white">常见问题 FAQ</span>
+                    <span v-if="clientCategory === 'faq'" class="text-[10px] bg-slate-700 text-white px-1.5 py-0.2 rounded-full font-medium">当前</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 leading-relaxed">403 权限排查、移动端应用进程规则限制、国内域名加速与多端同步机制</p>
+                </div>
+              </button>
+            </div>
+
+            <!-- 本地离线模式专属标签 -->
+            <div v-else class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <!-- 本地类别 1: 一键生成并下载文件 -->
+              <button
+                @click="clientCategory = 'subs'"
+                :class="clientCategory === 'subs' || clientCategory === 'rules' ? 'bg-emerald-950/40 border-emerald-500 shadow-lg shadow-emerald-950/50' : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-70 hover:opacity-100'"
+                class="text-left p-4 rounded-2xl border transition-all cursor-pointer flex items-start gap-3.5"
+              >
+                <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center justify-center text-lg shrink-0">
+                  📥
+                </div>
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-white">一键导出客户端配置</span>
+                    <span v-if="clientCategory === 'subs' || clientCategory === 'rules'" class="text-[10px] bg-emerald-500 text-slate-950 px-1.5 py-0.2 rounded-full font-bold">当前</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 leading-relaxed">由当前 SubHub 服务即时清洗编译 Clash YAML、Sing-box JSON、Surge、Base64 与 JS 脚本</p>
+                </div>
+              </button>
+
+              <!-- 本地类别 2: 客户端离线手动导入步骤 -->
+              <button
+                @click="clientCategory = 'guide'"
+                :class="clientCategory === 'guide' ? 'bg-cyan-950/40 border-cyan-500 shadow-lg shadow-cyan-950/50' : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-70 hover:opacity-100'"
+                class="text-left p-4 rounded-2xl border transition-all cursor-pointer flex items-start gap-3.5"
+              >
+                <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 flex items-center justify-center text-lg shrink-0">
+                  📖
+                </div>
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-white">离线导入客户端指南</span>
+                    <span v-if="clientCategory === 'guide'" class="text-[10px] bg-cyan-500 text-slate-950 px-1.5 py-0.2 rounded-full font-bold">当前</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 leading-relaxed">提供 Clash Verge Rev、Mihomo Party、Sing-box、Surge、Shadowrocket 本地导入图文指南</p>
+                </div>
+              </button>
+
+              <!-- 本地类别 3: FAQ 常见疑问 -->
+              <button
+                @click="clientCategory = 'faq'"
+                :class="clientCategory === 'faq' ? 'bg-slate-800/80 border-slate-600 shadow-lg' : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 opacity-70 hover:opacity-100'"
+                class="text-left p-4 rounded-2xl border transition-all cursor-pointer flex items-start gap-3.5"
+              >
+                <div class="w-10 h-10 rounded-xl bg-slate-800 text-slate-300 border border-slate-700 flex items-center justify-center text-lg shrink-0">
+                  ❓
+                </div>
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-white">常见问题 FAQ</span>
+                    <span v-if="clientCategory === 'faq'" class="text-[10px] bg-slate-700 text-white px-1.5 py-0.2 rounded-full font-medium">当前</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 leading-relaxed">浏览器本地模式与云端直链差异、单机数据备份导入导出与跨机同步说明</p>
+                </div>
+              </button>
+            </div>
+
+            <!-- ============================================================== -->
+            <!-- 专区 1 (云端模式): ⚡ 纯规则分流模式 (JS Script Override) -->
+            <!-- ============================================================== -->
+            <div v-if="storageMode === 'cloud' && !currentUser.isGuest && clientCategory === 'rules'" class="space-y-5">
+              <!-- 纯规则脚本直链横幅 -->
+              <div class="bg-gradient-to-r from-purple-950/40 via-slate-950 to-slate-950 border border-purple-500/30 rounded-2xl p-4.5 space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 class="text-sm font-bold text-purple-300 flex items-center gap-1.5">
+                      <span>⚡ 纯规则分流动态预处理脚本 (JS Override Script)</span>
+                    </h3>
+                    <p class="text-xs text-slate-400 mt-0.5">
+                      此脚本仅包含你配置的策略组逻辑、分流规则集与 DNS 防污染参数，<strong>不会修改你在客户端已导入的机场节点</strong>。
+                    </p>
+                  </div>
+                  <button
+                    @click="copyRulesJsUrl"
+                    class="bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs px-4 py-2 rounded-xl shadow-lg shadow-purple-600/25 transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <span>📋 复制纯规则 JS 脚本直链</span>
+                  </button>
+                </div>
+
+                <div class="bg-slate-950 p-2.5 rounded-xl border border-purple-900/40 flex items-center justify-between gap-2 text-xs font-mono">
+                  <span class="text-purple-300 truncate select-all">{{ rulesJsUrl }}</span>
+                  <span class="text-[10px] text-slate-500 shrink-0">适用于 Clash Verge / Mihomo</span>
+                </div>
+              </div>
+
+              <!-- 客户端子标签切换 -->
+              <div class="flex items-center gap-2 border-b border-slate-800 pb-2 text-xs">
+                <button
+                  @click="clientRulesSubTab = 'verge'"
+                  :class="clientRulesSubTab === 'verge' ? 'bg-purple-500/20 text-purple-300 font-bold border-purple-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                  class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer"
+                >
+                  🖥️ Clash Verge Rev (扩展脚本 Script)
+                </button>
+                <button
+                  @click="clientRulesSubTab = 'mihomo_party'"
+                  :class="clientRulesSubTab === 'mihomo_party' ? 'bg-purple-500/20 text-purple-300 font-bold border-purple-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                  class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer"
+                >
+                  ⚡ Mihomo Party / 预处理覆写
+                </button>
+              </div>
+
+              <!-- Clash Verge Rev 步骤 -->
+              <div v-show="clientRulesSubTab === 'verge'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                    <span class="text-xs font-bold text-white">获取规则脚本直链</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">点击上方或下方按钮复制 SubHub 的 JS 脚本直链：</p>
+                  <button
+                    @click="copyRulesJsUrl"
+                    class="w-full py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-semibold shadow-md shadow-purple-600/20 transition-all cursor-pointer"
+                  >
+                    复制 JS 规则链接
+                  </button>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                    <span class="text-xs font-bold text-white">在客户端新建 Script</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    打开 <strong>Clash Verge Rev</strong> -> 进入 <strong>「订阅」</strong> -> 点击 <strong>「新建」</strong> -> 类型选择 <strong>「Script」</strong>，输入名称 <code class="text-purple-300 font-mono">SubHub 分流</code>，在 URL 粘贴直链保存。
+                  </p>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                    <span class="text-xs font-bold text-white">关联机场订阅生效</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    在订阅列表找到你原有的机场订阅，<strong>右键点击</strong> -> <strong>「启用扩展脚本」</strong> -> 勾选 <code class="text-purple-300 font-mono">SubHub 分流</code>，右键刷新订阅即可！
+                  </p>
+                </div>
+              </div>
+
+              <!-- Mihomo Party 步骤 -->
+              <div v-show="clientRulesSubTab === 'mihomo_party'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                    <span class="text-xs font-bold text-white">进入覆写管理</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    打开 <strong>Mihomo Party</strong> -> 点击左侧 <strong>「覆写 / Overrides」</strong> 菜单。
+                  </p>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                    <span class="text-xs font-bold text-white">添加远程脚本覆写</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    点击右上角新建覆写 -> 选择「JavaScript 远程脚本」 -> 粘贴 SubHub 的 JS 直链并命名保存。
+                  </p>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                    <span class="text-xs font-bold text-white">开启覆写并应用</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    在覆写卡片上开启开关，客户端将自动为当前活动的机场配置注入完整的规则与策略组。
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- ============================================================== -->
+            <!-- 专区 2 (云端模式): 🛰️ 全托管聚合订阅模式 (Smart Auto-Detect) -->
+            <!-- ============================================================== -->
+            <div v-if="storageMode === 'cloud' && !currentUser.isGuest && clientCategory === 'subs'" class="space-y-5">
+              <!-- 聚合订阅链接工具条 (云端模式显示直链) -->
+              <div class="bg-gradient-to-r from-cyan-950/40 via-slate-950 to-slate-950 border border-cyan-500/30 rounded-2xl p-4.5 space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 class="text-sm font-bold text-cyan-300 flex items-center gap-1.5">
+                      <span>🤖 通用智能自适应订阅直链 (Smart Auto-Detect)</span>
+                    </h3>
+                    <p class="text-xs text-slate-400 mt-0.5">
+                      SubHub 全权托管清洗节点并生成完整配置。填入客户端后将根据 User-Agent 自动交付对应格式。
+                    </p>
+                  </div>
+                  <button
+                    @click="copySmartSubUrl"
+                    class="bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-semibold text-xs px-4 py-2 rounded-xl shadow-lg shadow-cyan-500/25 transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <span>🤖 复制智能自适应直链</span>
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800">
+                  <button @click="copyClashUrl" class="bg-slate-900 hover:bg-slate-800 border border-slate-800 p-2 rounded-xl text-left cursor-pointer transition-all">
+                    <div class="text-[11px] font-bold text-cyan-400">🌟 Clash YAML</div>
+                    <div class="text-[10px] text-slate-500">Clash Verge / Mihomo</div>
+                  </button>
+                  <button @click="copyBase64Url" class="bg-slate-900 hover:bg-slate-800 border border-slate-800 p-2 rounded-xl text-left cursor-pointer transition-all">
+                    <div class="text-[11px] font-bold text-emerald-400">🍎 Base64 单节点</div>
+                    <div class="text-[10px] text-slate-500">小火箭 / V2RayN</div>
+                  </button>
+                  <button @click="copySingBoxUrl" class="bg-slate-900 hover:bg-slate-800 border border-slate-800 p-2 rounded-xl text-left cursor-pointer transition-all">
+                    <div class="text-[11px] font-bold text-amber-400">📦 Sing-Box JSON</div>
+                    <div class="text-[10px] text-slate-500">Sing-Box / NekoBox</div>
+                  </button>
+                  <button @click="copySurgeUrl" class="bg-slate-900 hover:bg-slate-800 border border-slate-800 p-2 rounded-xl text-left cursor-pointer transition-all">
+                    <div class="text-[11px] font-bold text-rose-400">⚡ Surge List</div>
+                    <div class="text-[10px] text-slate-500">Policy-Path 列表</div>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 客户端子标签切换 -->
+              <div class="flex items-center gap-2 border-b border-slate-800 pb-2 text-xs overflow-x-auto custom-scrollbar">
+                <button
+                  @click="clientSubsSubTab = 'clash'"
+                  :class="clientSubsSubTab === 'clash' ? 'bg-cyan-500/20 text-cyan-300 font-bold border-cyan-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                  class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap"
+                >
+                  🌟 Clash Verge / Mihomo
+                </button>
+                <button
+                  @click="clientSubsSubTab = 'shadowrocket'"
+                  :class="clientSubsSubTab === 'shadowrocket' ? 'bg-emerald-500/20 text-emerald-300 font-bold border-emerald-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                  class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap"
+                >
+                  🍎 Shadowrocket (小火箭)
+                </button>
+                <button
+                  @click="clientSubsSubTab = 'singbox'"
+                  :class="clientSubsSubTab === 'singbox' ? 'bg-amber-500/20 text-amber-300 font-bold border-amber-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                  class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap"
+                >
+                  📦 Sing-Box / NekoBox
+                </button>
+                <button
+                  @click="clientSubsSubTab = 'surge'"
+                  :class="clientSubsSubTab === 'surge' ? 'bg-rose-500/20 text-rose-300 font-bold border-rose-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                  class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap"
+                >
+                  ⚡ Surge (Mac / iOS)
+                </button>
+              </div>
+
+              <!-- Clash Verge 订阅导入步骤 -->
+              <div v-show="clientSubsSubTab === 'clash'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                    <span class="text-xs font-bold text-white">复制自适应订阅直链</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">点击下方按钮复制 SubHub 的智能订阅直链：</p>
+                  <button
+                    @click="copySmartSubUrl"
+                    class="w-full py-2 bg-gradient-to-r from-cyan-500 to-blue-600 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                  >
+                    复制订阅直链
+                  </button>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                    <span class="text-xs font-bold text-white">新建并导入订阅</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    在 <strong>Clash Verge Rev</strong> 中进入「订阅」页面 -> 点击「新建」->「新建订阅」-> 粘贴直链并点击保存。
+                  </p>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                    <span class="text-xs font-bold text-white">设为主配置并开启代理</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    选中刚导入的 SubHub 订阅，点击「设为活动配置」，开启系统代理即可畅享聚合多机场智能分流。
+                  </p>
+                </div>
+              </div>
+
+              <!-- Shadowrocket 步骤 -->
+              <div v-show="clientSubsSubTab === 'shadowrocket'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                    <span class="text-xs font-bold text-white">复制 Base64 节点列表</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">点击下方按钮复制纯节点 Base64 订阅：</p>
+                  <button
+                    @click="copyBase64Url"
+                    class="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                  >
+                    复制 Base64 订阅链接
+                  </button>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                    <span class="text-xs font-bold text-white">小火箭添加订阅</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    打开 <strong>Shadowrocket</strong>，点击首页右上角 <strong>「+」</strong> 号 -> 类型选择 <strong>「Subscribe」</strong> -> 在 URL 栏粘贴链接并保存。
+                  </p>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                    <span class="text-xs font-bold text-white">下拉刷新并连接</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    在首页下拉刷新，即可查看到聚合清洗后的全部节点与流量看板；开启代理即可。
+                  </p>
+                </div>
+              </div>
+
+              <!-- Sing-Box 步骤 -->
+              <div v-show="clientSubsSubTab === 'singbox'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                    <span class="text-xs font-bold text-white">复制 Sing-Box 配置直链</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">点击下方按钮复制 Sing-Box JSON 配置直链：</p>
+                  <button
+                    @click="copySingBoxUrl"
+                    class="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                  >
+                    复制 Sing-Box 直链
+                  </button>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                    <span class="text-xs font-bold text-white">客户端新建远程配置</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    在 <strong>Sing-Box / NekoBox</strong> 中进入配置管理 -> 点击「新建 / 添加」-> 类型选择「Remote URL」-> 粘贴直链。
+                  </p>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                    <span class="text-xs font-bold text-white">保存并启动核心</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    点击保存并更新配置，选择该配置文件启动代理核心。
+                  </p>
+                </div>
+              </div>
+
+              <!-- Surge 步骤 -->
+              <div v-show="clientSubsSubTab === 'surge'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                    <span class="text-xs font-bold text-white">复制 Surge Proxy 列表直链</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">点击下方按钮复制 Surge 策略列表直链：</p>
+                  <button
+                    @click="copySurgeUrl"
+                    class="w-full py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                  >
+                    复制 Surge 规则链接
+                  </button>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                    <span class="text-xs font-bold text-white">配置 [Proxy Group]</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    在 Surge 配置文件中的策略组下添加 <code class="text-rose-300 font-mono">policy-path=直链URL</code> 外部策略集。
+                  </p>
+                </div>
+
+                <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                    <span class="text-xs font-bold text-white">保存并重载 Surge</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    保存配置后 Surge 将自动拉取策略集并注入分流列表中。
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- ============================================================== -->
+            <!-- 浏览器本地模式专区 (已隐藏无效直链，聚焦一键下载与本地导入) -->
+            <!-- ============================================================== -->
+            <div v-if="(storageMode === 'local' || currentUser.isGuest) && clientCategory !== 'faq'" class="space-y-6">
+
+              <!-- 本地一键即时生成并下载卡片 (5大文件) -->
+              <div class="bg-gradient-to-r from-emerald-950/60 to-slate-900 border border-emerald-500/30 rounded-2xl p-5 shadow-xl space-y-3.5">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-lg font-bold">
+                      📥
+                    </div>
+                    <div>
+                      <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                        <span>一键生成并下载客户端配置文件</span>
+                        <span class="text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-mono font-normal">服务端不落盘</span>
+                      </h3>
+                      <p class="text-xs text-slate-400">点击下方按钮即可即时拉取节点并生成专属配置文件，直接下载保存至本地：</p>
+                    </div>
+                  </div>
+                  <button
+                    v-if="currentUser.isGuest && systemSettings.allowRegistration"
+                    @click="showPromoteModal = true"
+                    class="px-3.5 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-semibold rounded-xl text-xs shadow-lg shadow-cyan-500/20 transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    ☁️ 升级为云端 24h 自动拉取
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-slate-800">
+                  <button
+                    @click="downloadLocalCompiled('clash')"
+                    :disabled="!!compilingLocalTarget"
+                    class="bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 hover:border-cyan-500/60 p-3 rounded-xl text-left cursor-pointer transition-all space-y-1"
+                  >
+                    <div class="text-[11px] font-bold text-cyan-400 flex items-center justify-between">
+                      <span>🌟 Clash / Mihomo</span>
+                      <span v-if="compilingLocalTarget === 'clash'" class="animate-spin text-xs">⏳</span>
+                    </div>
+                    <div class="text-[10px] text-slate-400">下载 .yaml 配置文件</div>
+                  </button>
+
+                  <button
+                    @click="downloadLocalCompiled('singbox')"
+                    :disabled="!!compilingLocalTarget"
+                    class="bg-slate-900 hover:bg-slate-800 border border-amber-500/30 hover:border-amber-500/60 p-3 rounded-xl text-left cursor-pointer transition-all space-y-1"
+                  >
+                    <div class="text-[11px] font-bold text-amber-400 flex items-center justify-between">
+                      <span>📦 Sing-Box / Neko</span>
+                      <span v-if="compilingLocalTarget === 'singbox'" class="animate-spin text-xs">⏳</span>
+                    </div>
+                    <div class="text-[10px] text-slate-400">下载 .json 配置文件</div>
+                  </button>
+
+                  <button
+                    @click="downloadLocalCompiled('surge')"
+                    :disabled="!!compilingLocalTarget"
+                    class="bg-slate-900 hover:bg-slate-800 border border-rose-500/30 hover:border-rose-500/60 p-3 rounded-xl text-left cursor-pointer transition-all space-y-1"
+                  >
+                    <div class="text-[11px] font-bold text-rose-400 flex items-center justify-between">
+                      <span>⚡ Surge 规则列表</span>
+                      <span v-if="compilingLocalTarget === 'surge'" class="animate-spin text-xs">⏳</span>
+                    </div>
+                    <div class="text-[10px] text-slate-400">下载 .conf 规则文件</div>
+                  </button>
+
+                  <button
+                    @click="downloadLocalCompiled('base64')"
+                    :disabled="!!compilingLocalTarget"
+                    class="bg-slate-900 hover:bg-slate-800 border border-emerald-500/30 hover:border-emerald-500/60 p-3 rounded-xl text-left cursor-pointer transition-all space-y-1"
+                  >
+                    <div class="text-[11px] font-bold text-emerald-400 flex items-center justify-between">
+                      <span>🍎 Base64 节点</span>
+                      <span v-if="compilingLocalTarget === 'base64'" class="animate-spin text-xs">⏳</span>
+                    </div>
+                    <div class="text-[10px] text-slate-400">下载 .txt 节点列表</div>
+                  </button>
+
+                  <button
+                    @click="downloadLocalCompiled('js')"
+                    :disabled="!!compilingLocalTarget"
+                    class="bg-slate-900 hover:bg-slate-800 border border-purple-500/30 hover:border-purple-500/60 p-3 rounded-xl text-left cursor-pointer transition-all space-y-1 col-span-2 sm:col-span-1"
+                  >
+                    <div class="text-[11px] font-bold text-purple-400 flex items-center justify-between">
+                      <span>💻 JS 覆写脚本</span>
+                      <span v-if="compilingLocalTarget === 'js'" class="animate-spin text-xs">⏳</span>
+                    </div>
+                    <div class="text-[10px] text-slate-400">下载 .js 覆写脚本</div>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 客户端本地离线导入指南 -->
+              <div class="space-y-4 pt-2">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                  <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>📖 各大客户端本地文件导入详细指引</span>
+                  </h4>
+                  <span class="text-[10px] text-slate-400">下载后可离线导入</span>
+                </div>
+
+                <!-- 客户端切换小标签 -->
+                <div class="flex items-center gap-2 border-b border-slate-800 pb-2 text-xs overflow-x-auto custom-scrollbar">
+                  <button
+                    @click="clientSubsSubTab = 'clash'"
+                    :class="clientSubsSubTab === 'clash' ? 'bg-cyan-500/20 text-cyan-300 font-bold border-cyan-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                    class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    🌟 Clash Verge Rev / Mihomo Party
+                  </button>
+                  <button
+                    @click="clientSubsSubTab = 'singbox'"
+                    :class="clientSubsSubTab === 'singbox' ? 'bg-amber-500/20 text-amber-300 font-bold border-amber-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                    class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    📦 Sing-Box / NekoBox
+                  </button>
+                  <button
+                    @click="clientSubsSubTab = 'shadowrocket'"
+                    :class="clientSubsSubTab === 'shadowrocket' ? 'bg-emerald-500/20 text-emerald-300 font-bold border-emerald-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                    class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    🍎 Shadowrocket / 小火箭
+                  </button>
+                  <button
+                    @click="clientSubsSubTab = 'surge'"
+                    :class="clientSubsSubTab === 'surge' ? 'bg-rose-500/20 text-rose-300 font-bold border-rose-500/40' : 'text-slate-400 hover:text-white border-transparent'"
+                    class="px-3.5 py-1.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    ⚡ Surge (Mac / iOS)
+                  </button>
+                </div>
+
+                <!-- Clash Verge / Mihomo Party 本地导入步骤 -->
+                <div v-show="clientSubsSubTab === 'clash'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                      <span class="text-xs font-bold text-white">下载 Clash YAML 文件</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400">点击上方按钮下载已合并清洗好的 <code class="text-cyan-300 font-mono">clash_config.yaml</code> 文件。</p>
+                    <button
+                      @click="downloadLocalCompiled('clash')"
+                      :disabled="!!compilingLocalTarget"
+                      class="w-full py-2 bg-gradient-to-r from-cyan-500 to-blue-600 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <span>📥 立即下载 Clash YAML</span>
+                    </button>
+                  </div>
+
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                      <span class="text-xs font-bold text-white">客户端从本地文件导入</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                      打开 <strong>Clash Verge Rev</strong> 或 <strong>Mihomo Party</strong>，进入「订阅 / 配置」页面 -> 点击右上角「新建 / 导入」-> 选择<strong>「Local / 从本地文件导入」</strong>。
+                    </p>
+                  </div>
+
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                      <span class="text-xs font-bold text-white">选中并设为活动配置</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                      选择刚刚下载的 <code class="text-cyan-300 font-mono">clash_config.yaml</code>，右键点击设为活动配置并开启系统代理即可！
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Sing-box 本地导入步骤 -->
+                <div v-show="clientSubsSubTab === 'singbox'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                      <span class="text-xs font-bold text-white">下载 Sing-box JSON 文件</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400">点击上方按钮下载 <code class="text-amber-300 font-mono">singbox_config.json</code> 完整配置文件。</p>
+                    <button
+                      @click="downloadLocalCompiled('singbox')"
+                      :disabled="!!compilingLocalTarget"
+                      class="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <span>📥 立即下载 Sing-box JSON</span>
+                    </button>
+                  </div>
+
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                      <span class="text-xs font-bold text-white">导入到 Sing-Box / NekoBox</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                      打开 <strong>Sing-Box</strong> 或 <strong>NekoBox</strong> 客户端，进入配置管理 -> 点击「导入」-> 选择<strong>「从本地文件导入」</strong>。
+                    </p>
+                  </div>
+
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                      <span class="text-xs font-bold text-white">保存并启动核心</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                      选择已导入的配置文件，启动 Sing-Box 代理核心即可。
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Shadowrocket 本地导入步骤 -->
+                <div v-show="clientSubsSubTab === 'shadowrocket'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                      <span class="text-xs font-bold text-white">下载 Base64 节点文件</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400">点击下载包含清洗后节点的 <code class="text-emerald-300 font-mono">nodes_base64.txt</code> 文件。</p>
+                    <button
+                      @click="downloadLocalCompiled('base64')"
+                      :disabled="!!compilingLocalTarget"
+                      class="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <span>📥 立即下载 Base64 节点</span>
+                    </button>
+                  </div>
+
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                      <span class="text-xs font-bold text-white">导入到小火箭</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                      打开 <strong>Shadowrocket</strong>，点击首页右上角「+」-> 选择「从文件导入」或直接全选复制 txt 内容并在小火箭中粘贴导入。
+                    </p>
+                  </div>
+
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                      <span class="text-xs font-bold text-white">开启连接</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                      节点导入后选择所需节点，开启顶部开关即可建立安全连接。
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Surge 本地导入步骤 -->
+                <div v-show="clientSubsSubTab === 'surge'" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center justify-center">1</span>
+                      <span class="text-xs font-bold text-white">下载 Surge 规则列表</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400">点击下载 <code class="text-rose-300 font-mono">surge_rules.conf</code> 策略列表文件。</p>
+                    <button
+                      @click="downloadLocalCompiled('surge')"
+                      :disabled="!!compilingLocalTarget"
+                      class="w-full py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <span>📥 立即下载 Surge 规则</span>
+                    </button>
+                  </div>
+
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center justify-center">2</span>
+                      <span class="text-xs font-bold text-white">放入 Surge 配置目录</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                      将文件保存到 Surge 的配置文件夹下，在主配置中通过本地文件路径引用该 policy-path。
+                    </p>
+                  </div>
+
+                  <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-6 h-6 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center justify-center">3</span>
+                      <span class="text-xs font-bold text-white">重载 Surge 配置</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                      重载 Surge 配置后即可立即加载完整的策略组和分流规则。
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ============================================================== -->
+            <!-- 专区 3: ❓ 常见疑问 FAQ -->
+            <!-- ============================================================== -->
+            <div v-show="clientCategory === 'faq'" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div class="bg-slate-950 p-4 rounded-2xl border border-purple-500/25 space-y-1.5 md:col-span-2">
+                <div class="font-bold text-purple-300 flex items-center gap-1.5">
+                  <span>❓ 「纯规则分流」和「全托管聚合订阅」我该选哪一个？</span>
+                </div>
+                <p class="text-slate-300 leading-relaxed">
+                  • <strong>纯规则分流（推荐）</strong>：适合你已有稳定机场，不想把机场节点导入第三方服务。只需在 Clash Verge Rev 中添加 JS 扩展脚本，即可零侵入为原订阅注入全套策略组、国内直连与防污染 DNS。<br>
+                  • <strong>全托管聚合订阅</strong>：适合你购买了多家机场，希望由 SubHub 把多份节点清洗去重、测速合并为一个统一的 Clash / 小火箭 / Sing-Box 订阅链接。
+                </p>
+              </div>
+
+              <div class="bg-slate-950 p-4 rounded-2xl border border-purple-500/25 space-y-1.5 md:col-span-2">
+                <div class="font-bold text-purple-300 flex items-center gap-1.5">
+                  <span>❓ 聚合订阅 URL 与纯规则分流 URL 是使用同一个 Token 吗？</span>
+                </div>
+                <p class="text-slate-300 leading-relaxed">
+                  <strong>是的，统一使用此安全 Token。</strong> 每个 SubHub 用户拥有专属唯一的安全访问密钥（Token）。无论是全格式聚合订阅链接（<code class="text-cyan-300 font-mono">/api/sub</code>）、Clash 订阅（<code class="text-cyan-300 font-mono">/api/clash.yaml</code>）、Sing-Box 订阅（<code class="text-cyan-300 font-mono">/api/sing-box.json</code>）还是纯规则分流覆写脚本（<code class="text-purple-300 font-mono">/api/rules.js</code>），均使用此专属 Token 统一鉴权。当你点击「重置 Token」或修改到期时间时，所有关联的订阅和规则直链都会同步更新受控。
+                </p>
+              </div>
+
+              <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-1.5">
+                <div class="font-bold text-white flex items-center gap-1.5">
+                  <span>❓ 拉取订阅提示 403 Forbidden？</span>
+                </div>
+                <p class="text-slate-400 leading-relaxed">
+                  请检查 URL 后面的 <code class="text-cyan-400 font-mono">?token=xxx</code> 参数是否与页面顶部一致；若设置了订阅到期日且已过有效期，服务端也会返回 403。
+                </p>
+              </div>
+
+              <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-1.5">
+                <div class="font-bold text-white flex items-center gap-1.5">
+                  <span>❓ 手机端小火箭为什么没有进程分流？</span>
+                </div>
+                <p class="text-slate-400 leading-relaxed">
+                  移动操作系统（iOS / Android）受系统沙盒限制不支持获取应用进程名（PROCESS-NAME）。SubHub 服务端具备 UA 自动感知，已为移动端自动精简剔除进程规则，保证规则完全兼容。
+                </p>
+              </div>
+
+              <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-1.5">
+                <div class="font-bold text-white flex items-center gap-1.5">
+                  <span>❓ 如何实现规则或节点修改后即时同步？</span>
+                </div>
+                <p class="text-slate-400 leading-relaxed">
+                  在 SubHub Web 端点击右上角「保存发布」后，服务端内存即刻热重载，客户端右键点击「刷新订阅」或「更新」即可秒级拉取到最新规则与节点。
+                </p>
+              </div>
+
+              <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-1.5">
+                <div class="font-bold text-white flex items-center gap-1.5">
+                  <span>❓ 国内网站为什么会出现验证码或加载缓慢？</span>
+                </div>
+                <p class="text-slate-400 leading-relaxed">
+                  请前往「🎨 规则分流」开启 <code class="text-cyan-400 font-mono">GEOSITE, cn</code> 与 <code class="text-cyan-400 font-mono">GEOIP, CN</code>，并确保 DNS 设置了国内高优先级 Nameservers（如 223.5.5.5）。
+                </p>
+              </div>
+            </div>
+
+          </div>
+
+        </div>
