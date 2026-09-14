@@ -1,15 +1,16 @@
 # Rust build artifacts
 target/
-Cargo.lock
 
-# Dependencies (legacy)
+# Node dependencies and test artifacts
 node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+playwright-report/
+test-results/
 
 # User Data & Private Credentials
-config/
+config/**
 !config/.gitkeep
 data/
 

@@ -1,0 +1,218 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Test and validate source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.88.0
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-rust-1.88-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-1.88-
+
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run tests
+        run: cargo test --locked --all-targets
+
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Reject unused direct dependencies
+        run: |
+          cargo install --locked cargo-machete --version 0.9.2
+          cargo machete
+
+      - name: Install pinned subscription client validators
+        run: |
+          curl --fail --show-error --silent --location \
+            --output "$RUNNER_TEMP/mihomo.gz" \
+            https://github.com/MetaCubeX/mihomo/releases/download/v1.19.30/mihomo-linux-amd64-v1.19.30.gz
+          echo "cf06ce2c7d1421bdbda14ee4a5b6046672dc35ebf8eecd8e77504ec3c0ed9a84  $RUNNER_TEMP/mihomo.gz" | sha256sum --check --strict
+          gzip --decompress --stdout "$RUNNER_TEMP/mihomo.gz" > "$RUNNER_TEMP/mihomo"
+          chmod 0755 "$RUNNER_TEMP/mihomo"
+
+          curl --fail --show-error --silent --location \
+            --output "$RUNNER_TEMP/sing-box.tar.gz" \
+            https://github.com/SagerNet/sing-box/releases/download/v1.14.0/sing-box-1.14.0-linux-amd64.tar.gz
+          echo "2375de6999f4f56ab46b4fc5ddf26a6aba1d3e61a0f4e7ddec2f4690457d5f63  $RUNNER_TEMP/sing-box.tar.gz" | sha256sum --check --strict
+          tar --extract --gzip --file "$RUNNER_TEMP/sing-box.tar.gz" --directory "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/sing-box-1.14.0-linux-amd64/sing-box" "$RUNNER_TEMP/sing-box"
+
+      - name: Validate generated client configurations
+        env:
+          SUBHUB_MIHOMO_BIN: ${{ runner.temp }}/mihomo
+          SUBHUB_SING_BOX_BIN: ${{ runner.temp }}/sing-box
+        run: cargo test --locked --all-targets external_client_validation -- --ignored
+
+      - name: Validate installer
+        run: |
+          bash -n install.sh
+          bash -n scripts/export-snapshot.sh
+          bash -n scripts/restore-snapshot.sh
+          bash -n tests/installer.sh
+          bash -n tests/backup-recovery.sh
+          shellcheck install.sh
+          shellcheck scripts/export-snapshot.sh scripts/restore-snapshot.sh tests/installer.sh tests/backup-recovery.sh
+          bash tests/installer.sh
+          bash tests/backup-recovery.sh
+
+      - name: Install browser test dependencies
+        run: |
+          npm ci
+          npm run check:web
+          npm audit --audit-level=high
+          npx playwright install --with-deps chromium
+
+      - name: Run browser tests
+        run: npm run test:ui
+
+  docker-smoke:
+    name: Build and smoke-test container
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build --tag subhub-ci:test .
+
+      - name: Start hardened container
+        run: |
+          docker volume create subhub-ci-config
+          docker run --detach \
+            --name subhub-ci \
+            --read-only \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --tmpfs /tmp:size=64m,mode=1777 \
+            --publish 127.0.0.1:32170:3000 \
+            --env SUBHUB_ADMIN_PASSWORD=subhub-container-test-password \
+            --volume subhub-ci-config:/app/config \
+            subhub-ci:test
+
+      - name: Verify health, runtime identity, and restart persistence
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:32170/readyz >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              docker logs subhub-ci
+              exit 1
+            fi
+            sleep 1
+          done
+
+          test "$(docker inspect --format '{{.Config.User}}' subhub-ci)" = "subhub"
+          for attempt in $(seq 1 60); do
+            health="$(docker inspect --format '{{.State.Health.Status}}' subhub-ci)"
+            [ "$health" = "healthy" ] && break
+            [ "$health" = "unhealthy" ] && docker logs subhub-ci && exit 1
+            [ "$attempt" -eq 60 ] && docker logs subhub-ci && exit 1
+            sleep 1
+          done
+
+          curl --fail --silent --show-error \
+            --cookie-jar "$RUNNER_TEMP/subhub-cookie" \
+            --header 'content-type: application/json' \
+            --data '{"username":"admin","password":"subhub-container-test-password"}' \
+            http://127.0.0.1:32170/api/login >/dev/null
+          curl --fail --silent --show-error \
+            --cookie "$RUNNER_TEMP/subhub-cookie" \
+            --header 'content-type: application/json' \
+            --data '{"username":"persistent-user","password":"persistent-user-password","role":"user"}' \
+            http://127.0.0.1:32170/api/admin/users >/dev/null
+
+          docker restart subhub-ci >/dev/null
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:32170/readyz >/dev/null; then
+              break
+            fi
+            [ "$attempt" -eq 60 ] && docker logs subhub-ci && exit 1
+            sleep 1
+          done
+          curl --fail --silent --show-error \
+            --header 'content-type: application/json' \
+            --data '{"username":"persistent-user","password":"persistent-user-password"}' \
+            http://127.0.0.1:32170/api/login >/dev/null
+
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs subhub-ci || true
+
+      - name: Remove test container and volume
+        if: always()
+        run: |
+          docker rm --force subhub-ci 2>/dev/null || true
+          docker volume rm subhub-ci-config 2>/dev/null || true
+
+  installer-platforms:
+    name: Installer on ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04
+            image: ubuntu:24.04
+            os_id: ubuntu
+            bootstrap: apt-get update && apt-get install -y git ca-certificates
+          - name: Debian 12
+            image: debian:12
+            os_id: debian
+            bootstrap: apt-get update && apt-get install -y git ca-certificates
+          - name: Rocky Linux 9
+            image: rockylinux:9
+            os_id: rocky
+            bootstrap: dnf install -y git tar gzip ca-certificates
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Install test prerequisites
+        run: ${{ matrix.bootstrap }}
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Exercise native installer lifecycle
+        env:
+          SUBHUB_EXPECT_NATIVE_OS: ${{ matrix.os_id }}
+        run: bash tests/installer.sh

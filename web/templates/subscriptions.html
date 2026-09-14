@@ -1,0 +1,978 @@
+        <!-- ========================================== -->
+        <!-- Tab 0: 🛰️ 订阅聚合 & 3X-UI 流量看板 -->
+        <!-- ========================================== -->
+        <div v-show="activeTab === 'subs'" class="space-y-6">
+
+          <!-- 云端托管模式：专属全格式聚合直链 Banner -->
+          <div v-if="storageMode === 'cloud' && !currentUser.isGuest" class="bg-gradient-to-r from-slate-900 via-slate-900 to-slate-850 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-3.5">
+            <!-- 标题与状态行 -->
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+              <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shrink-0">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+                </div>
+                <div>
+                  <span class="text-xs font-bold text-white">专属全格式聚合直链 (Multi-Format SubHub)</span>
+                  <span class="text-[11px] text-slate-400 ml-1.5 hidden sm:inline">自动识别客户端类型与协议</span>
+                </div>
+              </div>
+
+              <!-- 有效期状态标签 -->
+              <div class="flex items-center gap-2">
+                <span v-if="isTokenExpired" class="bg-rose-500/10 text-rose-400 text-[10px] px-2.5 py-0.5 rounded-full border border-rose-500/20 font-medium">
+                  ⚠️ 订阅已过期
+                </span>
+                <span v-else-if="config.tokenExpiresAt" class="bg-amber-500/10 text-amber-300 text-[10px] px-2.5 py-0.5 rounded-full border border-amber-500/20 font-medium">
+                  ⏳ 到期: {{ formatDate(config.tokenExpiresAt) }}
+                </span>
+                <span v-else class="bg-emerald-500/10 text-emerald-400 text-[10px] px-2.5 py-0.5 rounded-full border border-emerald-500/20 font-medium">
+                  ✨ 永久有效
+                </span>
+              </div>
+            </div>
+
+            <!-- 主推：🤖 智能自适应订阅直链 (高亮卡片) -->
+            <div class="bg-gradient-to-r from-cyan-950/40 to-blue-950/40 border border-cyan-500/30 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 text-xs text-cyan-300 font-bold">
+                  <span>🤖 智能自适应订阅直链</span>
+                  <span class="text-[10px] bg-cyan-500/20 text-cyan-200 px-1.5 py-0.2 rounded border border-cyan-400/30 font-normal">全客户端通用 · 自动适配格式</span>
+                </div>
+                <div class="text-xs font-mono text-slate-200 truncate mt-0.5 select-all">{{ smartSubUrl }}</div>
+              </div>
+              <button
+                @click="copySmartSubUrl"
+                class="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-semibold shrink-0 shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
+                <span>复制通用直链</span>
+              </button>
+            </div>
+
+            <!-- 折叠/展开独立客户端格式链接 -->
+            <div class="pt-0.5">
+              <button
+                type="button"
+                @click="showExtraSubFormats = !showExtraSubFormats"
+                class="w-full py-1.5 px-3 bg-slate-950/60 hover:bg-slate-950 text-slate-400 hover:text-slate-200 border border-slate-800/80 rounded-xl text-xs flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <span class="flex items-center gap-1.5">
+                  <span>⚙️ 独立格式订阅直链 (Clash / Base64 / Sing-Box / Surge)</span>
+                </span>
+                <span class="text-[11px] font-mono text-cyan-400 flex items-center gap-1">
+                  <span>{{ showExtraSubFormats ? '点击收起 ▴' : '点击展开 ▾' }}</span>
+                </span>
+              </button>
+
+              <!-- 各专用客户端格式栅格 (4列) -->
+              <div v-show="showExtraSubFormats" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2.5">
+                <!-- 1. Clash / Mihomo YAML -->
+                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                  <div class="min-w-0">
+                    <div class="text-[10px] text-cyan-400 font-bold uppercase tracking-wide">🌟 Clash / Mihomo (YAML)</div>
+                    <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ clashYamlUrl }}</div>
+                  </div>
+                  <button @click="copyClashUrl" class="w-full py-1 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/20 rounded-lg text-xs font-medium transition-colors cursor-pointer text-center">
+                    复制 Clash 订阅
+                  </button>
+                </div>
+
+                <!-- 2. Shadowrocket / V2Ray Base64 -->
+                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                  <div class="min-w-0">
+                    <div class="text-[10px] text-emerald-400 font-bold uppercase tracking-wide">🔗 小火箭 / V2Ray (Base64)</div>
+                    <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ base64Url }}</div>
+                  </div>
+                  <button @click="copyBase64Url" class="w-full py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/20 rounded-lg text-xs font-medium transition-colors cursor-pointer text-center">
+                    复制 Base64 订阅
+                  </button>
+                </div>
+
+                <!-- 3. Sing-Box JSON -->
+                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                  <div class="min-w-0">
+                    <div class="text-[10px] text-amber-400 font-bold uppercase tracking-wide">📦 Sing-Box (JSON)</div>
+                    <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ singBoxUrl }}</div>
+                  </div>
+                  <button @click="copySingBoxUrl" class="w-full py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/20 rounded-lg text-xs font-medium transition-colors cursor-pointer text-center">
+                    复制 Sing-Box 配置
+                  </button>
+                </div>
+
+                <!-- 4. Surge Proxy List -->
+                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                  <div class="min-w-0">
+                    <div class="text-[10px] text-rose-400 font-bold uppercase tracking-wide">⚡ Surge (Proxy List)</div>
+                    <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ surgeUrl }}</div>
+                  </div>
+                  <button @click="copySurgeUrl" class="w-full py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 rounded-lg text-xs font-medium transition-colors cursor-pointer text-center">
+                    复制 Surge 列表
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 浏览器本地模式：即时生成与配置下载 Banner -->
+          <div v-else class="bg-gradient-to-r from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-500/30 rounded-3xl p-5 shadow-xl space-y-3.5">
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+              <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0 text-base font-bold">
+                  🛡️
+                </div>
+                <div>
+                  <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold text-white">浏览器本地工作台</span>
+                    <span class="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.2 rounded-full border border-emerald-500/30 font-mono">本地持久化 · 服务端不落盘</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 mt-0.5">配置仅持久化在当前浏览器；生成时会临时提交给当前 SubHub 服务处理，但不会写入账号配置。点击下方按钮即可生成并下载：</p>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <button
+                  v-if="currentUser.isGuest && systemSettings.allowRegistration"
+                  @click="showPromoteModal = true"
+                  class="px-3 py-1.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-semibold shadow-md shadow-cyan-500/20 transition-all cursor-pointer flex items-center gap-1"
+                >
+                  <span>☁️ 注册账号并启用订阅直链</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 本地快速下载配置栏 (5个按钮) -->
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-800">
+              <button
+                @click="downloadLocalCompiled('clash')"
+                :disabled="!!compilingLocalTarget"
+                class="bg-slate-950 hover:bg-slate-800 border border-cyan-500/30 hover:border-cyan-500/60 p-2.5 rounded-xl text-left cursor-pointer transition-all space-y-0.5"
+              >
+                <div class="text-[11px] font-bold text-cyan-400 flex items-center justify-between">
+                  <span>🌟 Clash YAML</span>
+                  <span v-if="compilingLocalTarget === 'clash'" class="animate-spin text-xs">⏳</span>
+                </div>
+                <div class="text-[10px] text-slate-400">下载 .yaml 配置</div>
+              </button>
+
+              <button
+                @click="downloadLocalCompiled('singbox')"
+                :disabled="!!compilingLocalTarget"
+                class="bg-slate-950 hover:bg-slate-800 border border-amber-500/30 hover:border-amber-500/60 p-2.5 rounded-xl text-left cursor-pointer transition-all space-y-0.5"
+              >
+                <div class="text-[11px] font-bold text-amber-400 flex items-center justify-between">
+                  <span>📦 Sing-Box JSON</span>
+                  <span v-if="compilingLocalTarget === 'singbox'" class="animate-spin text-xs">⏳</span>
+                </div>
+                <div class="text-[10px] text-slate-400">下载 .json 配置</div>
+              </button>
+
+              <button
+                @click="downloadLocalCompiled('surge')"
+                :disabled="!!compilingLocalTarget"
+                class="bg-slate-950 hover:bg-slate-800 border border-rose-500/30 hover:border-rose-500/60 p-2.5 rounded-xl text-left cursor-pointer transition-all space-y-0.5"
+              >
+                <div class="text-[11px] font-bold text-rose-400 flex items-center justify-between">
+                  <span>⚡ Surge Rules</span>
+                  <span v-if="compilingLocalTarget === 'surge'" class="animate-spin text-xs">⏳</span>
+                </div>
+                <div class="text-[10px] text-slate-400">下载 .conf 规则</div>
+              </button>
+
+              <button
+                @click="downloadLocalCompiled('base64')"
+                :disabled="!!compilingLocalTarget"
+                class="bg-slate-950 hover:bg-slate-800 border border-emerald-500/30 hover:border-emerald-500/60 p-2.5 rounded-xl text-left cursor-pointer transition-all space-y-0.5"
+              >
+                <div class="text-[11px] font-bold text-emerald-400 flex items-center justify-between">
+                  <span>🍎 Base64 节点</span>
+                  <span v-if="compilingLocalTarget === 'base64'" class="animate-spin text-xs">⏳</span>
+                </div>
+                <div class="text-[10px] text-slate-400">下载 .txt 节点</div>
+              </button>
+
+              <button
+                @click="downloadLocalCompiled('js')"
+                :disabled="!!compilingLocalTarget"
+                class="bg-slate-950 hover:bg-slate-800 border border-purple-500/30 hover:border-purple-500/60 p-2.5 rounded-xl text-left cursor-pointer transition-all space-y-0.5 col-span-2 sm:col-span-1"
+              >
+                <div class="text-[11px] font-bold text-purple-400 flex items-center justify-between">
+                  <span>💻 JS 覆写脚本</span>
+                  <span v-if="compilingLocalTarget === 'js'" class="animate-spin text-xs">⏳</span>
+                </div>
+                <div class="text-[10px] text-slate-400">下载 .js 脚本</div>
+              </button>
+            </div>
+          </div>
+
+          <!-- 聚合总流量看板 -->
+          <div class="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-850 border border-slate-800 rounded-3xl p-6 shadow-2xl relative overflow-hidden">
+            <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-5 pb-4 border-b border-slate-800">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+                </div>
+                <div>
+                  <h2 class="text-base font-bold text-white flex items-center gap-2">
+                    <span>多订阅聚合流量总览</span>
+                    <span class="text-[10px] bg-cyan-500/10 text-cyan-400 px-2 py-0.5 rounded-full border border-cyan-500/20 font-mono">Live Quota</span>
+                  </h2>
+                  <p class="text-xs text-slate-400">实时解析上游 Subscription-Userinfo 响应头，汇总所有节点的已用量与剩余时间</p>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2 w-full md:w-auto">
+                <button
+                  v-if="!currentUser.isGuest"
+                  @click="refreshAllSubs"
+                  :disabled="refreshingSubs"
+                  class="flex-1 md:flex-initial bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-cyan-400 border border-slate-700 text-xs px-4 py-2.5 rounded-xl font-medium flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                >
+                  <svg class="w-3.5 h-3.5" :class="refreshingSubs ? 'animate-spin' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                  <span>{{ refreshingSubs ? '正在同步上游...' : '一键同步刷新' }}</span>
+                </button>
+                <button
+                  @click="openAddSubModal"
+                  class="flex-1 md:flex-initial bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs px-4 py-2.5 rounded-xl font-semibold flex items-center justify-center gap-1.5 shadow-lg shadow-cyan-500/20 transition-all cursor-pointer"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+                  <span>添加订阅源</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 统计指标网格 -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
+              <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800/90 flex flex-col justify-between">
+                <span class="text-xs text-slate-400 font-medium">总计已用流量</span>
+                <div class="text-xl font-extrabold text-cyan-400 mt-1 font-mono">
+                  {{ formatBytes(totalTrafficStats.used) }}
+                </div>
+                <span class="text-[11px] text-slate-500 mt-1">
+                  📤 上传: {{ formatBytes(totalTrafficStats.upload) }} | 📥 下载: {{ formatBytes(totalTrafficStats.download) }}
+                </span>
+              </div>
+
+              <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800/90 flex flex-col justify-between">
+                <span class="text-xs text-slate-400 font-medium">订阅总配额 / 剩余</span>
+                <div class="text-xl font-extrabold text-emerald-400 mt-1 font-mono">
+                  {{ totalTrafficStats.total > 0 ? formatBytes(totalTrafficStats.remaining) : '无上限 / 未提供' }}
+                </div>
+                <span class="text-[11px] text-slate-500 mt-1">
+                  总额: {{ totalTrafficStats.total > 0 ? formatBytes(totalTrafficStats.total) : '根据机场规则' }}
+                </span>
+              </div>
+
+              <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800/90 flex flex-col justify-between">
+                <span class="text-xs text-slate-400 font-medium">账户最早到期日</span>
+                <div class="text-xl font-extrabold mt-1 font-mono" :class="totalTrafficStats.earliestExpire ? 'text-amber-400' : 'text-emerald-400'">
+                  {{ totalTrafficStats.earliestExpire ? calcDaysLeft(totalTrafficStats.earliestExpire) : '永久有效' }}
+                </div>
+                <span class="text-[11px] text-slate-500 mt-1">
+                  {{ totalTrafficStats.earliestExpire ? formatDate(new Date(totalTrafficStats.earliestExpire).toISOString()) : '所有订阅均无过期限制' }}
+                </span>
+              </div>
+
+              <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800/90 flex flex-col justify-between">
+                <span class="text-xs text-slate-400 font-medium">已聚合节点总数</span>
+                <div class="text-xl font-extrabold text-white mt-1 font-mono">
+                  {{ totalTrafficStats.totalNodes }} <span class="text-xs font-normal text-slate-400">个节点</span>
+                </div>
+                <span class="text-[11px] text-cyan-400 mt-1">
+                  来自 {{ (config.subscriptions || []).filter(s => s.enabled !== false).length }} 个活跃订阅源
+                </span>
+              </div>
+            </div>
+
+            <!-- 聚合进度条 -->
+            <div v-if="totalTrafficStats.total > 0" class="space-y-1.5">
+              <div class="flex justify-between text-xs font-medium">
+                <span class="text-slate-300">总流量使用率</span>
+                <span class="text-cyan-400 font-mono font-bold">{{ totalTrafficStats.percentUsed }}%</span>
+              </div>
+              <div class="w-full bg-slate-950 h-3 rounded-full overflow-hidden border border-slate-800 p-0.5">
+                <div
+                  class="h-full rounded-full transition-all duration-500 bg-gradient-to-r from-cyan-500 via-blue-500 to-indigo-500 shadow-lg shadow-cyan-500/30"
+                  :style="{ width: `${totalTrafficStats.percentUsed}%` }"
+                ></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 订阅源列表 -->
+          <div class="space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>📡 已配置的上游订阅源列表</span>
+                <span class="text-xs text-slate-500 font-normal">({{ (config.subscriptions || []).length }} 个)</span>
+              </h3>
+            </div>
+
+            <!-- 空状态提示 -->
+            <div v-if="!config.subscriptions || config.subscriptions.length === 0" class="bg-slate-900 border border-dashed border-slate-800 rounded-3xl p-12 text-center space-y-3">
+              <div class="w-14 h-14 bg-slate-800/80 rounded-2xl flex items-center justify-center text-slate-400 mx-auto text-2xl">
+                🛰️
+              </div>
+              <h4 class="text-sm font-bold text-white">暂未添加任何上游订阅</h4>
+              <p class="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+                你可以添加你的自建 VPS 节点、订阅链接或各大机场订阅。系统将自动识别来源类型，聚合全部节点并汇总流量与到期时间！
+              </p>
+              <button
+                @click="openAddSubModal"
+                class="mt-2 inline-flex items-center gap-1.5 bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-semibold text-xs px-5 py-2.5 rounded-xl shadow-lg shadow-cyan-500/20 cursor-pointer"
+              >
+                <span>➕ 立即添加第一个订阅源</span>
+              </button>
+            </div>
+
+            <!-- 订阅卡片网格 -->
+            <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+              <div
+                v-for="sub in sortedSubscriptions"
+                :key="sub.id"
+                :class="sub.enabled !== false ? 'border-slate-800 bg-slate-900 shadow-xl' : 'border-slate-800/60 bg-slate-950/70 opacity-65 grayscale-[25%] shadow-none'"
+                class="border rounded-2xl p-5 flex flex-col justify-between gap-3.5 transition-all"
+              >
+                <!-- 卡片头部 (严格单行不换行，标题超长自动省略) -->
+                <div>
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="min-w-0 flex-1 flex items-center gap-2">
+                      <span class="text-sm font-bold text-white truncate max-w-[130px] sm:max-w-[190px]" :title="sub.name">{{ sub.name }}</span>
+
+                      <!-- 自动识别的来源平台徽章 -->
+                      <span v-if="sub.sourceType" class="text-[10px] bg-slate-800 text-cyan-300 px-2 py-0.5 rounded-md border border-slate-700 font-medium shrink-0">
+                        🏷️ {{ sub.sourceType }}
+                      </span>
+
+                      <span v-if="sub.prefix" class="text-[10px] bg-purple-500/10 text-purple-300 px-2 py-0.5 rounded-md border border-purple-500/20 font-mono shrink-0">
+                        [{{ sub.prefix }}]
+                      </span>
+                      <!-- 启用/在线/错误状态 -->
+                      <span v-if="sub.enabled === false" class="text-[10px] bg-amber-500/10 text-amber-400 px-2 py-0.5 rounded-full border border-amber-500/20 font-medium shrink-0">
+                        ⏸️ 已停用
+                      </span>
+                      <span v-else-if="sub.status === 'error'" :title="sub.error || '上游订阅响应错误'" class="text-[10px] bg-rose-500/10 text-rose-400 px-2 py-0.5 rounded-full border border-rose-500/20 font-medium shrink-0 cursor-help">
+                        ⚠️ 错误
+                      </span>
+                      <span v-else class="text-[10px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/20 font-mono shrink-0">
+                        🟢 {{ sub.nodesCount || 0 }} 节点
+                      </span>
+                    </div>
+
+                    <!-- 启用/停用 高质感胶囊开关 -->
+                    <div class="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        @click="sub.enabled = (sub.enabled === false ? true : false); toggleSubEnabled(sub);"
+                        :class="sub.enabled !== false ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-slate-950 border-slate-800 text-slate-500 hover:text-slate-300'"
+                        class="px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer select-none hover:opacity-90 active:scale-95 shrink-0"
+                        :title="sub.enabled !== false ? '点击停用该订阅源' : '点击启用该订阅源'"
+                      >
+                        <span
+                          :class="sub.enabled !== false ? 'bg-emerald-400' : 'bg-slate-600'"
+                          class="w-2 h-2 rounded-full inline-block transition-all"
+                        ></span>
+                        <span>{{ sub.enabled !== false ? '启用中' : '已停用' }}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <p class="text-[11px] font-mono text-slate-500 truncate mt-1.5 select-all">{{ sub.url }}</p>
+                  <p v-if="sub.status === 'error' && sub.error" class="text-[11px] text-rose-400 font-mono mt-0.5 flex items-center gap-1">
+                    <span>❌ 失败: {{ sub.error }}</span>
+                  </p>
+                </div>
+
+                <!-- 实时流量看板进度条 -->
+                <div v-if="sub.userInfo" class="bg-slate-950 p-3 rounded-xl border border-slate-800/80 space-y-2">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-slate-400">已用 / 总量</span>
+                    <span class="font-mono text-cyan-300 font-bold">
+                      {{ formatBytes(sub.userInfo.used) }} / {{ sub.userInfo.total > 0 ? formatBytes(sub.userInfo.total) : '无上限' }}
+                      <span v-if="sub.userInfo.percentUsed">({{ sub.userInfo.percentUsed }}%)</span>
+                    </span>
+                  </div>
+
+                  <div v-if="sub.userInfo.total > 0" class="w-full bg-slate-900 h-2 rounded-full overflow-hidden border border-slate-800">
+                    <div
+                      class="h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-500"
+                      :style="{ width: `${sub.userInfo.percentUsed}%` }"
+                    ></div>
+                  </div>
+
+                  <div class="flex items-center justify-between text-[10px] text-slate-500 pt-0.5">
+                    <span>📤 上传: {{ formatBytes(sub.userInfo.upload) }} | 📥 下载: {{ formatBytes(sub.userInfo.download) }}</span>
+                    <span :class="getSubExpireInfo(sub).isPermanent ? 'text-emerald-400' : 'text-amber-400'" class="font-medium">
+                      {{ getSubExpireInfo(sub).text }} ({{ getSubExpireInfo(sub).date }})
+                    </span>
+                  </div>
+                </div>
+
+                <!-- 自建单节点 / 无上游流量接口展示 -->
+                <div v-else class="bg-slate-950/70 p-3 rounded-xl border border-slate-800/80 space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <div class="flex items-center gap-1.5 text-slate-400">
+                      <span class="text-xs">⚡</span>
+                      <span>流量配额:</span>
+                      <span class="text-cyan-300 font-mono font-medium">无上限限制 (独享 VPS 宽带)</span>
+                    </div>
+                    <span class="text-[10px] bg-slate-900 border border-slate-800 text-slate-400 px-2 py-0.5 rounded-md font-mono">
+                      自建节点
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-900">
+                    <span>📡 独立协议直连</span>
+                    <span :class="getSubExpireInfo(sub).isPermanent ? 'text-emerald-400' : 'text-amber-400'" class="font-medium">
+                      {{ getSubExpireInfo(sub).text }} ({{ getSubExpireInfo(sub).date }})
+                    </span>
+                  </div>
+                </div>
+
+                <!-- 卡片底部操作栏 (左侧地区选择+同步，右侧操作按钮) -->
+                <div class="flex items-center justify-between pt-2 border-t border-slate-800/60 text-xs gap-2 flex-wrap">
+                  <div class="flex items-center gap-2 text-[10px] text-slate-500 min-w-0">
+                    <!-- 地区选择器 -->
+                    <div class="flex items-center gap-1 bg-slate-950 px-2 py-0.5 rounded-md border border-slate-800 text-[10px]" title="指定归属国家：多国家机场选智能识别，单地区VPS可锁定">
+                      <select
+                        v-model="sub.defaultRegion"
+                        @change="markDirty(); saveConfig();"
+                        class="bg-transparent text-slate-300 border-none outline-none cursor-pointer text-[10px] font-medium"
+                      >
+                        <option value="">🤖 智能识别</option>
+                        <option disabled class="text-slate-500 font-bold bg-slate-900">── 仅单地区 VPS 可锁定 ──</option>
+                        <option value="US">🇺🇸 美国 (US)</option>
+                        <option value="HK">🇭🇰 香港 (HK)</option>
+                        <option value="JP">🇯🇵 日本 (JP)</option>
+                        <option value="SG">🇸🇬 新加坡 (SG)</option>
+                        <option value="TW">🇹🇼 台湾 (TW)</option>
+                        <option value="KR">🇰🇷 韩国 (KR)</option>
+                        <option value="GB">🇬🇧 英国 (GB)</option>
+                        <option value="DE">🇩🇪 德国 (DE)</option>
+                        <option value="FR">🇫🇷 法国 (FR)</option>
+                        <option value="CA">🇨🇦 加拿大 (CA)</option>
+                        <option value="AU">🇦🇺 澳大利亚 (AU)</option>
+                      </select>
+                    </div>
+                    <span class="truncate" title="收到客户端订阅请求时检查上游缓存是否到期">🔄 {{ sub.autoRefreshInterval === 0 ? '手动' : (sub.autoRefreshInterval >= 60 ? (sub.autoRefreshInterval/60) + 'h' : sub.autoRefreshInterval + 'm') }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button
+                      v-if="!currentUser.isGuest"
+                      @click="toggleInspectNodes(sub)"
+                      class="text-xs text-indigo-400 hover:text-indigo-300 transition-colors cursor-pointer flex items-center gap-1 font-medium"
+                    >
+                      <span>{{ activeInspectSubId === sub.id ? '收起节点 ▲' : '查看节点 ▼' }}</span>
+                    </button>
+                    <button
+                      v-if="!currentUser.isGuest"
+                      @click="testSingleSub(sub)"
+                      class="text-xs text-cyan-400 hover:text-cyan-300 transition-colors cursor-pointer"
+                    >
+                      测试同步
+                    </button>
+                    <button
+                      @click="sub.enabled = (sub.enabled === false ? true : false); toggleSubEnabled(sub);"
+                      :class="sub.enabled !== false ? 'text-amber-400/90 hover:text-amber-300' : 'text-emerald-400 hover:text-emerald-300 font-semibold'"
+                      class="text-xs transition-colors cursor-pointer"
+                    >
+                      {{ sub.enabled !== false ? '停用' : '启用' }}
+                    </button>
+                    <button
+                      @click="openEditSubModal(sub)"
+                      class="text-xs text-slate-400 hover:text-white transition-colors cursor-pointer"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      @click="deleteSub(sub.id)"
+                      class="text-xs text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 展开的节点详情抽屉 -->
+                <div v-if="activeInspectSubId === sub.id" class="pt-3 border-t border-slate-800 space-y-2">
+                  <div class="flex items-center justify-between text-[11px] text-slate-400 flex-wrap gap-2">
+                    <div class="flex items-center gap-2">
+                      <span class="font-semibold text-slate-300">📋 包含节点明细 ({{ inspectNodesList.length }} 个)</span>
+                      <span class="text-[10px] bg-amber-500/10 text-amber-300 border border-amber-500/20 px-2 py-0.5 rounded-full font-medium flex items-center gap-1">
+                        <span>⚡ 优选池: {{ countAutoTestInSub(inspectNodesList) }} / {{ inspectNodesList.length }}</span>
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-2 text-[10px]">
+                      <button type="button" @click="bulkSetAutoTest(inspectNodesList, true)" class="text-cyan-400 hover:text-cyan-300 transition-colors font-medium cursor-pointer">
+                        ✅ 全部参与优选
+                      </button>
+                      <span class="text-slate-600">|</span>
+                      <button type="button" @click="bulkSetAutoTest(inspectNodesList, false)" class="text-slate-400 hover:text-slate-200 transition-colors cursor-pointer">
+                        🚫 全部排除优选
+                      </button>
+                    </div>
+                  </div>
+
+                  <div v-if="inspectLoading" class="text-center py-4 text-xs text-slate-400">
+                    <span class="animate-spin inline-block mr-1.5">⏳</span> 正在解析节点明细...
+                  </div>
+                  <div v-else-if="!inspectNodesList.length" class="text-center py-3 text-xs text-slate-500 bg-slate-950 rounded-xl border border-slate-800">
+                    暂未解析到有效节点或上游订阅响应异常
+                  </div>
+                  <div v-else class="space-y-1.5 max-h-60 overflow-y-auto custom-scrollbar pr-1">
+                    <div
+                      v-for="(n, nIdx) in inspectNodesList"
+                      :key="nIdx"
+                      class="bg-slate-950 p-2.5 rounded-xl border border-slate-800/80 flex items-center justify-between text-xs gap-2 hover:border-slate-700 transition-all"
+                    >
+                      <div class="min-w-0 flex-1">
+                        <div class="font-bold text-white truncate text-[11px]">{{ n.name }}</div>
+                        <div class="text-[10px] text-slate-500 font-mono truncate mt-0.5">
+                          {{ n.server }}:{{ n.port }}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <span class="text-[9px] bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 px-1.5 py-0.5 rounded font-mono font-bold">{{ n.type }}</span>
+                        <span class="text-[10px] bg-slate-900 border border-slate-700 px-2 py-0.5 rounded text-slate-300 font-medium">{{ n.countryFlag }} {{ n.countryName }}</span>
+                        <button
+                          type="button"
+                          @click="toggleNodeAutoTest(n)"
+                          :class="isNodeInAutoTest(n) ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25' : 'bg-slate-900 text-slate-500 border-slate-800 hover:text-slate-400 line-through opacity-60'"
+                          class="text-[10px] font-bold px-2 py-0.5 rounded-lg border transition-all cursor-pointer flex items-center gap-0.5"
+                          :title="isNodeInAutoTest(n) ? '点击将该节点从自动优选池中排除' : '点击将该节点加入自动优选池'"
+                        >
+                          <span>{{ isNodeInAutoTest(n) ? '⚡ 优选' : '🚫 排除' }}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+
+          <!-- ⚡ 全局自动优选 (URLTest) 候选池深度定制卡片 -->
+          <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
+            <div class="flex items-center justify-between pb-4 border-b border-slate-800">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-orange-500/20 border border-amber-500/30 flex items-center justify-center text-xl text-amber-400">
+                  ⚡
+                </div>
+                <div>
+                  <h3 class="text-base font-bold text-white flex items-center gap-2">
+                    <span>全局自动优选 (URLTest) 候选池定制</span>
+                    <span class="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full font-mono">精准节点池</span>
+                  </h3>
+                  <p class="text-xs text-slate-400">自定义参与「⚡ 自动优选」与「🛡️ 故障转移」的节点范围，支持按地区圈定、按关键字包含/排除及手动勾选</p>
+                </div>
+              </div>
+              <button
+                v-if="config.excludedAutoTestNodes && config.excludedAutoTestNodes.length > 0"
+                type="button"
+                @click="resetAllExcludedNodes"
+                class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white px-3 py-1.5 rounded-xl border border-slate-700 transition-colors cursor-pointer"
+              >
+                🔄 恢复全部 (已排除 {{ config.excludedAutoTestNodes.length }} 个)
+              </button>
+            </div>
+
+            <!-- 优选范围模式切换 -->
+            <div class="space-y-4">
+              <div>
+                <label class="text-xs font-semibold text-slate-300 block mb-2">1. 优选地区范围模式</label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div
+                    @click="config.autoTestScope = 'all'; markDirty();"
+                    :class="config.autoTestScope !== 'custom' ? 'border-amber-500/50 bg-amber-500/10' : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'"
+                    class="p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center justify-between"
+                  >
+                    <div>
+                      <div class="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span>🌐 全地区节点参与优选</span>
+                      </div>
+                      <div class="text-[11px] text-slate-400 mt-0.5">所有订阅源解析出的有效节点均进入优选池</div>
+                    </div>
+                    <span v-if="config.autoTestScope !== 'custom'" class="text-amber-400 text-sm">✓</span>
+                  </div>
+
+                  <div
+                    @click="config.autoTestScope = 'custom'; markDirty();"
+                    :class="config.autoTestScope === 'custom' ? 'border-amber-500/50 bg-amber-500/10' : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'"
+                    class="p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center justify-between"
+                  >
+                    <div>
+                      <div class="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span>🎯 仅限指定国家/地区优选</span>
+                      </div>
+                      <div class="text-[11px] text-slate-400 mt-0.5">仅在下方勾选的主流国家节点中测速选择</div>
+                    </div>
+                    <span v-if="config.autoTestScope === 'custom'" class="text-amber-400 text-sm">✓</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 地区多选药丸列表 (当选择 custom 时展开) -->
+              <div v-if="config.autoTestScope === 'custom'" class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800 space-y-2.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-semibold text-slate-300">勾选参与自动优选的国家/地区：</span>
+                  <div class="flex items-center gap-2 text-[10px]">
+                    <button type="button" @click="selectCommonRegions" class="text-amber-400 hover:text-amber-300 font-medium cursor-pointer">常用四国 (港日新美)</button>
+                    <span class="text-slate-600">|</span>
+                    <button type="button" @click="selectAllRegions" class="text-cyan-400 hover:text-cyan-300 cursor-pointer">全选</button>
+                  </div>
+                </div>
+                <div class="flex flex-wrap gap-2 pt-1">
+                  <button
+                    v-for="reg in availableAutoTestRegions"
+                    :key="reg.code"
+                    type="button"
+                    @click="toggleRegionInAutoTest(reg.code)"
+                    :class="isRegionSelectedForAutoTest(reg.code) ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 font-semibold' : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-300'"
+                    class="text-xs px-3 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <span>{{ reg.flag }} {{ reg.name }} ({{ reg.code }})</span>
+                    <span v-if="isRegionSelectedForAutoTest(reg.code)" class="text-[10px]">✓</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 关键词包含与排除筛选 -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label class="text-xs font-semibold text-slate-300 block mb-1">2. 优选包含关键词 (选填)</label>
+                  <input
+                    v-model="config.autoTestIncludeKeywords"
+                    @input="markDirty"
+                    type="text"
+                    placeholder="如: 专线|高速|BGP|01 (正则/关键词)"
+                    class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+                  />
+                  <p class="text-[10px] text-slate-500 mt-1">仅节点名包含此关键词才参与优选，留空不限制</p>
+                </div>
+
+                <div>
+                  <label class="text-xs font-semibold text-slate-300 block mb-1">3. 优选排除关键词 (选填)</label>
+                  <input
+                    v-model="config.autoTestExcludeKeywords"
+                    @input="markDirty"
+                    type="text"
+                    placeholder="如: 2x|3x|高倍率|慢速 (正则/关键词)"
+                    class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+                  />
+                  <p class="text-[10px] text-slate-500 mt-1">节点名包含此关键词将自动从优选池中剔除</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 节点清洗与国旗 Emoji 注入配置卡片 (Sub-Store 核心特性) -->
+          <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
+            <div class="flex items-center justify-between pb-4 border-b border-slate-800">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-cyan-500/20 to-blue-500/20 border border-cyan-500/30 flex items-center justify-center text-xl">
+                  🏷️
+                </div>
+                <div>
+                  <h3 class="text-base font-bold text-white flex items-center gap-2">
+                    <span>节点美化与批量清洗重命名</span>
+                    <span class="text-[10px] bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 px-2 py-0.5 rounded-full font-mono">Sub-Store 管道增强</span>
+                  </h3>
+                  <p class="text-xs text-slate-400">自动智能前置国家/地区国旗 Emoji，并清洗机场杂乱的倍率与广告后缀</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 开关控制网格 -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <!-- 自动国旗 Emoji 开关 -->
+              <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+                <div>
+                  <div class="text-sm font-semibold text-white flex items-center gap-2">
+                    <span>🇨🇳 国旗 Emoji 注入</span>
+                    <span class="text-[10px] bg-emerald-500/10 text-emerald-400 px-1.5 py-0.2 rounded border border-emerald-500/20">智能前置</span>
+                  </div>
+                  <div class="text-xs text-slate-400 mt-1">自动识别 25+ 国家地区并前置国旗，智能去重</div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
+                  <input type="checkbox" v-model="config.enableAutoFlags" @change="markDirty" class="sr-only peer">
+                  <div class="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-500"></div>
+                </label>
+              </div>
+
+              <!-- 自动清除倍率与广告 -->
+              <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+                <div>
+                  <div class="text-sm font-semibold text-white flex items-center gap-2">
+                    <span>🧹 清除广告与倍率</span>
+                    <span class="text-[10px] bg-cyan-500/10 text-cyan-400 px-1.5 py-0.2 rounded border border-cyan-500/20">洁净净化</span>
+                  </div>
+                  <div class="text-xs text-slate-400 mt-1">清洗 (1.5x)、[0.2倍率]、剩余流量、官网链接等</div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
+                  <input type="checkbox" v-model="config.enableCleanAdAndRate" @change="markDirty" class="sr-only peer">
+                  <div class="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-500"></div>
+                </label>
+              </div>
+
+              <!-- 服务器域名辅助识别 -->
+              <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+                <div>
+                  <div class="text-sm font-semibold text-white flex items-center gap-2">
+                    <span>🌐 服务器域名辅助识别</span>
+                    <span class="text-[10px] bg-indigo-500/10 text-indigo-400 px-1.5 py-0.2 rounded border border-indigo-500/20">名称匹配</span>
+                  </div>
+                  <div class="text-xs text-slate-400 mt-1">节点名无地区时，从服务器域名中的国家或城市标识辅助判断；不会查询 IP 数据库</div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
+                  <input type="checkbox" v-model="config.enableGeoIpLookup" @change="markDirty" class="sr-only peer">
+                  <div class="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-500"></div>
+                </label>
+              </div>
+            </div>
+
+            <!-- 自定义正则重命名规则管理器 -->
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-2xl p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-slate-300">⚙️ 自定义批量替换 / 正则重命名规则</span>
+                <button
+                  type="button"
+                  @click="addRenameRule"
+                  class="text-xs text-cyan-400 hover:text-cyan-300 font-medium flex items-center gap-1 cursor-pointer"
+                >
+                  <span>➕ 添加替换规则</span>
+                </button>
+              </div>
+
+              <!-- 规则列表 -->
+              <div v-if="config.customRenameRules && config.customRenameRules.length > 0" class="space-y-2">
+                <div
+                  v-for="(rule, rIdx) in config.customRenameRules"
+                  :key="rIdx"
+                  class="flex items-center gap-2 bg-slate-900/90 p-2.5 rounded-xl border border-slate-800 text-xs"
+                >
+                  <span class="text-slate-500 font-mono w-5 shrink-0 text-center">{{ rIdx + 1 }}</span>
+                  <input
+                    v-model="rule.search"
+                    @input="markDirty"
+                    type="text"
+                    placeholder="查找内容 (如: 专线- 或 (?i)BGP)"
+                    class="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs focus:outline-none focus:border-cyan-500"
+                  />
+                  <span class="text-slate-500">➔</span>
+                  <input
+                    v-model="rule.replace"
+                    @input="markDirty"
+                    type="text"
+                    placeholder="替换为 (留空则删除)"
+                    class="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs focus:outline-none focus:border-cyan-500"
+                  />
+                  <label class="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer shrink-0 px-1">
+                    <input type="checkbox" v-model="rule.isRegex" @change="markDirty" class="rounded bg-slate-950 border-slate-800 text-cyan-500 focus:ring-0" />
+                    <span>正则</span>
+                  </label>
+                  <button
+                    type="button"
+                    @click="removeRenameRule(rIdx)"
+                    class="text-slate-500 hover:text-rose-400 p-1 cursor-pointer transition-colors"
+                    title="删除此规则"
+                  >
+                    &times;
+                  </button>
+                </div>
+              </div>
+              <div v-else class="text-xs text-slate-500 italic py-1">
+                暂未添加自定义替换规则，可点击右上角添加。例如将 <code class="text-cyan-400 font-mono">专线-</code> 替换为 <code class="text-emerald-400 font-mono">[IEPL] </code>。
+              </div>
+            </div>
+
+            <!-- 实时效果预览测试器 -->
+            <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 space-y-2.5">
+              <div class="text-xs font-bold text-slate-300 flex items-center justify-between">
+                <span>⚡ 实时效果预览测试 (Live Preview)</span>
+                <span class="text-[10px] text-slate-500">可同时测试节点名、服务器 IP / 域名，实时查看国旗注入效果</span>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label class="text-[11px] text-slate-400 block mb-1">测试节点名称 (Name)</label>
+                  <input
+                    v-model="testSampleNodeName"
+                    type="text"
+                    placeholder="例如: VIP 专用线路 (1.5x)"
+                    class="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="text-[11px] text-slate-400 block mb-1">测试服务器 IP / 域名 (Server)</label>
+                  <input
+                    v-model="testSampleServerHost"
+                    type="text"
+                    placeholder="例如: 1.1.1.1 或 hk-01.example.com"
+                    class="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-mono"
+                  />
+                </div>
+                <div>
+                  <label class="text-[11px] text-cyan-400 block mb-1">清洗与注入后输出 (最终效果)</label>
+                  <div class="w-full bg-slate-900/90 border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-emerald-400 font-mono font-semibold truncate flex items-center min-h-[38px]">
+                    {{ previewRenamedResult || '等待输入...' }}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 服务端真实测速与死节点剔除配置卡片 (Backend Latency & Dead Node Filter) -->
+          <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
+            <div class="flex items-center justify-between pb-4 border-b border-slate-800">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-rose-500/20 border border-amber-500/30 flex items-center justify-center text-xl">
+                  ⚡
+                </div>
+                <div>
+                  <h3 class="text-base font-bold text-white flex items-center gap-2">
+                    <span>服务端真实测速与死节点剔除</span>
+                    <span class="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full font-mono">Backend Latency Check</span>
+                  </h3>
+                  <p class="text-xs text-slate-400">生成订阅或点击检测时由服务端执行 TCP 连通性测速，可过滤超时节点或按延迟排序</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 开关与参数配置网格 -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <!-- 死节点自动剔除开关 -->
+              <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+                <div>
+                  <div class="text-sm font-semibold text-white flex items-center gap-2">
+                    <span>❌ 自动剔除死节点</span>
+                    <span class="text-[10px] bg-rose-500/10 text-rose-400 px-1.5 py-0.2 rounded border border-rose-500/20">健康过滤</span>
+                  </div>
+                  <div class="text-xs text-slate-400 mt-1">自动过滤不可达或超时的失效节点，确保客户端只收到可用节点</div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
+                  <input type="checkbox" v-model="config.enableDeadNodeFilter" @change="markDirty" class="sr-only peer">
+                  <div class="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
+                </label>
+              </div>
+
+              <!-- 按延迟优选排序开关 -->
+              <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+                <div>
+                  <div class="text-sm font-semibold text-white flex items-center gap-2">
+                    <span>⚡ 按延迟优选排序</span>
+                    <span class="text-[10px] bg-cyan-500/10 text-cyan-400 px-1.5 py-0.2 rounded border border-cyan-500/20">极速前置</span>
+                  </div>
+                  <div class="text-xs text-slate-400 mt-1">按握手延迟由低到高自动排序，最快节点排列在列表最前面</div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
+                  <input type="checkbox" v-model="config.enableLatencySort" @change="markDirty" class="sr-only peer">
+                  <div class="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
+                </label>
+              </div>
+
+              <!-- 超时判定阈值输入 -->
+              <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+                <div class="flex-1 mr-3">
+                  <div class="text-sm font-semibold text-white flex items-center gap-2">
+                    <span>⏱️ 超时判定阈值</span>
+                    <span class="text-[10px] bg-indigo-500/10 text-indigo-400 px-1.5 py-0.2 rounded border border-indigo-500/20">毫秒 (ms)</span>
+                  </div>
+                  <div class="text-xs text-slate-400 mt-1">响应耗时超出该阈值则判定为失效死节点</div>
+                </div>
+                <div class="w-24 shrink-0">
+                  <input
+                    type="number"
+                    v-model.number="config.latencyTimeoutMs"
+                    @input="markDirty"
+                    step="200"
+                    min="500"
+                    max="10000"
+                    placeholder="2000"
+                    class="w-full bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-white text-center font-mono focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- 在线连通性一键测速测试器 -->
+            <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 space-y-4">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <div class="space-y-0.5">
+                  <div class="text-xs font-bold text-slate-300 flex items-center gap-2">
+                    <span>⚡ 全量节点连通性测速面板 (Live Health Monitor)</span>
+                    <span v-if="healthTesting" class="inline-flex items-center gap-1 text-[11px] text-amber-400 font-normal">
+                      <svg class="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"></path></svg>
+                      正在并发测速中...
+                    </span>
+                  </div>
+                  <div class="text-[11px] text-slate-500">点击按钮发起真实网络握手探测，实时查看每个节点的可用性与延迟</div>
+                </div>
+                <button
+                  type="button"
+                  @click="runNodeHealthCheck"
+                  :disabled="healthTesting"
+                  class="px-4 py-2 bg-gradient-to-r from-amber-500 to-rose-600 hover:from-amber-400 hover:to-rose-500 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-lg shadow-amber-500/20 transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>⚡ 立即执行全量测速</span>
+                </button>
+              </div>
+
+              <!-- 统计指示条 -->
+              <div v-if="healthResults" class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800/80 text-xs font-mono">
+                <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
+                  <span class="text-slate-400">总节点数</span>
+                  <span class="font-bold text-white">{{ healthResults.totalNodes }}</span>
+                </div>
+                <div class="bg-slate-900/90 border border-emerald-500/20 rounded-xl p-2.5 flex items-center justify-between">
+                  <span class="text-emerald-400">🟢 正常存活</span>
+                  <span class="font-bold text-emerald-400">{{ healthResults.aliveCount }}</span>
+                </div>
+                <div class="bg-slate-900/90 border border-rose-500/20 rounded-xl p-2.5 flex items-center justify-between">
+                  <span class="text-rose-400">🔴 超时/离线</span>
+                  <span class="font-bold text-rose-400">{{ healthResults.deadCount }}</span>
+                </div>
+                <div class="bg-slate-900/90 border border-cyan-500/20 rounded-xl p-2.5 flex items-center justify-between">
+                  <span class="text-cyan-400">⚡ 平均延迟</span>
+                  <span class="font-bold text-cyan-300">{{ healthResults.avgLatency }} ms</span>
+                </div>
+              </div>
+
+              <!-- 节点测速明细列表 -->
+              <div v-if="healthResults && healthResults.proxies && healthResults.proxies.length > 0" class="max-h-72 overflow-y-auto space-y-1.5 pr-1">
+                <div
+                  v-for="(node, nIdx) in healthResults.proxies"
+                  :key="nIdx"
+                  class="flex items-center justify-between bg-slate-900/80 border border-slate-800/80 rounded-xl px-3 py-2 text-xs"
+                >
+                  <div class="flex items-center gap-2 truncate mr-2">
+                    <span class="text-slate-500 font-mono text-[10px] w-5 text-center">{{ nIdx + 1 }}</span>
+                    <span class="text-slate-200 font-medium truncate">{{ node.name }}</span>
+                    <span class="text-[10px] text-slate-500 font-mono hidden sm:inline">{{ node.server }}:{{ node.port }}</span>
+                  </div>
+                  <div class="shrink-0 font-mono text-[11px]">
+                    <span
+                      v-if="node.alive && node.latency < 150"
+                      class="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold"
+                    >
+                      🟢 {{ node.latency }} ms
+                    </span>
+                    <span
+                      v-else-if="node.alive"
+                      class="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-400 border border-amber-500/20 font-semibold"
+                    >
+                      🟡 {{ node.latency }} ms
+                    </span>
+                    <span
+                      v-else
+                      class="px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-400 border border-rose-500/20 font-semibold"
+                      :title="node.error || 'TIMEOUT'"
+                    >
+                      🔴 离线 / 超时
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div v-else-if="!healthTesting" class="text-xs text-slate-500 italic py-1 text-center">
+                尚未执行测速，点击上方「立即执行全量测速」即可并发探测所有上游节点的真实网络状态。
+              </div>
+            </div>
+          </div>
+        </div>

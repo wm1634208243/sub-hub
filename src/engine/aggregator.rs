@@ -1,6 +1,7 @@
 use crate::engine::fetcher::SubscriptionFetcher;
 use crate::engine::renamer::{detect_node_primary_region, format_node_name, REGION_FLAGS};
 use crate::models::{ProxyNode, UserConfig};
+use futures_util::stream::{self, StreamExt};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 
@@ -11,10 +12,278 @@ pub struct AggregatedResult {
     pub proxies: Vec<ProxyNode>,
 }
 
+#[derive(Debug)]
+pub enum AggregationError {
+    NoEnabledSubscriptions,
+    UpstreamUnavailable,
+    NoHealthyNodes,
+    Capacity(String),
+    InvalidConfiguration(String),
+    Serialization(String),
+}
+
+impl std::fmt::Display for AggregationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoEnabledSubscriptions => formatter.write_str("没有已启用的订阅源"),
+            Self::UpstreamUnavailable => formatter.write_str("所有已启用订阅均未返回有效代理节点"),
+            Self::NoHealthyNodes => formatter.write_str("健康检测未发现可连接的公网节点"),
+            Self::Capacity(message)
+            | Self::InvalidConfiguration(message)
+            | Self::Serialization(message) => formatter.write_str(message),
+        }
+    }
+}
+
+pub const MAX_HEALTH_CHECK_NODES: usize = 1_000;
+pub const DEFAULT_PROXY_GROUP_NAME: &str = "🚀 节点选择";
+pub const FIXED_PROXY_GROUP_NAMES: &[&str] = &[
+    "⚡ 自动优选",
+    "🤖 AI 专线",
+    "🎬 国际流媒体",
+    "📲 Telegram",
+    "🎮 游戏平台",
+    "🍎 Apple / 微软",
+    "🐟 漏网之鱼",
+];
+pub const AD_DOMAINS: &[&str] = &[
+    "adservice.google.com",
+    "googleadservices.com",
+    "doubleclick.net",
+    "googlesyndication.com",
+];
+pub const AD_KEYWORDS: &[&str] = &["adservice", "adserver", "telemetry"];
+pub const AI_DOMAINS: &[&str] = &[
+    "openai.com",
+    "chatgpt.com",
+    "ai.com",
+    "anthropic.com",
+    "claude.ai",
+    "oaistatic.com",
+    "oaiusercontent.com",
+    "gemini.google.com",
+    "x.ai",
+    "grok.com",
+    "mistral.ai",
+    "copilot.microsoft.com",
+    "perplexity.ai",
+    "deepseek.com",
+];
+pub const MEDIA_DOMAINS: &[&str] = &[
+    "youtube.com",
+    "googlevideo.com",
+    "ytimg.com",
+    "netflix.com",
+    "netflix.net",
+    "nflxvideo.net",
+    "disneyplus.com",
+    "spotify.com",
+    "hulu.com",
+    "hbo.com",
+    "max.com",
+    "primevideo.com",
+    "tiktok.com",
+    "twitch.tv",
+    "bilibili.tv",
+    "bahamut.com.tw",
+];
+pub const TELEGRAM_DOMAINS: &[&str] = &[
+    "t.me",
+    "telegram.org",
+    "telegram.me",
+    "tdesktop.com",
+    "telesco.pe",
+];
+pub const TELEGRAM_IPS: &[&str] = &[
+    "91.108.4.0/22",
+    "91.108.8.0/22",
+    "91.108.12.0/22",
+    "91.108.16.0/22",
+    "91.108.20.0/22",
+    "91.108.56.0/22",
+    "149.154.160.0/20",
+    "149.154.164.0/22",
+    "149.154.168.0/22",
+    "149.154.172.0/22",
+];
+pub const GAME_DOMAINS: &[&str] = &[
+    "steampowered.com",
+    "steamcommunity.com",
+    "steamgames.com",
+    "epicgames.com",
+    "ea.com",
+    "origin.com",
+    "playstation.com",
+    "playstation.net",
+    "xboxlive.com",
+    "battle.net",
+    "blizzard.com",
+    "riotgames.com",
+];
+pub const APPLE_MICROSOFT_DOMAINS: &[&str] = &[
+    "apple.com",
+    "icloud.com",
+    "itunes.com",
+    "apple-cloudkit.com",
+    "microsoft.com",
+    "windowsupdate.com",
+    "office.com",
+    "live.com",
+    "azure.com",
+];
+pub const GITHUB_DEVELOPER_DOMAINS: &[&str] = &[
+    "github.com",
+    "githubusercontent.com",
+    "githubassets.com",
+    "git-lfs.github.com",
+    "github.io",
+    "github.community",
+    "github.blog",
+    "ghcr.io",
+    "nodeseek.com",
+    "linux.do",
+    "v2ex.com",
+    "hostloc.com",
+    "gitlab.com",
+];
+
+pub fn allow_process_rules(config: &UserConfig, client_ua: &str) -> bool {
+    let desktop_selected = config
+        .target_platforms
+        .iter()
+        .any(|platform| matches!(platform.as_str(), "macos" | "windows"));
+    if !desktop_selected {
+        return false;
+    }
+    if !config.enable_auto_platform_detect || client_ua.is_empty() {
+        return true;
+    }
+    let ua = client_ua.to_ascii_lowercase();
+    ![
+        "iphone",
+        "ipad",
+        "ipod",
+        "ios",
+        "stash",
+        "android",
+        "cfnetwork",
+    ]
+    .iter()
+    .any(|marker| ua.contains(marker))
+}
+
+pub fn normalized_ip_cidr(value: &str) -> String {
+    let value = value.trim();
+    if value.contains('/') {
+        return value.to_string();
+    }
+    match value.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(_)) => format!("{value}/32"),
+        Ok(std::net::IpAddr::V6(_)) => format!("{value}/128"),
+        Err(_) => value.to_string(),
+    }
+}
+
+pub(crate) fn effective_nameservers(config: &UserConfig) -> Vec<String> {
+    if config.nameservers.is_empty() {
+        vec![
+            "223.5.5.5".to_string(),
+            "119.29.29.29".to_string(),
+            "180.76.76.76".to_string(),
+            "https://223.5.5.5/dns-query".to_string(),
+            "https://1.12.12.12/dns-query".to_string(),
+        ]
+    } else {
+        config.nameservers.clone()
+    }
+}
+
+pub(crate) fn effective_fallback_dns(config: &UserConfig) -> Vec<String> {
+    if config.fallback_dns.is_empty() {
+        vec![
+            "https://1.1.1.1/dns-query".to_string(),
+            "https://8.8.8.8/dns-query".to_string(),
+        ]
+    } else {
+        config.fallback_dns.clone()
+    }
+}
+
+pub(crate) fn effective_fake_ip_filter(config: &UserConfig) -> Vec<String> {
+    let mut result = vec![
+        "*.lan".to_string(),
+        "*.local".to_string(),
+        "*.internal".to_string(),
+        "*.home.arpa".to_string(),
+        "time.*.com".to_string(),
+        "time.*.gov".to_string(),
+        "time.*.edu.cn".to_string(),
+        "time.*.apple.com".to_string(),
+        "time1.cloud.tencent.com".to_string(),
+        "*.ntp.org.cn".to_string(),
+        "ntp.*.com".to_string(),
+        "localhost.ptlogin2.qq.com".to_string(),
+        "*.srv.nintendo.net".to_string(),
+        "*.stun.*.*".to_string(),
+        "+.msftconnecttest.com".to_string(),
+        "+.msftncsi.com".to_string(),
+    ];
+    for item in &config.fake_ip_filter {
+        if !result
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(item))
+        {
+            result.push(item.clone());
+        }
+    }
+    result
+}
+
+pub fn generated_proxy_group_names(config: &UserConfig) -> Vec<String> {
+    let mut names = vec![config
+        .custom_proxy_group_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(DEFAULT_PROXY_GROUP_NAME)
+        .to_string()];
+    names.extend(
+        FIXED_PROXY_GROUP_NAMES
+            .iter()
+            .map(|name| (*name).to_string()),
+    );
+    names.extend(
+        config
+            .subscriptions
+            .iter()
+            .map(|subscription| format!("⚡ 优选 · {}", subscription.name)),
+    );
+    for region in REGION_FLAGS {
+        names.push(format!("{} {}自动", region.flag, region.name));
+        names.push(format!("{} {}故障转移", region.flag, region.name));
+    }
+    names
+}
+
+fn unique_proxy_name(used_names: &mut HashSet<String>, desired: String) -> String {
+    if used_names.insert(desired.clone()) {
+        return desired;
+    }
+    for suffix in 2_u64.. {
+        let candidate = format!("{desired} ({suffix})");
+        if used_names.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    unreachable!("u64 suffix space exhausted")
+}
+
 pub async fn aggregate_clash_yaml(
     config: &UserConfig,
     fetcher: &SubscriptionFetcher,
-) -> Result<AggregatedResult, String> {
+    client_ua: &str,
+) -> Result<AggregatedResult, AggregationError> {
+    const MAX_AGGREGATED_NODES: usize = 20_000;
     let mut all_proxies: Vec<ProxyNode> = Vec::new();
     let mut sub_group_map: Vec<(String, Vec<String>)> = Vec::new();
 
@@ -23,123 +292,130 @@ pub async fn aggregate_clash_yaml(
     let mut agg_total: u64 = 0;
     let mut min_expire: Option<u64> = None;
 
-    let mut seen_names: HashMap<String, usize> = HashMap::new();
-    let mut sub_info_nodes = Vec::new();
+    let mut seen_names: HashSet<String> = generated_proxy_group_names(config)
+        .into_iter()
+        .chain([
+            "DIRECT".to_string(),
+            "REJECT".to_string(),
+            "GLOBAL".to_string(),
+        ])
+        .collect();
 
-    let enabled_subs: Vec<_> = config.subscriptions.iter().filter(|s| s.enabled && !s.url.is_empty()).collect();
-    let fetch_futs = enabled_subs.iter().map(|sub| async move {
-        let prefix = sub.prefix.as_deref().or(Some(&sub.name)).unwrap_or_default();
-        let res = fetcher.fetch(&sub.url, prefix, false).await;
-        (*sub, res)
-    });
-    let fetched_results = futures::future::join_all(fetch_futs).await;
+    let fetch_specs: Vec<_> = config
+        .subscriptions
+        .iter()
+        .filter(|sub| sub.enabled && !sub.url.is_empty())
+        .map(|sub| {
+            (
+                sub.id.clone(),
+                sub.url.clone(),
+                sub.prefix.clone().unwrap_or_else(|| sub.name.clone()),
+                sub.auto_refresh_interval.min(10_080) as u64,
+            )
+        })
+        .collect();
+    if fetch_specs.is_empty() {
+        return Err(AggregationError::NoEnabledSubscriptions);
+    }
+    let fetch_jobs = fetch_specs
+        .into_iter()
+        .map(|(id, url, prefix, cache_minutes)| async move {
+            let cache_ttl = if cache_minutes == 0 {
+                std::time::Duration::from_secs(10 * 365 * 24 * 60 * 60)
+            } else {
+                std::time::Duration::from_secs(cache_minutes * 60)
+            };
+            let result = fetcher
+                .fetch_with_cache_ttl(&url, &prefix, false, cache_ttl)
+                .await;
+            (id, result)
+        });
+    let mut fetch_results: HashMap<_, _> = stream::iter(fetch_jobs)
+        .buffer_unordered(8)
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect();
 
-    for (sub, fetched_res) in fetched_results {
-        let mut sub_upload: u64 = 0;
-        let mut sub_download: u64 = 0;
-        let mut sub_total: u64 = 0;
-        let mut sub_min_expire: Option<u64> = None;
+    for sub in &config.subscriptions {
+        if !sub.enabled || sub.url.is_empty() {
+            continue;
+        }
+
+        let fetched_res = fetch_results
+            .remove(&sub.id)
+            .unwrap_or_else(|| Err("订阅拉取任务异常终止".to_string()));
 
         let mut current_sub_nodes = Vec::new();
 
-        if let Ok(res) = &fetched_res {
-            let ui_opt = res.user_info.as_ref().or(sub.user_info.as_ref());
-            if let Some(ui) = ui_opt {
-                if let Some(up) = ui.get("upload").and_then(|v| v.as_u64()) { sub_upload += up; agg_upload += up; }
-                if let Some(down) = ui.get("download").and_then(|v| v.as_u64()) { sub_download += down; agg_download += down; }
-                if let Some(tot) = ui.get("total").and_then(|v| v.as_u64()) { sub_total += tot; agg_total += tot; }
-                if let Some(exp) = ui.get("expire").and_then(|v| v.as_u64()) {
-                    if exp > 0 {
-                        let exp_sec = if exp > 100_000_000_000 { exp / 1000 } else { exp };
-                        sub_min_expire = Some(sub_min_expire.map_or(exp_sec, |m| m.min(exp_sec)));
-                        min_expire = Some(min_expire.map_or(exp_sec, |m| m.min(exp_sec)));
-                    }
-                }
+        if let Err(error) = &fetched_res {
+            tracing::warn!("Failed to fetch subscription {}: {}", sub.name, error);
+        }
+        let user_info = fetched_res
+            .as_ref()
+            .ok()
+            .and_then(|result| result.user_info.as_ref())
+            .or(sub.user_info.as_ref());
+        if let Some(info) = user_info {
+            if let Some(upload) = info.get("upload").and_then(|value| value.as_u64()) {
+                agg_upload = agg_upload.saturating_add(upload);
             }
-            if let Some(exp_str) = &sub.custom_expire {
-                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp_str) {
-                    let sec = dt.timestamp() as u64;
-                    if sec > 0 {
-                        sub_min_expire = Some(sub_min_expire.map_or(sec, |m| m.min(sec)));
-                        min_expire = Some(min_expire.map_or(sec, |m| m.min(sec)));
-                    }
-                } else if let Ok(dt) = chrono::NaiveDate::parse_from_str(exp_str, "%Y-%m-%d") {
-                    if let Some(ndt) = dt.and_hms_opt(23, 59, 59) {
-                        let sec = ndt.and_utc().timestamp() as u64;
-                        if sec > 0 {
-                            sub_min_expire = Some(sub_min_expire.map_or(sec, |m| m.min(sec)));
-                            min_expire = Some(min_expire.map_or(sec, |m| m.min(sec)));
-                        }
-                    }
-                }
+            if let Some(download) = info.get("download").and_then(|value| value.as_u64()) {
+                agg_download = agg_download.saturating_add(download);
             }
-        } else if let Err(e) = &fetched_res {
-            tracing::warn!("Failed to fetch subscription {}: {}", sub.name, e);
-            if let Some(ui) = &sub.user_info {
-                if let Some(up) = ui.get("upload").and_then(|v| v.as_u64()) { sub_upload += up; agg_upload += up; }
-                if let Some(down) = ui.get("download").and_then(|v| v.as_u64()) { sub_download += down; agg_download += down; }
-                if let Some(tot) = ui.get("total").and_then(|v| v.as_u64()) { sub_total += tot; agg_total += tot; }
-                if let Some(exp) = ui.get("expire").and_then(|v| v.as_u64()) {
-                    if exp > 0 {
-                        let exp_sec = if exp > 100_000_000_000 { exp / 1000 } else { exp };
-                        sub_min_expire = Some(sub_min_expire.map_or(exp_sec, |m| m.min(exp_sec)));
-                        min_expire = Some(min_expire.map_or(exp_sec, |m| m.min(exp_sec)));
-                    }
-                }
+            if let Some(total) = info.get("total").and_then(|value| value.as_u64()) {
+                agg_total = agg_total.saturating_add(total);
             }
         }
 
-        // Per-Subscription Traffic Info Node
-        let mut sub_meta_parts = Vec::new();
-        if sub_total > 0 {
-            let s_used = sub_upload + sub_download;
-            let s_used_str = format_bytes_human(s_used);
-            let s_total_str = format_bytes_human(sub_total);
-            let rem_str = if sub_total >= s_used { format_bytes_human(sub_total - s_used) } else { "0 B".into() };
-            let s_pct = ((s_used as f64 / sub_total as f64) * 100.0).round() as u32;
-            sub_meta_parts.push(format!("剩余 {} (已用 {}/{} {}%)", rem_str, s_used_str, s_total_str, s_pct));
-        }
-
-        if let Some(exp_sec) = sub_min_expire {
-            if exp_sec > 2500000000 {
-                sub_meta_parts.push("永久有效".to_string());
-            } else if let Some(dt) = chrono::DateTime::from_timestamp(exp_sec as i64, 0) {
-                sub_meta_parts.push(format!("{} 到期", dt.format("%Y-%m-%d")));
-            }
-        }
-
-        if !sub_meta_parts.is_empty() {
-            let sub_info_name = format!("📊 {} | {}", sub.name, sub_meta_parts.join(" · "));
-            sub_info_nodes.push(ProxyNode {
-                name: sub_info_name,
-                node_type: "ss".to_string(),
-                server: "198.18.0.1".to_string(),
-                port: 80,
-                cipher: Some("aes-128-gcm".to_string()),
-                password: Some("subhub_traffic_dashboard".to_string()),
-                udp: Some(false),
-                ..Default::default()
+        let custom_expire = sub.custom_expire.as_deref().and_then(|value| {
+            chrono::DateTime::parse_from_rfc3339(value)
+                .ok()
+                .and_then(|date| u64::try_from(date.timestamp()).ok())
+                .or_else(|| {
+                    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                        .ok()?
+                        .and_hms_opt(23, 59, 59)
+                        .and_then(|date| u64::try_from(date.and_utc().timestamp()).ok())
+                })
+        });
+        let upstream_expire = user_info
+            .and_then(|info| info.get("expire"))
+            .and_then(|value| value.as_u64())
+            .filter(|value| *value > 0)
+            .map(|value| {
+                if value > 100_000_000_000 {
+                    value / 1000
+                } else {
+                    value
+                }
             });
+        if let Some(expires_at) = custom_expire.or(upstream_expire) {
+            min_expire = Some(min_expire.map_or(expires_at, |current| current.min(expires_at)));
         }
 
         if let Ok(res) = fetched_res {
             for mut node in res.nodes {
-                let mut formatted = format_node_name(
+                if all_proxies.len() >= MAX_AGGREGATED_NODES {
+                    return Err(AggregationError::Capacity(format!(
+                        "聚合节点总数超过 {MAX_AGGREGATED_NODES} 个安全限制"
+                    )));
+                }
+                let region_server = if config.enable_geo_ip_lookup {
+                    node.server.as_str()
+                } else {
+                    ""
+                };
+                let formatted = format_node_name(
                     &node.name,
-                    &node.server,
+                    region_server,
                     config.enable_auto_flags,
                     config.enable_clean_ad_and_rate,
                     &config.custom_rename_rules,
                     sub.default_region.as_deref(),
                 );
 
-                // Deduplicate names strictly
-                if let Some(count) = seen_names.get_mut(&formatted) {
-                    *count += 1;
-                    formatted = format!("{} ({})", formatted, *count);
-                } else {
-                    seen_names.insert(formatted.clone(), 1);
-                }
+                let formatted = unique_proxy_name(&mut seen_names, formatted);
 
                 node.name = formatted.clone();
                 node.extra.remove("name");
@@ -154,88 +430,114 @@ pub async fn aggregate_clash_yaml(
         }
     }
 
+    if (config.enable_dead_node_filter || config.enable_latency_sort) && !all_proxies.is_empty() {
+        if all_proxies.len() > MAX_HEALTH_CHECK_NODES {
+            return Err(AggregationError::Capacity(format!(
+                "启用节点测速过滤或排序时，聚合节点不能超过 {MAX_HEALTH_CHECK_NODES} 个"
+            )));
+        }
+        let health =
+            batch_test_proxies_health(&all_proxies, config.latency_timeout_ms as u64).await;
+        let health_by_name: HashMap<String, (bool, u64)> = health
+            .into_iter()
+            .filter_map(|result| {
+                Some((
+                    result.get("name")?.as_str()?.to_string(),
+                    (
+                        result.get("alive")?.as_bool()?,
+                        result.get("latency")?.as_u64()?,
+                    ),
+                ))
+            })
+            .collect();
+
+        if config.enable_dead_node_filter {
+            all_proxies.retain(|proxy| {
+                health_by_name
+                    .get(&proxy.name)
+                    .is_some_and(|(alive, _)| *alive)
+            });
+        }
+        if config.enable_latency_sort {
+            all_proxies.sort_by_key(|proxy| {
+                health_by_name
+                    .get(&proxy.name)
+                    .map(|(_, latency)| *latency)
+                    .unwrap_or(u64::MAX)
+            });
+        }
+
+        let active_names: HashSet<String> =
+            all_proxies.iter().map(|proxy| proxy.name.clone()).collect();
+        for (_, names) in &mut sub_group_map {
+            names.retain(|name| active_names.contains(name));
+            if config.enable_latency_sort {
+                names.sort_by_key(|name| {
+                    health_by_name
+                        .get(name)
+                        .map(|(_, latency)| *latency)
+                        .unwrap_or(u64::MAX)
+                });
+            }
+        }
+        sub_group_map.retain(|(_, names)| !names.is_empty());
+        if config.enable_dead_node_filter && all_proxies.is_empty() {
+            return Err(AggregationError::NoHealthyNodes);
+        }
+    }
+
+    if all_proxies.is_empty() {
+        return Err(AggregationError::UpstreamUnavailable);
+    }
+
     if let Some(exp_str) = &config.token_expires_at {
         if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp_str) {
-            let sec = dt.timestamp() as u64;
-            if sec > 0 { min_expire = Some(min_expire.map_or(sec, |m| m.min(sec))); }
+            if let Ok(sec) = u64::try_from(dt.timestamp()) {
+                min_expire = Some(min_expire.map_or(sec, |m| m.min(sec)));
+            }
         } else if let Ok(dt) = chrono::NaiveDate::parse_from_str(exp_str, "%Y-%m-%d") {
             if let Some(ndt) = dt.and_hms_opt(23, 59, 59) {
-                let sec = ndt.and_utc().timestamp() as u64;
-                if sec > 0 { min_expire = Some(min_expire.map_or(sec, |m| m.min(sec))); }
+                if let Ok(sec) = u64::try_from(ndt.and_utc().timestamp()) {
+                    min_expire = Some(min_expire.map_or(sec, |m| m.min(sec)));
+                }
             }
         }
     }
 
-    let mut final_proxies = Vec::new();
+    let real_proxies = all_proxies.clone();
 
-    // 1. Add per-subscription info nodes first
-    final_proxies.extend(sub_info_nodes);
-
-    // 2. Add aggregate total if more than 1 subscription
-    if config.subscriptions.len() > 1 && agg_total > 0 {
-        let agg_used = agg_upload + agg_download;
-        let agg_used_str = format_bytes_human(agg_used);
-        let agg_total_str = format_bytes_human(agg_total);
-        let rem_str = if agg_total >= agg_used {
-            format_bytes_human(agg_total - agg_used)
-        } else {
-            "0 B".to_string()
-        };
-        let agg_pct = ((agg_used as f64 / agg_total as f64) * 100.0).round() as u32;
-        let info_node_name = format!("📊 聚合总计 | 剩余 {} (已用 {}/{} {}%)", rem_str, agg_used_str, agg_total_str, agg_pct);
-        final_proxies.push(ProxyNode {
-            name: info_node_name,
-            node_type: "ss".to_string(),
-            server: "198.18.0.1".to_string(),
-            port: 80,
-            cipher: Some("aes-128-gcm".to_string()),
-            password: Some("subhub_traffic_dashboard".to_string()),
-            udp: Some(false),
-            ..Default::default()
-        });
-    }
-
-    if let Some(exp_sec) = min_expire {
-        let expire_label = if exp_sec > 2500000000 {
-            "永久有效 (无到期限制)".to_string()
-        } else if let Some(dt) = chrono::DateTime::from_timestamp(exp_sec as i64, 0) {
-            format!("{} 到期", dt.format("%Y-%m-%d"))
-        } else {
-            "永久有效".to_string()
-        };
-        let info_node_name = format!("📅 最早到期 | {}", expire_label);
-        final_proxies.push(ProxyNode {
-            name: info_node_name,
-            node_type: "ss".to_string(),
-            server: "198.18.0.1".to_string(),
-            port: 80,
-            cipher: Some("aes-128-gcm".to_string()),
-            password: Some("subhub_traffic_dashboard".to_string()),
-            udp: Some(false),
-            ..Default::default()
-        });
-    }
-
-    final_proxies.extend(all_proxies);
-    let all_proxies = final_proxies;
-
-    let cleaned_proxies: Vec<serde_json::Value> = all_proxies.iter().map(sanitize_proxy_node_for_clash).collect();
+    let cleaned_proxies: Vec<serde_json::Value> = all_proxies
+        .iter()
+        .map(sanitize_proxy_node_for_clash)
+        .collect();
     let all_node_names: Vec<String> = cleaned_proxies
         .iter()
-        .filter_map(|p| p.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .filter_map(|p| {
+            p.get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
         .collect();
     let active_proxies: Vec<ProxyNode> = all_proxies.clone();
 
-    let main_proxy_group = config.custom_proxy_group_name
+    let main_proxy_group = config
+        .custom_proxy_group_name
         .as_deref()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .unwrap_or("🚀 节点选择");
+        .unwrap_or(DEFAULT_PROXY_GROUP_NAME);
 
     // 1. Regional node grouping
     let mut node_region_map: HashMap<String, String> = HashMap::new(); // nodeName -> regionCode
     for p in &active_proxies {
-        if let Some(reg) = detect_node_primary_region(&p.name, &p.server, p.default_region.as_deref()) {
+        let region_server = if config.enable_geo_ip_lookup {
+            p.server.as_str()
+        } else {
+            ""
+        };
+        if let Some(reg) =
+            detect_node_primary_region(&p.name, region_server, p.default_region.as_deref())
+        {
             node_region_map.insert(p.name.clone(), reg.code.to_string());
         }
     }
@@ -244,7 +546,7 @@ pub async fn aggregate_clash_yaml(
     for reg in REGION_FLAGS {
         let matched: Vec<String> = all_node_names
             .iter()
-            .filter(|name| node_region_map.get(*name).map_or(false, |c| c == reg.code))
+            .filter(|name| node_region_map.get(*name).is_some_and(|c| c == reg.code))
             .cloned()
             .collect();
         if !matched.is_empty() {
@@ -255,13 +557,26 @@ pub async fn aggregate_clash_yaml(
     }
 
     // 2. Candidate Pool Filtering for URLTest & Fallback
-    let excluded_list: Vec<String> = config.excluded_auto_test_nodes.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let excluded_list: Vec<String> = config
+        .excluded_auto_test_nodes
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
     let is_excluded = |candidate: &str| -> bool {
-        if candidate.starts_with("📊") || candidate.starts_with("📅") || candidate.starts_with("⏰") || candidate.starts_with("📦") {
+        if candidate.starts_with("📊")
+            || candidate.starts_with("📅")
+            || candidate.starts_with("⏰")
+            || candidate.starts_with("📦")
+        {
             return true;
         }
         for exc in &excluded_list {
-            if exc == candidate || candidate.starts_with(exc) || exc.starts_with(candidate) || candidate.contains(exc) {
+            if exc == candidate
+                || candidate.starts_with(exc)
+                || exc.starts_with(candidate)
+                || candidate.contains(exc)
+            {
                 return true;
             }
         }
@@ -274,35 +589,45 @@ pub async fn aggregate_clash_yaml(
         .cloned()
         .collect();
 
-    if config.auto_test_scope == "custom" && !config.auto_test_regions.is_empty() {
-        let allowed_region_set: HashSet<String> = config.auto_test_regions.iter().map(|r| r.to_uppercase()).collect();
+    if config.auto_test_scope == "custom" {
+        let allowed_region_set: HashSet<String> = config
+            .auto_test_regions
+            .iter()
+            .map(|r| r.to_uppercase())
+            .collect();
         auto_test_candidates.retain(|name| {
-            node_region_map.get(name).map_or(false, |c| allowed_region_set.contains(c))
+            node_region_map
+                .get(name)
+                .is_some_and(|c| allowed_region_set.contains(c))
         });
     }
 
     if let Some(inc_kw) = &config.auto_test_include_keywords {
         if !inc_kw.trim().is_empty() {
-            if let Ok(re) = Regex::new(&format!("(?i){}", inc_kw.trim())) {
-                auto_test_candidates.retain(|name| re.is_match(name));
-            }
+            let re = Regex::new(&format!("(?i){}", inc_kw.trim())).map_err(|error| {
+                AggregationError::InvalidConfiguration(format!(
+                    "自动测速包含关键词正则无效: {error}"
+                ))
+            })?;
+            auto_test_candidates.retain(|name| re.is_match(name));
         }
     }
 
     if let Some(exc_kw) = &config.auto_test_exclude_keywords {
         if !exc_kw.trim().is_empty() {
-            if let Ok(re) = Regex::new(&format!("(?i){}", exc_kw.trim())) {
-                auto_test_candidates.retain(|name| !re.is_match(name));
-            }
+            let re = Regex::new(&format!("(?i){}", exc_kw.trim())).map_err(|error| {
+                AggregationError::InvalidConfiguration(format!(
+                    "自动测速排除关键词正则无效: {error}"
+                ))
+            })?;
+            auto_test_candidates.retain(|name| !re.is_match(name));
         }
     }
 
-    let final_auto_test_proxies = if !auto_test_candidates.is_empty() {
-        auto_test_candidates
-    } else if !all_node_names.is_empty() {
-        all_node_names.clone()
-    } else {
+    let final_auto_test_proxies = if auto_test_candidates.is_empty() {
         vec!["DIRECT".into()]
+    } else {
+        auto_test_candidates
     };
 
     // 3. Construct Proxy Groups (极简核心策略组排布：主控置顶，场景分流组紧随)
@@ -315,7 +640,7 @@ pub async fn aggregate_clash_yaml(
             let auto_name = if group_name.starts_with("📦 订阅源 · ") {
                 group_name.replace("📦 订阅源 · ", "⚡ 优选 · ")
             } else {
-                format!("⚡ 优选 · {}", group_name)
+                format!("⚡ 优选 · {group_name}")
             };
             sub_auto_groups.push((auto_name, nodes.clone()));
         }
@@ -410,116 +735,210 @@ pub async fn aggregate_clash_yaml(
         proxy_groups.push(serde_json::json!({ "name": "🍎 Apple / 微软", "type": "select", "proxies": direct_first_proxies }));
     }
     if config.enable_final_group {
-        let p_list = if config.fallback_rule == "DIRECT" { &direct_first_proxies } else { &scenario_proxies };
-        proxy_groups.push(serde_json::json!({ "name": "🐟 漏网之鱼", "type": "select", "proxies": p_list }));
+        let p_list = if config.fallback_rule == "DIRECT" {
+            &direct_first_proxies
+        } else {
+            &scenario_proxies
+        };
+        proxy_groups.push(
+            serde_json::json!({ "name": "🐟 漏网之鱼", "type": "select", "proxies": p_list }),
+        );
     }
 
     // 4. Build Rules List
     let mut rules: Vec<String> = Vec::new();
-    let no_resolve = if config.enable_no_resolve { ",no-resolve" } else { "" };
+    let mut built_in_direct_rules: Vec<String> = Vec::new();
+    let mut scenario_rules: Vec<String> = Vec::new();
+    let no_resolve = if config.enable_no_resolve {
+        ",no-resolve"
+    } else {
+        ""
+    };
+    let include_process_rules = allow_process_rules(config, client_ua);
 
     // High priority direct
     for ip in &config.direct_ips {
-        if !ip.trim().is_empty() { rules.push(format!("IP-CIDR,{},DIRECT{}", ip.trim(), no_resolve)); }
+        if !ip.trim().is_empty() {
+            rules.push(format!(
+                "IP-CIDR,{},DIRECT{}",
+                normalized_ip_cidr(ip),
+                no_resolve
+            ));
+        }
     }
-    for proc in &config.direct_processes {
-        if !proc.trim().is_empty() { rules.push(format!("PROCESS-NAME,{},DIRECT", proc.trim())); }
-    }
-    // High-priority domestic app desktop processes
-    for proc in &["Douyin", "抖音", "Douyin-Darwin", "NeteaseMusic", "QQMusic", "KugouMusic", "WeChat", "企业微信", "DingTalk", "Feishu", "bilibili"] {
-        rules.push(format!("PROCESS-NAME,{},DIRECT", proc));
+    if include_process_rules {
+        for proc in &config.direct_processes {
+            if !proc.trim().is_empty() {
+                rules.push(format!("PROCESS-NAME,{},DIRECT", proc.trim()));
+            }
+        }
+        // High-priority domestic app desktop processes
+        for proc in &[
+            "Douyin",
+            "抖音",
+            "Douyin-Darwin",
+            "NeteaseMusic",
+            "QQMusic",
+            "KugouMusic",
+            "WeChat",
+            "企业微信",
+            "DingTalk",
+            "Feishu",
+            "bilibili",
+        ] {
+            built_in_direct_rules.push(format!("PROCESS-NAME,{proc},DIRECT"));
+        }
     }
     for kw in &config.direct_keywords {
-        if !kw.trim().is_empty() { rules.push(format!("DOMAIN-KEYWORD,{},DIRECT", kw.trim())); }
+        if !kw.trim().is_empty() {
+            rules.push(format!("DOMAIN-KEYWORD,{},DIRECT", kw.trim()));
+        }
     }
     // High-priority domestic keyword matches
     for kw in &[
-        "douyin", "bytedance", "byteimg", "bytetos", "pstatp", "snssdk", "zijieapi", "iesdouyin",
-        "kuaishou", "bilibili", "bilivideo", "hdslb", "alipay", "alicdn", "taobao", "tencent",
-        "qqmusic", "netease", "123pan", "wps", "kingsoft", "todesk"
+        "douyin",
+        "bytedance",
+        "byteimg",
+        "bytetos",
+        "pstatp",
+        "snssdk",
+        "zijieapi",
+        "iesdouyin",
+        "kuaishou",
+        "bilibili",
+        "bilivideo",
+        "hdslb",
+        "alipay",
+        "alicdn",
+        "taobao",
+        "tencent",
+        "qqmusic",
+        "netease",
+        "123pan",
+        "wps",
+        "kingsoft",
+        "todesk",
     ] {
-        rules.push(format!("DOMAIN-KEYWORD,{},DIRECT", kw));
+        built_in_direct_rules.push(format!("DOMAIN-KEYWORD,{kw},DIRECT"));
     }
-    // SubHub server domain & LAN always DIRECT
-    rules.push("DOMAIN-SUFFIX,wmxhub.com,DIRECT".into());
-
     for dom in &config.direct_domains {
-        if !dom.trim().is_empty() { rules.push(format!("DOMAIN-SUFFIX,{},DIRECT", dom.trim())); }
+        if !dom.trim().is_empty() {
+            rules.push(format!("DOMAIN-SUFFIX,{},DIRECT", dom.trim()));
+        }
     }
 
-    // Scenario rules (Dedicated application routes take precedence over generic proxy rules)
+    // User proxy overrides come immediately after user direct overrides.
+    for ip in &config.proxy_ips {
+        if !ip.trim().is_empty() {
+            rules.push(format!(
+                "IP-CIDR,{},{}{}",
+                normalized_ip_cidr(ip),
+                main_proxy_group,
+                no_resolve
+            ));
+        }
+    }
+    if include_process_rules {
+        for proc in &config.proxy_processes {
+            if !proc.trim().is_empty() {
+                rules.push(format!("PROCESS-NAME,{},{}", proc.trim(), main_proxy_group));
+            }
+        }
+    }
+    for kw in &config.proxy_keywords {
+        if !kw.trim().is_empty() {
+            rules.push(format!("DOMAIN-KEYWORD,{},{}", kw.trim(), main_proxy_group));
+        }
+    }
+    for dom in &config.proxy_domains {
+        if !dom.trim().is_empty() {
+            rules.push(format!("DOMAIN-SUFFIX,{},{}", dom.trim(), main_proxy_group));
+        }
+    }
+
+    if config.enable_ad_block {
+        for domain in AD_DOMAINS {
+            scenario_rules.push(format!("DOMAIN-SUFFIX,{domain},REJECT"));
+        }
+        for keyword in AD_KEYWORDS {
+            scenario_rules.push(format!("DOMAIN-KEYWORD,{keyword},REJECT"));
+        }
+    }
+
+    // Scenario rules take precedence over the bundled domestic shortcuts.
     if config.enable_ai_group {
-        rules.push("GEOSITE,openai,🤖 AI 专线".into());
-        rules.push("GEOSITE,anthropic,🤖 AI 专线".into());
-        for d in &["openai.com", "chatgpt.com", "anthropic.com", "claude.ai", "oaistatic.com", "oaiusercontent.com", "gemini.google.com", "x.ai", "grok.com", "mistral.ai", "copilot.microsoft.com", "perplexity.ai"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},🤖 AI 专线", d));
+        scenario_rules.push("GEOSITE,openai,🤖 AI 专线".into());
+        scenario_rules.push("GEOSITE,anthropic,🤖 AI 专线".into());
+        for d in AI_DOMAINS {
+            scenario_rules.push(format!("DOMAIN-SUFFIX,{d},🤖 AI 专线"));
         }
     }
     if config.enable_media_group {
-        rules.push("GEOSITE,youtube,🎬 国际流媒体".into());
-        rules.push("GEOSITE,netflix,🎬 国际流媒体".into());
-        rules.push("GEOSITE,disney,🎬 国际流媒体".into());
-        rules.push("GEOSITE,spotify,🎬 国际流媒体".into());
-        for d in &["youtube.com", "googlevideo.com", "ytimg.com", "netflix.com", "nflxvideo.net", "disneyplus.com", "spotify.com", "hulu.com", "hbo.com", "max.com", "primevideo.com", "bilibili.tv", "bahamut.com.tw"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},🎬 国际流媒体", d));
+        scenario_rules.push("GEOSITE,youtube,🎬 国际流媒体".into());
+        scenario_rules.push("GEOSITE,netflix,🎬 国际流媒体".into());
+        scenario_rules.push("GEOSITE,disney,🎬 国际流媒体".into());
+        scenario_rules.push("GEOSITE,spotify,🎬 国际流媒体".into());
+        for d in MEDIA_DOMAINS {
+            scenario_rules.push(format!("DOMAIN-SUFFIX,{d},🎬 国际流媒体"));
         }
     }
     if config.enable_telegram_group {
-        rules.push("GEOSITE,telegram,📲 Telegram".into());
-        for ip in &["91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.20.0/22", "91.108.56.0/22", "149.154.160.0/20", "149.154.164.0/22", "149.154.168.0/22", "149.154.172.0/22"] {
-            rules.push(format!("IP-CIDR,{},📲 Telegram{}", ip, no_resolve));
+        scenario_rules.push("GEOSITE,telegram,📲 Telegram".into());
+        for ip in TELEGRAM_IPS {
+            scenario_rules.push(format!("IP-CIDR,{ip},📲 Telegram{no_resolve}"));
         }
-        for d in &["t.me", "telegram.org", "telegram.me", "tdesktop.com", "telesco.pe"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},📲 Telegram", d));
+        for d in TELEGRAM_DOMAINS {
+            scenario_rules.push(format!("DOMAIN-SUFFIX,{d},📲 Telegram"));
         }
     }
     if config.enable_game_group {
-        rules.push("GEOSITE,steam,🎮 游戏平台".into());
-        rules.push("GEOSITE,epicgames,🎮 游戏平台".into());
-        for d in &["steampowered.com", "steamcommunity.com", "steamgames.com", "epicgames.com", "ea.com", "origin.com", "playstation.com", "playstation.net", "xboxlive.com", "battle.net", "riotgames.com"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},🎮 游戏平台", d));
+        scenario_rules.push("GEOSITE,steam,🎮 游戏平台".into());
+        scenario_rules.push("GEOSITE,epicgames,🎮 游戏平台".into());
+        for d in GAME_DOMAINS {
+            scenario_rules.push(format!("DOMAIN-SUFFIX,{d},🎮 游戏平台"));
         }
     }
-    // 🐙 GitHub & Developer ecosystems (Placed strictly BEFORE GEOSITE,microsoft to avoid being hijacked into Apple/Microsoft group)
-    rules.push(format!("GEOSITE,github,{}", main_proxy_group));
-    for d in &[
-        "github.com", "githubusercontent.com", "githubassets.com", "git-lfs.github.com",
-        "github.io", "github.community", "github.blog", "ghcr.io",
-        "nodeseek.com", "linux.do", "v2ex.com", "hostloc.com", "gitlab.com"
-    ] {
-        rules.push(format!("DOMAIN-SUFFIX,{},{}", d, main_proxy_group));
+    scenario_rules.push(format!("GEOSITE,github,{main_proxy_group}"));
+    for domain in GITHUB_DEVELOPER_DOMAINS {
+        scenario_rules.push(format!("DOMAIN-SUFFIX,{domain},{main_proxy_group}"));
     }
-    rules.push(format!("DOMAIN-KEYWORD,github,{}", main_proxy_group));
-
+    scenario_rules.push(format!("DOMAIN-KEYWORD,github,{main_proxy_group}"));
     if config.enable_apple_group {
-        rules.push("GEOSITE,apple,🍎 Apple / 微软".into());
-        rules.push("GEOSITE,microsoft,🍎 Apple / 微软".into());
-        for d in &["apple.com", "icloud.com", "itunes.com", "apple-cloudkit.com", "microsoft.com", "windowsupdate.com", "office.com", "live.com", "azure.com"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},🍎 Apple / 微软", d));
+        scenario_rules.push("GEOSITE,apple,🍎 Apple / 微软".into());
+        scenario_rules.push("GEOSITE,microsoft,🍎 Apple / 微软".into());
+        for d in APPLE_MICROSOFT_DOMAINS {
+            scenario_rules.push(format!("DOMAIN-SUFFIX,{d},🍎 Apple / 微软"));
         }
     }
 
-    // High priority user custom proxy rules
-    for ip in &config.proxy_ips {
-        if !ip.trim().is_empty() { rules.push(format!("IP-CIDR,{},{}{}", ip.trim(), main_proxy_group, no_resolve)); }
-    }
-    for proc in &config.proxy_processes {
-        if !proc.trim().is_empty() { rules.push(format!("PROCESS-NAME,{},{}", proc.trim(), main_proxy_group)); }
-    }
-    for kw in &config.proxy_keywords {
-        if !kw.trim().is_empty() { rules.push(format!("DOMAIN-KEYWORD,{},{}", kw.trim(), main_proxy_group)); }
-    }
-    for dom in &config.proxy_domains {
-        if !dom.trim().is_empty() { rules.push(format!("DOMAIN-SUFFIX,{},{}", dom.trim(), main_proxy_group)); }
-    }
+    rules.extend(scenario_rules);
+    rules.extend(built_in_direct_rules);
+
     // High-priority global tech forums & developer ecosystems
     for d in &[
-        "google.com", "googleapis.com", "gstatic.com", "twitter.com",
-        "x.com", "twimg.com", "reddit.com", "redd.it", "medium.com", "discord.com", "discord.gg",
-        "notion.so", "huggingface.co", "docker.com", "docker.io", "t.me", "telegram.org",
-        "wikipedia.org", "stackoverflow.com", "cloudflare.com", "jsdelivr.net"
+        "google.com",
+        "googleapis.com",
+        "gstatic.com",
+        "twitter.com",
+        "x.com",
+        "twimg.com",
+        "reddit.com",
+        "redd.it",
+        "medium.com",
+        "discord.com",
+        "discord.gg",
+        "notion.so",
+        "huggingface.co",
+        "docker.com",
+        "docker.io",
+        "t.me",
+        "telegram.org",
+        "wikipedia.org",
+        "stackoverflow.com",
+        "cloudflare.com",
+        "jsdelivr.net",
     ] {
-        rules.push(format!("DOMAIN-SUFFIX,{},{}", d, main_proxy_group));
+        rules.push(format!("DOMAIN-SUFFIX,{d},{main_proxy_group}"));
     }
 
     // 3.5 Domestic common domains directly to DIRECT (Zero-delay, zero-download, instantaneous startup)
@@ -529,75 +948,224 @@ pub async fn aggregate_clash_yaml(
         for d in &[
             "cn",
             // ByteDance / Douyin full ecosystem
-            "douyin.com", "douyincdn.com", "douyinpic.com", "douyinstatic.com", "douyinvod.com", "iesdouyin.com",
-            "bytedance.com", "bytegoofy.com", "byteimg.com", "bytescm.com", "bytetos.com", "bytedns.net", "bytednsdoc.com",
-            "pstatp.com", "snssdk.com", "toutiao.com", "toutiaocdn.com", "toutiaopage.com", "zijieapi.com", "volces.com",
-            "volccdn.com", "amemv.com", "feiliao.com", "ixigua.com", "pangle.cn", "oceanengine.com", "ecombdapi.com", "ecombdimg.com",
+            "douyin.com",
+            "douyincdn.com",
+            "douyinpic.com",
+            "douyinstatic.com",
+            "douyinvod.com",
+            "iesdouyin.com",
+            "bytedance.com",
+            "bytegoofy.com",
+            "byteimg.com",
+            "bytescm.com",
+            "bytetos.com",
+            "bytedns.net",
+            "bytednsdoc.com",
+            "pstatp.com",
+            "snssdk.com",
+            "toutiao.com",
+            "toutiaocdn.com",
+            "toutiaopage.com",
+            "zijieapi.com",
+            "volces.com",
+            "volccdn.com",
+            "amemv.com",
+            "feiliao.com",
+            "ixigua.com",
+            "pangle.cn",
+            "oceanengine.com",
+            "ecombdapi.com",
+            "ecombdimg.com",
             // Kuaishou
-            "kuaishou.com", "yximgs.com", "ksapisvr.com", "gifshow.com",
+            "kuaishou.com",
+            "yximgs.com",
+            "ksapisvr.com",
+            "gifshow.com",
             // Tencent / WeChat
-            "qq.com", "weixin.qq.com", "tencent.com", "gtimg.com", "gtimg.cn", "qlogo.cn", "qpic.cn", "servicewechat.com", "tenpay.com",
+            "qq.com",
+            "weixin.qq.com",
+            "tencent.com",
+            "gtimg.com",
+            "gtimg.cn",
+            "qlogo.cn",
+            "qpic.cn",
+            "servicewechat.com",
+            "tenpay.com",
             // Alibaba / Taobao / Alipay
-            "aliyun.com", "aliyuncs.com", "taobao.com", "tmall.com", "alipay.com", "alipayobjects.com", "alicdn.com", "tbcdn.cn", "ele.me",
+            "aliyun.com",
+            "aliyuncs.com",
+            "taobao.com",
+            "tmall.com",
+            "alipay.com",
+            "alipayobjects.com",
+            "alicdn.com",
+            "tbcdn.cn",
+            "ele.me",
             // JD
-            "jd.com", "jd.hk", "360buyimg.com", "jdpay.com",
+            "jd.com",
+            "jd.hk",
+            "360buyimg.com",
+            "jdpay.com",
             // Bilibili
-            "bilibili.com", "bilivideo.com", "hdslb.com", "biliapi.net",
+            "bilibili.com",
+            "bilivideo.com",
+            "hdslb.com",
+            "biliapi.net",
             // NetEase
-            "163.com", "126.net", "netease.com", "ydstatic.com", "music.163.com", "music.126.net",
+            "163.com",
+            "126.net",
+            "netease.com",
+            "ydstatic.com",
+            "music.163.com",
+            "music.126.net",
             // Baidu
-            "baidu.com", "baidupcs.com", "bdimg.com", "bdstatic.com", "baidubce.com",
+            "baidu.com",
+            "baidupcs.com",
+            "bdimg.com",
+            "bdstatic.com",
+            "baidubce.com",
             // Video / Streaming (Domestic)
-            "iqiyi.com", "iqiyipic.com", "qy.net", "youku.com", "ykimg.com", "mgtv.com", "hunantv.com", "cctv.com",
+            "iqiyi.com",
+            "iqiyipic.com",
+            "qy.net",
+            "youku.com",
+            "ykimg.com",
+            "mgtv.com",
+            "hunantv.com",
+            "cctv.com",
             // Social / Content
-            "zhihu.com", "zhimg.com", "xiaohongshu.com", "xhscdn.com", "xhscdn.net", "weibo.com", "weibocdn.com", "sinaimg.cn", "sina.com.cn", "sohu.com",
+            "zhihu.com",
+            "zhimg.com",
+            "xiaohongshu.com",
+            "xhscdn.com",
+            "xhscdn.net",
+            "weibo.com",
+            "weibocdn.com",
+            "sinaimg.cn",
+            "sina.com.cn",
+            "sohu.com",
             // Life / Travel
-            "meituan.com", "meituan.net", "dianping.com", "dpfile.com", "amap.com", "autonavi.com", "ctrip.com", "qunar.com", "12306.cn",
+            "meituan.com",
+            "meituan.net",
+            "dianping.com",
+            "dpfile.com",
+            "amap.com",
+            "autonavi.com",
+            "ctrip.com",
+            "qunar.com",
+            "12306.cn",
             // Productivity / Tools
-            "123pan.com", "123pan.cn", "wps.com", "wps.cn", "wpscdn.com", "kingsoft.com", "ksosoft.com", "todesk.com", "feishu.cn", "dingtalk.com",
+            "123pan.com",
+            "123pan.cn",
+            "wps.com",
+            "wps.cn",
+            "wpscdn.com",
+            "kingsoft.com",
+            "ksosoft.com",
+            "todesk.com",
+            "feishu.cn",
+            "dingtalk.com",
             // Hardware / Cloud
-            "mi.com", "xiaomi.com", "mifile.cn", "huawei.com", "dbankcdn.com", "honor.com", "oppo.com", "vivo.com",
+            "mi.com",
+            "xiaomi.com",
+            "mifile.cn",
+            "huawei.com",
+            "dbankcdn.com",
+            "honor.com",
+            "oppo.com",
+            "vivo.com",
             // Tech Community
-            "gitee.com", "csdn.net", "juejin.cn", "segmentfault.com", "oschina.net"
+            "gitee.com",
+            "csdn.net",
+            "juejin.cn",
+            "segmentfault.com",
+            "oschina.net",
         ] {
-            rules.push(format!("DOMAIN-SUFFIX,{},DIRECT", d));
+            rules.push(format!("DOMAIN-SUFFIX,{d},DIRECT"));
         }
     }
 
-    rules.push(format!("GEOIP,LAN,DIRECT{}", no_resolve));
-    if config.enable_geo_ip_cn {
-        rules.push(format!("GEOIP,CN,DIRECT{}", no_resolve));
+    if config.enable_loyalsoldier {
+        rules.extend([
+            "RULE-SET,applications,DIRECT".to_string(),
+            "RULE-SET,reject,REJECT".to_string(),
+            format!("RULE-SET,proxy,{main_proxy_group}"),
+            format!("RULE-SET,gfw,{main_proxy_group}"),
+            format!("RULE-SET,tld-not-cn,{main_proxy_group}"),
+            "RULE-SET,direct,DIRECT".to_string(),
+            format!("RULE-SET,lancidr,DIRECT{no_resolve}"),
+            format!("RULE-SET,cncidr,DIRECT{no_resolve}"),
+        ]);
     }
-    rules.push(format!("GEOSITE,geolocation-!cn,{}", main_proxy_group));
 
-    // QUIC Reject to prevent video streaming / Douyin / Bilibili packet loss and stalls
-    rules.insert(0, "AND,((NETWORK,udp),(DST-PORT,443)),REJECT".into());
+    rules.push(format!("GEOIP,LAN,DIRECT{no_resolve}"));
+    if config.enable_geo_ip_cn {
+        rules.push(format!("GEOIP,CN,DIRECT{no_resolve}"));
+    }
+    rules.push(format!("GEOSITE,geolocation-!cn,{main_proxy_group}"));
 
-    let final_group = if config.enable_final_group { "🐟 漏网之鱼" } else if config.fallback_rule == "DIRECT" { "DIRECT" } else { main_proxy_group };
-    rules.push(format!("MATCH,{}", final_group));
+    let final_group = if config.enable_final_group {
+        "🐟 漏网之鱼"
+    } else if config.fallback_rule == "DIRECT" {
+        "DIRECT"
+    } else {
+        main_proxy_group
+    };
+    rules.push(format!("MATCH,{final_group}"));
 
     let mut clash_map = serde_json::Map::new();
     clash_map.insert("mixed-port".into(), serde_json::json!(7890));
-    clash_map.insert("allow-lan".into(), serde_json::json!(true));
+    clash_map.insert("allow-lan".into(), serde_json::json!(false));
     clash_map.insert("mode".into(), serde_json::json!("rule"));
     clash_map.insert("log-level".into(), serde_json::json!("info"));
     clash_map.insert("ipv6".into(), serde_json::json!(false));
 
     // Native TUN anti-loop routing engine
-    clash_map.insert("tun".into(), serde_json::json!({
-        "enable": true,
-        "stack": "mixed",
-        "dns-hijack": ["any:53", "tcp://any:53"],
-        "auto-route": true,
-        "auto-detect-interface": true,
-        "strict-route": true
-    }));
+    clash_map.insert(
+        "tun".into(),
+        serde_json::json!({
+            "enable": true,
+            "stack": "mixed",
+            "dns-hijack": ["any:53", "tcp://any:53"],
+            "auto-route": true,
+            "auto-detect-interface": true,
+            "strict-route": true
+        }),
+    );
 
     if config.enable_tcp_concurrent {
         clash_map.insert("tcp-concurrent".into(), serde_json::json!(true));
     }
     if config.enable_unified_delay {
         clash_map.insert("unified-delay".into(), serde_json::json!(true));
+    }
+    if config.enable_process_strict && include_process_rules {
+        clash_map.insert("find-process-mode".into(), serde_json::json!("strict"));
+    }
+    if config.enable_loyalsoldier {
+        let provider = |behavior: &str, file: &str| {
+            serde_json::json!({
+                "type": "http",
+                "behavior": behavior,
+                "format": "text",
+                "url": format!("https://testingcf.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/{file}.txt"),
+                "path": format!("./ruleset/loyalsoldier/{file}.txt"),
+                "interval": 86400
+            })
+        };
+        clash_map.insert(
+            "rule-providers".into(),
+            serde_json::json!({
+                "applications": provider("classical", "applications"),
+                "reject": provider("domain", "reject"),
+                "proxy": provider("domain", "proxy"),
+                "gfw": provider("domain", "gfw"),
+                "tld-not-cn": provider("domain", "tld-not-cn"),
+                "direct": provider("domain", "direct"),
+                "cncidr": provider("ipcidr", "cncidr"),
+                "lancidr": provider("ipcidr", "lancidr")
+            }),
+        );
     }
 
     let mut dns_cfg = serde_json::Map::new();
@@ -607,122 +1175,83 @@ pub async fn aggregate_clash_yaml(
     dns_cfg.insert("use-system-hosts".into(), serde_json::json!(true));
     dns_cfg.insert("enhanced-mode".into(), serde_json::json!("fake-ip"));
     dns_cfg.insert("fake-ip-range".into(), serde_json::json!("198.18.0.1/16"));
-    dns_cfg.insert("default-nameserver".into(), serde_json::json!(["223.5.5.5", "119.29.29.29", "180.76.76.76"]));
-    dns_cfg.insert("direct-nameserver".into(), serde_json::json!(["223.5.5.5", "119.29.29.29", "180.76.76.76"]));
+    dns_cfg.insert(
+        "default-nameserver".into(),
+        serde_json::json!(["223.5.5.5", "119.29.29.29", "180.76.76.76"]),
+    );
+    dns_cfg.insert(
+        "direct-nameserver".into(),
+        serde_json::json!(["223.5.5.5", "119.29.29.29", "180.76.76.76"]),
+    );
 
-    let mut nameservers = config.nameservers.clone();
-    if nameservers.is_empty() {
-        nameservers = vec![
-            "223.5.5.5".to_string(),
-            "119.29.29.29".to_string(),
-            "180.76.76.76".to_string(),
-            "https://223.5.5.5/dns-query".to_string(),
-            "https://1.12.12.12/dns-query".to_string(),
-        ];
-    } else {
-        if !nameservers.iter().any(|s| s.contains("223.5.5.5/dns-query")) {
-            nameservers.push("https://223.5.5.5/dns-query".to_string());
-        }
-        if !nameservers.iter().any(|s| s.contains("1.12.12.12/dns-query")) {
-            nameservers.push("https://1.12.12.12/dns-query".to_string());
-        }
-    }
-    dns_cfg.insert("nameserver".into(), serde_json::to_value(&nameservers).unwrap_or_default());
+    let nameservers = effective_nameservers(config);
+    dns_cfg.insert(
+        "nameserver".into(),
+        serde_json::to_value(&nameservers).unwrap_or_default(),
+    );
 
-    let mut fallback_dns = config.fallback_dns.clone();
-    if fallback_dns.is_empty() {
-        fallback_dns = vec![
-            "https://1.1.1.1/dns-query".to_string(),
-            "https://8.8.8.8/dns-query".to_string(),
-        ];
-    }
-    dns_cfg.insert("fallback".into(), serde_json::to_value(&fallback_dns).unwrap_or_default());
+    let fallback_dns = effective_fallback_dns(config);
+    dns_cfg.insert(
+        "fallback".into(),
+        serde_json::to_value(&fallback_dns).unwrap_or_default(),
+    );
 
-    // Standard clean fake-ip-filter (Strip normal websites that break direct resolution)
-    let mut clean_fake_ip_filter = vec![
-        "*.lan".to_string(),
-        "*.local".to_string(),
-        "*.internal".to_string(),
-        "*.home.arpa".to_string(),
-        "time.*.com".to_string(),
-        "time.*.gov".to_string(),
-        "time.*.edu.cn".to_string(),
-        "time.*.apple.com".to_string(),
-        "time1.cloud.tencent.com".to_string(),
-        "*.ntp.org.cn".to_string(),
-        "ntp.*.com".to_string(),
-        "localhost.ptlogin2.qq.com".to_string(),
-        "*.srv.nintendo.net".to_string(),
-        "*.stun.*.*".to_string(),
-        "+.msftconnecttest.com".to_string(),
-        "+.msftncsi.com".to_string(),
-    ];
-    for item in &config.fake_ip_filter {
-        let trimmed = item.trim().to_lowercase();
-        if !trimmed.is_empty() 
-            && !trimmed.contains("bilibili")
-            && !trimmed.contains("bilivideo")
-            && !trimmed.contains("hdslb")
-            && !trimmed.contains("baidu")
-            && !trimmed.contains("qq.com")
-            && !trimmed.contains("tencent")
-            && !trimmed.contains("aliyun")
-            && !trimmed.contains("taobao")
-            && !trimmed.contains("jd.com")
-            && !trimmed.contains("wps")
-            && !trimmed.contains("douyin")
-            && !trimmed.contains("bytedance")
-            && !trimmed.contains("pstatp")
-            && !trimmed.contains("snssdk")
-            && !trimmed.contains("zijieapi")
-            && !trimmed.contains("bytetos")
-            && !trimmed.contains(".cn")
-            && !clean_fake_ip_filter.contains(&trimmed) {
-            clean_fake_ip_filter.push(item.trim().to_string());
-        }
-    }
-    dns_cfg.insert("fake-ip-filter".into(), serde_json::to_value(&clean_fake_ip_filter).unwrap_or_default());
+    let clean_fake_ip_filter = effective_fake_ip_filter(config);
+    dns_cfg.insert(
+        "fake-ip-filter".into(),
+        serde_json::to_value(&clean_fake_ip_filter).unwrap_or_default(),
+    );
 
-    dns_cfg.insert("fallback-filter".into(), serde_json::json!({
-        "geoip": true,
-        "geoip-code": "CN",
-        "ipcidr": ["240.0.0.0/4"]
-    }));
+    dns_cfg.insert(
+        "fallback-filter".into(),
+        serde_json::json!({
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": ["240.0.0.0/4"]
+        }),
+    );
 
     let mut ns_policy = serde_json::Map::new();
-    let domestic_doh = serde_json::json!([
-        "223.5.5.5",
-        "119.29.29.29",
-        "180.76.76.76",
-        "https://223.5.5.5/dns-query",
-        "https://1.12.12.12/dns-query"
-    ]);
-    ns_policy.insert("+.cn".into(), domestic_doh.clone());
-    ns_policy.insert("geosite:cn,private".into(), domestic_doh.clone());
-    ns_policy.insert("+.wmxhub.com".into(), domestic_doh.clone());
-    ns_policy.insert("+.bilibili.com,+.bilivideo.com,+.hdslb.com,+.baidu.com,+.baidupcs.com,+.qq.com,+.weixin.qq.com,+.tencent.com,+.taobao.com,+.aliyun.com,+.aliyuncs.com,+.jd.com,+.163.com,+.126.net,+.zhihu.com,+.douyin.com,+.douyincdn.com,+.douyinvod.com,+.iesdouyin.com,+.bytedance.com,+.byteimg.com,+.bytetos.com,+.pstatp.com,+.snssdk.com,+.zijieapi.com,+.kuaishou.com,+.xiaohongshu.com,+.weibo.com,+.sina.com.cn,+.sohu.com,+.meituan.com,+.amap.com,+.autonavi.com,+.123pan.com,+.wps.com,+.wps.cn,+.wpscdn.com,+.kingsoft.com,+.todesk.com,+.feishu.cn,+.dingtalk.com,+.mi.com,+.xiaomi.com,+.mifile.cn,+.gitee.com,+.csdn.net".into(), domestic_doh);
-    dns_cfg.insert("nameserver-policy".into(), serde_json::Value::Object(ns_policy));
+    if config.enable_geo_site_cn {
+        let domestic_dns = serde_json::to_value(&nameservers).unwrap_or_default();
+        ns_policy.insert("+.cn".into(), domestic_dns.clone());
+        ns_policy.insert("geosite:cn,private".into(), domestic_dns);
+    }
+    ns_policy.insert(
+        "+.wmxhub.com".into(),
+        serde_json::json!([
+            "https://223.5.5.5/dns-query",
+            "https://1.12.12.12/dns-query",
+            "https://1.1.1.1/dns-query"
+        ]),
+    );
+    dns_cfg.insert(
+        "nameserver-policy".into(),
+        serde_json::Value::Object(ns_policy),
+    );
     clash_map.insert("dns".into(), serde_json::Value::Object(dns_cfg));
-
-    // High-availability direct domain mapping for SubHub server management
-    let mut hosts_map = serde_json::Map::new();
-    hosts_map.insert("subhub.wmxhub.com".into(), serde_json::json!("64.186.237.84"));
-    clash_map.insert("hosts".into(), serde_json::Value::Object(hosts_map));
+    clash_map.insert(
+        "hosts".into(),
+        serde_json::json!({ "subhub.wmxhub.com": "64.186.237.84" }),
+    );
 
     if config.enable_sniffer {
-        clash_map.insert("sniffer".into(), serde_json::json!({
-            "enable": true,
-            "sniff": {
-                "TLS": { "ports": [443, 8443] },
-                "HTTP": { "ports": [80, 8080, 8880], "override-destination": true }
-            },
-            "skip-domain": [
-                "Mijia Cloud", "dlg.io.mi.com", "+.apple.com", "+.bilibili.com", "+.douyin.com",
-                "+.douyinstatic.com", "+.douyinvod.com", "+.bytedance.com", "+.pstatp.com",
-                "+.snssdk.com", "+.zijieapi.com", "+.qq.com", "+.tencent.com", "+.baidu.com",
-                "+.taobao.com", "+.aliyun.com", "+.jd.com", "+.163.com", "geosite:cn"
-            ]
-        }));
+        clash_map.insert(
+            "sniffer".into(),
+            serde_json::json!({
+                "enable": true,
+                "sniff": {
+                    "TLS": { "ports": [443, 8443] },
+                    "HTTP": { "ports": [80, 8080, 8880], "override-destination": true }
+                },
+                "skip-domain": [
+                    "Mijia Cloud", "dlg.io.mi.com", "+.apple.com", "+.bilibili.com", "+.douyin.com",
+                    "+.douyinstatic.com", "+.douyinvod.com", "+.bytedance.com", "+.pstatp.com",
+                    "+.snssdk.com", "+.zijieapi.com", "+.qq.com", "+.tencent.com", "+.baidu.com",
+                    "+.taobao.com", "+.aliyun.com", "+.jd.com", "+.163.com", "geosite:cn"
+                ]
+            }),
+        );
     }
 
     // Collect all valid proxy names strictly from cleaned_proxies and proxy_groups
@@ -758,17 +1287,28 @@ pub async fn aggregate_clash_yaml(
     }
 
     clash_map.insert("proxies".into(), serde_json::Value::Array(cleaned_proxies));
-    clash_map.insert("proxy-groups".into(), serde_json::Value::Array(proxy_groups));
-    clash_map.insert("rules".into(), serde_json::to_value(rules).unwrap_or_default());
+    clash_map.insert(
+        "proxy-groups".into(),
+        serde_json::Value::Array(proxy_groups),
+    );
+    clash_map.insert(
+        "rules".into(),
+        serde_json::to_value(rules).unwrap_or_default(),
+    );
 
-    let yaml_string = serde_yaml::to_string(&clash_map).map_err(|e| format!("YAML 序列化失败: {}", e))?;
+    let yaml_string = serde_yaml::to_string(&clash_map)
+        .map_err(|error| AggregationError::Serialization(format!("YAML 序列化失败: {error}")))?;
 
     let mut userinfo_header = None;
     if agg_total > 0 || agg_upload > 0 || agg_download > 0 || min_expire.is_some() {
-        let mut s = format!("upload={}; download={}; total={}", agg_upload, agg_download, agg_total);
+        let mut s = format!("upload={agg_upload}; download={agg_download}; total={agg_total}");
         if let Some(exp) = min_expire {
-            let exp_sec = if exp > 100_000_000_000 { exp / 1000 } else { exp };
-            s.push_str(&format!("; expire={}", exp_sec));
+            let exp_sec = if exp > 100_000_000_000 {
+                exp / 1000
+            } else {
+                exp
+            };
+            s.push_str(&format!("; expire={exp_sec}"));
         }
         userinfo_header = Some(s);
     }
@@ -776,56 +1316,80 @@ pub async fn aggregate_clash_yaml(
     Ok(AggregatedResult {
         yaml: yaml_string,
         user_info: userinfo_header,
-        total_nodes: active_proxies.len(),
-        proxies: active_proxies,
+        total_nodes: real_proxies.len(),
+        proxies: real_proxies,
     })
 }
 
-#[allow(dead_code)]
-pub fn format_bytes_human(bytes: u64) -> String {
-    if bytes == 0 {
-        return "0 B".to_string();
-    }
-    let k = 1024.0;
-    let b = bytes as f64;
-    if b < k {
-        format!("{} B", bytes)
-    } else if b < k * k {
-        format!("{:.1} KB", b / k)
-    } else if b < k * k * k {
-        format!("{:.2} MB", b / (k * k))
-    } else if b < k * k * k * k {
-        format!("{:.2} GB", b / (k * k * k))
-    } else {
-        format!("{:.2} TB", b / (k * k * k * k))
-    }
-}
-
-pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -> Vec<serde_json::Value> {
+pub async fn batch_test_proxies_health(
+    proxies: &[ProxyNode],
+    timeout_ms: u64,
+) -> Vec<serde_json::Value> {
     use tokio::net::TcpStream;
+    use tokio::sync::Semaphore;
+    use tokio::task::JoinSet;
     use tokio::time::{timeout, Duration, Instant};
 
-    let mut results = Vec::new();
-    for p in proxies {
-        if p.name.starts_with("📊") || p.name.starts_with("📅") || p.name.starts_with("⏰") || p.server == "127.0.0.1" || p.server == "198.18.0.1" {
+    let timeout_ms = timeout_ms.clamp(100, 10_000);
+    let semaphore = std::sync::Arc::new(Semaphore::new(64));
+    let mut tasks = JoinSet::new();
+    for (index, p) in proxies.iter().enumerate() {
+        if p.name.starts_with("📊")
+            || p.name.starts_with("📅")
+            || p.name.starts_with("⏰")
+            || p.server == "127.0.0.1"
+            || p.server == "198.18.0.1"
+        {
             continue;
         }
-        let addr = format!("{}:{}", p.server, p.port);
-        let start = Instant::now();
-        let is_alive = match timeout(Duration::from_millis(timeout_ms), TcpStream::connect(&addr)).await {
-            Ok(Ok(_)) => true,
-            _ => false,
-        };
-        let latency = if is_alive { start.elapsed().as_millis() as u64 } else { 9999 };
-        results.push(serde_json::json!({
-            "name": p.name,
-            "server": p.server,
-            "port": p.port,
-            "alive": is_alive,
-            "latency": latency
-        }));
+        let name = p.name.clone();
+        let server = p.server.clone();
+        let port = p.port;
+        let semaphore = semaphore.clone();
+        tasks.spawn(async move {
+            let Ok(_permit) = semaphore.acquire_owned().await else {
+                return (index, serde_json::Value::Null);
+            };
+            let start = Instant::now();
+            let probe = async {
+                let address = crate::engine::fetcher::resolve_public_socket(&server, port).await?;
+                TcpStream::connect(address)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            };
+            let is_alive = matches!(
+                timeout(Duration::from_millis(timeout_ms), probe).await,
+                Ok(Ok(()))
+            );
+            let latency = if is_alive {
+                start.elapsed().as_millis() as u64
+            } else {
+                9999
+            };
+            (
+                index,
+                serde_json::json!({
+                    "name": name,
+                    "server": server,
+                    "port": port,
+                    "alive": is_alive,
+                    "latency": latency
+                }),
+            )
+        });
     }
-    results
+
+    let mut results = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        if let Ok((index, value)) = result {
+            if !value.is_null() {
+                results.push((index, value));
+            }
+        }
+    }
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, value)| value).collect()
 }
 
 pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
@@ -872,13 +1436,27 @@ pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
             // 5. Clean grpc-opts internal keys
             if let Some(g_opts) = obj.get_mut("grpc-opts").and_then(|v| v.as_object_mut()) {
                 g_opts.retain(|_, v| !v.is_null());
-                if let Some(svc) = g_opts.remove("service_name").or_else(|| g_opts.remove("grpc_service_name")) {
+                if let Some(svc) = g_opts
+                    .remove("service_name")
+                    .or_else(|| g_opts.remove("grpc_service_name"))
+                {
                     g_opts.insert("grpc-service-name".into(), svc);
                 }
             }
 
             // 6. Clean uTLS fingerprint: only allow standard browser fingerprints
-            let valid_fp = ["chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"];
+            let valid_fp = [
+                "chrome",
+                "firefox",
+                "safari",
+                "ios",
+                "android",
+                "edge",
+                "360",
+                "qq",
+                "random",
+                "randomized",
+            ];
             if let Some(fp) = obj.get("fingerprint").and_then(|v| v.as_str()) {
                 if !valid_fp.contains(&fp.to_lowercase().as_str()) {
                     obj.remove("fingerprint");
@@ -891,7 +1469,11 @@ pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
             }
 
             // 7. Clean protocol specific illegal fields
-            let node_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            let node_type = obj
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_lowercase();
             if node_type == "hysteria2" || node_type == "hy2" {
                 obj.remove("fingerprint");
                 obj.remove("client-fingerprint");
@@ -912,6 +1494,37 @@ pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn empty_config_reports_no_enabled_subscriptions() {
+        let result =
+            aggregate_clash_yaml(&UserConfig::default(), &SubscriptionFetcher::new(), "").await;
+        assert!(matches!(
+            result,
+            Err(AggregationError::NoEnabledSubscriptions)
+        ));
+    }
+
+    #[test]
+    fn unique_proxy_names_cannot_collide_with_existing_suffixes() {
+        let mut names = HashSet::from(["node".to_string(), "node (2)".to_string()]);
+        assert_eq!(
+            unique_proxy_name(&mut names, "node".to_string()),
+            "node (3)"
+        );
+        assert!(names.contains("node (3)"));
+    }
+
+    #[test]
+    fn normalizes_single_ip_rules_and_detects_mobile_clients() {
+        assert_eq!(normalized_ip_cidr("192.0.2.1"), "192.0.2.1/32");
+        assert_eq!(normalized_ip_cidr("2001:db8::1"), "2001:db8::1/128");
+        assert_eq!(normalized_ip_cidr("192.0.2.0/24"), "192.0.2.0/24");
+
+        let config = UserConfig::default();
+        assert!(allow_process_rules(&config, "Clash-Verge/2"));
+        assert!(!allow_process_rules(&config, "clash-meta Android"));
+    }
 
     #[test]
     fn test_sanitize_vless_reality_no_nulls() {
@@ -934,7 +1547,7 @@ mod tests {
 
         let val = sanitize_proxy_node_for_clash(&node);
         let yaml = serde_yaml::to_string(&val).unwrap();
-        println!("Generated YAML:\n{}", yaml);
+        println!("Generated YAML:\n{yaml}");
 
         assert!(!yaml.contains("null"), "YAML should not contain any nulls!");
         assert!(yaml.contains("client-fingerprint: chrome"));
@@ -949,55 +1562,157 @@ mod tests {
     async fn test_aggregation_user_info_and_compatible_nodes() {
         use crate::models::SubscriptionItem;
 
-        let mut config = UserConfig::default();
-        config.subscriptions = vec![SubscriptionItem {
-            id: "sub-1".into(),
-            name: "DMIT".into(),
-            url: "https://example.com/sub".into(),
-            prefix: None,
-            default_region: None,
-            custom_expire: None,
-            enabled: true,
-            auto_refresh_interval: 60,
-            status: None,
-            error: None,
-            nodes_count: None,
-            source_type: None,
-            user_info: Some(serde_json::json!({
-                "upload": 1000000000_u64,
-                "download": 2000000000_u64,
-                "total": 100000000000_u64,
-                "expire": 1788060000000_u64
-            })),
-            updated_at: None,
-        }];
+        let config = UserConfig {
+            subscriptions: vec![SubscriptionItem {
+                id: "sub-1".into(),
+                name: "DMIT".into(),
+                url: "vless://5935302c-3d1c-4063-9b90-8b66fbb6d71d@1.1.1.1:443?security=tls&sni=example.com#US".into(),
+                prefix: None,
+                default_region: None,
+                custom_expire: None,
+                enabled: true,
+                auto_refresh_interval: 60,
+                status: None,
+                error: None,
+                nodes_count: None,
+                source_type: None,
+                user_info: Some(serde_json::json!({
+                    "upload": 1000000000_u64,
+                    "download": 2000000000_u64,
+                    "total": 100000000000_u64,
+                    "expire": 1788060000000_u64
+                })),
+                updated_at: None,
+            }],
+            ..UserConfig::default()
+        };
 
         let fetcher = SubscriptionFetcher::new();
-        let res = aggregate_clash_yaml(&config, &fetcher).await.unwrap();
+        let res = aggregate_clash_yaml(&config, &fetcher, "").await.unwrap();
 
         assert!(res.user_info.is_some(), "user_info header must be produced");
         let ui = res.user_info.unwrap();
         assert!(ui.contains("upload=1000000000"));
         assert!(ui.contains("download=2000000000"));
         assert!(ui.contains("total=100000000000"));
-        assert!(ui.contains("expire=1788060000"), "expire must be in seconds, not ms! got {}", ui);
+        assert!(
+            ui.contains("expire=1788060000"),
+            "expire must be in seconds, not ms! got {ui}"
+        );
 
         // Check YAML is valid and clean
         assert!(res.yaml.contains("🚀 节点选择"));
         assert!(res.yaml.contains("⚡ 自动优选"));
+        assert_eq!(res.total_nodes, 1);
+        assert_eq!(res.proxies.len(), 1);
+        assert_eq!(res.proxies[0].server, "1.1.1.1");
+        assert!(!res.proxies.iter().any(|proxy| proxy.server == "198.18.0.1"));
+    }
 
-        // If mihomo binary is available on system, execute live kernel syntax test
-        if std::path::Path::new("/tmp/mihomo").exists() {
-            let tmp_path = format!("/tmp/unit_test_{}.yaml", std::process::id());
-            std::fs::write(&tmp_path, &res.yaml).unwrap();
-            let output = std::process::Command::new("/tmp/mihomo")
-                .args(&["-t", "-f", &tmp_path])
-                .output()
-                .expect("failed to execute mihomo test");
-            let _ = std::fs::remove_file(&tmp_path);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(output.status.success(), "mihomo kernel validation failed!\nSTDOUT:\n{}\nSTDERR:\n{}", stdout, stderr);
-        }
+    #[tokio::test]
+    #[ignore = "requires SUBHUB_MIHOMO_BIN; CI executes this test explicitly"]
+    async fn external_client_validation_mihomo() {
+        use crate::models::SubscriptionItem;
+
+        let binary = std::env::var("SUBHUB_MIHOMO_BIN")
+            .expect("SUBHUB_MIHOMO_BIN must point to the pinned Mihomo binary");
+        let config = UserConfig {
+            subscriptions: vec![SubscriptionItem {
+                id: "sub-1".into(),
+                name: "validator".into(),
+                url: "ss://YWVzLTI1Ni1nY206c2VjcmV0@1.1.1.1:8388#US-Node".into(),
+                prefix: None,
+                default_region: None,
+                custom_expire: None,
+                enabled: true,
+                auto_refresh_interval: 60,
+                status: None,
+                error: None,
+                nodes_count: None,
+                source_type: None,
+                user_info: None,
+                updated_at: None,
+            }],
+            ..UserConfig::default()
+        };
+        let generated = aggregate_clash_yaml(&config, &SubscriptionFetcher::new(), "")
+            .await
+            .expect("generate Mihomo configuration");
+        let path = std::env::temp_dir().join(format!(
+            "subhub-mihomo-validation-{}.yaml",
+            std::process::id()
+        ));
+        std::fs::write(&path, generated.yaml).expect("write Mihomo configuration");
+        let output = std::process::Command::new(binary)
+            .args(["-t", "-f"])
+            .arg(&path)
+            .output()
+            .expect("execute Mihomo validator");
+        let _ = std::fs::remove_file(path);
+        assert!(
+            output.status.success(),
+            "Mihomo validation failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn generated_rules_follow_explicit_priority_order() {
+        use crate::models::SubscriptionItem;
+
+        let config = UserConfig {
+            subscriptions: vec![SubscriptionItem {
+                id: "sub-1".into(),
+                name: "规则测试".into(),
+                url: "ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@1.1.1.1:443#Node".into(),
+                prefix: None,
+                default_region: None,
+                custom_expire: None,
+                enabled: true,
+                auto_refresh_interval: 60,
+                status: None,
+                error: None,
+                nodes_count: None,
+                source_type: None,
+                user_info: None,
+                updated_at: None,
+            }],
+            direct_domains: vec!["direct.example".into()],
+            proxy_domains: vec!["openai.com".into()],
+            ..UserConfig::default()
+        };
+
+        let result = aggregate_clash_yaml(&config, &SubscriptionFetcher::new(), "")
+            .await
+            .unwrap();
+        let yaml: serde_yaml::Value = serde_yaml::from_str(&result.yaml).unwrap();
+        let rules = yaml["rules"].as_sequence().unwrap();
+        let rules: Vec<&str> = rules.iter().filter_map(serde_yaml::Value::as_str).collect();
+        let position = |rule: &str| rules.iter().position(|item| *item == rule).unwrap();
+
+        assert!(
+            position("DOMAIN-SUFFIX,direct.example,DIRECT")
+                < position("DOMAIN-SUFFIX,openai.com,🚀 节点选择")
+        );
+        assert!(
+            position("DOMAIN-SUFFIX,openai.com,🚀 节点选择")
+                < position("DOMAIN-SUFFIX,openai.com,🤖 AI 专线")
+        );
+        assert!(
+            position("DOMAIN-SUFFIX,bilibili.tv,🎬 国际流媒体")
+                < position("DOMAIN-KEYWORD,bilibili,DIRECT")
+        );
+        assert!(
+            position("DOMAIN-SUFFIX,github.com,🚀 节点选择")
+                < position("GEOSITE,microsoft,🍎 Apple / 微软")
+        );
+        assert!(rules.contains(&"DOMAIN-SUFFIX,doubleclick.net,REJECT"));
+        assert_eq!(yaml["dns"]["use-hosts"].as_bool(), Some(true));
+        assert_eq!(yaml["dns"]["use-system-hosts"].as_bool(), Some(true));
+        assert_eq!(
+            yaml["hosts"]["subhub.wmxhub.com"].as_str(),
+            Some("64.186.237.84")
+        );
     }
 }

@@ -1,4 +1,17 @@
+use crate::engine::aggregator::{
+    allow_process_rules, effective_fake_ip_filter, effective_fallback_dns, effective_nameservers,
+    normalized_ip_cidr, AD_DOMAINS, AD_KEYWORDS, AI_DOMAINS, APPLE_MICROSOFT_DOMAINS, GAME_DOMAINS,
+    GITHUB_DEVELOPER_DOMAINS, MEDIA_DOMAINS, TELEGRAM_DOMAINS, TELEGRAM_IPS,
+};
 use crate::models::UserConfig;
+
+fn append_domain_rules(output: &mut Vec<String>, domains: &[&str], policy: &str) {
+    output.extend(
+        domains
+            .iter()
+            .map(|domain| format!("    \"DOMAIN-SUFFIX,{domain},{policy}\",")),
+    );
+}
 
 pub fn compile_config_to_js(data: &UserConfig, client_ua: &str) -> String {
     if data.mode == "custom" {
@@ -9,25 +22,22 @@ pub fn compile_config_to_js(data: &UserConfig, client_ua: &str) -> String {
         }
     }
 
-    let no_resolve_suffix = if data.enable_no_resolve { ",no-resolve" } else { "" };
+    let no_resolve_suffix = if data.enable_no_resolve {
+        ",no-resolve"
+    } else {
+        ""
+    };
 
-    let is_desktop_selected = data.target_platforms.iter().any(|p| p == "macos" || p == "windows");
-    let mut allow_process_rules = is_desktop_selected;
-
-    if data.enable_auto_platform_detect && !client_ua.is_empty() {
-        let is_mobile = client_ua.contains("iPhone") || client_ua.contains("iPad")
-            || client_ua.contains("iPod") || client_ua.contains("iOS")
-            || client_ua.contains("Stash") || client_ua.contains("Android")
-            || client_ua.contains("CFNetwork");
-        if is_mobile {
-            allow_process_rules = false;
-        }
-    }
+    let allow_process_rules = allow_process_rules(data, client_ua);
 
     let mut direct_rules_code = Vec::new();
     for ip in &data.direct_ips {
         if !ip.trim().is_empty() {
-            direct_rules_code.push(format!("    \"IP-CIDR,{},DIRECT{}\",", ip.trim(), no_resolve_suffix));
+            direct_rules_code.push(format!(
+                "    \"IP-CIDR,{},DIRECT{}\",",
+                normalized_ip_cidr(ip),
+                no_resolve_suffix
+            ));
         }
     }
     if allow_process_rules {
@@ -54,14 +64,21 @@ pub fn compile_config_to_js(data: &UserConfig, client_ua: &str) -> String {
     let mut proxy_rules_code = Vec::new();
     for ip in &data.proxy_ips {
         if !ip.trim().is_empty() {
-            proxy_rules_code.push(format!("    `IP-CIDR,{},${{targetProxyName}}{}`,", ip.trim(), no_resolve_suffix));
+            proxy_rules_code.push(format!(
+                "    `IP-CIDR,{},${{targetProxyName}}{}`,",
+                normalized_ip_cidr(ip),
+                no_resolve_suffix
+            ));
         }
     }
     if allow_process_rules {
         proxy_rules_code.push("    // 强制代理进程列表 (macOS + Windows)".into());
         for p in &data.proxy_processes {
             if !p.trim().is_empty() {
-                proxy_rules_code.push(format!("    `PROCESS-NAME,{},${{targetProxyName}}`,", p.trim()));
+                proxy_rules_code.push(format!(
+                    "    `PROCESS-NAME,{},${{targetProxyName}}`,",
+                    p.trim()
+                ));
             }
         }
     } else {
@@ -69,44 +86,83 @@ pub fn compile_config_to_js(data: &UserConfig, client_ua: &str) -> String {
     }
     for kw in &data.proxy_keywords {
         if !kw.trim().is_empty() {
-            proxy_rules_code.push(format!("    `DOMAIN-KEYWORD,{},${{targetProxyName}}`,", kw.trim()));
+            proxy_rules_code.push(format!(
+                "    `DOMAIN-KEYWORD,{},${{targetProxyName}}`,",
+                kw.trim()
+            ));
         }
     }
     for d in &data.proxy_domains {
         if !d.trim().is_empty() {
-            proxy_rules_code.push(format!("    `DOMAIN-SUFFIX,{},${{targetProxyName}}`,", d.trim()));
+            proxy_rules_code.push(format!(
+                "    `DOMAIN-SUFFIX,{},${{targetProxyName}}`,",
+                d.trim()
+            ));
         }
     }
 
     let mut scenario_rules_code: Vec<String> = Vec::new();
     if data.enable_ad_block {
-        scenario_rules_code.push("    // 🛑 广告拦截规则\n    \"DOMAIN-SUFFIX,adservice.google.com,REJECT\",\n    \"DOMAIN-SUFFIX,googleadservices.com,REJECT\",\n    \"DOMAIN-SUFFIX,doubleclick.net,REJECT\",\n    \"DOMAIN-SUFFIX,googlesyndication.com,REJECT\",\n    \"DOMAIN-KEYWORD,adservice,REJECT\",\n    \"DOMAIN-KEYWORD,adserver,REJECT\",\n    \"DOMAIN-KEYWORD,telemetry,REJECT\",".into());
+        scenario_rules_code.push("    // 广告拦截规则".into());
+        append_domain_rules(&mut scenario_rules_code, AD_DOMAINS, "REJECT");
+        scenario_rules_code.extend(
+            AD_KEYWORDS
+                .iter()
+                .map(|keyword| format!("    \"DOMAIN-KEYWORD,{keyword},REJECT\",")),
+        );
     }
     if data.enable_ai_group {
-        scenario_rules_code.push("    // 🤖 AI 专线规则\n    \"DOMAIN-SUFFIX,openai.com,🤖 AI 专线\",\n    \"DOMAIN-SUFFIX,chatgpt.com,🤖 AI 专线\",\n    \"DOMAIN-SUFFIX,ai.com,🤖 AI 专线\",\n    \"DOMAIN-SUFFIX,oaistatic.com,🤖 AI 专线\",\n    \"DOMAIN-SUFFIX,oaiusercontent.com,🤖 AI 专线\",\n    \"DOMAIN-SUFFIX,anthropic.com,🤖 AI 专线\",\n    \"DOMAIN-SUFFIX,claude.ai,🤖 AI 专线\",\n    \"DOMAIN-SUFFIX,gemini.google.com,🤖 AI 专线\",\n    \"DOMAIN-SUFFIX,copilot.microsoft.com,🤖 AI 专线\",\n    \"DOMAIN-SUFFIX,deepseek.com,🤖 AI 专线\",\n    \"DOMAIN-KEYWORD,openai,🤖 AI 专线\",\n    \"DOMAIN-KEYWORD,anthropic,🤖 AI 专线\",\n    \"DOMAIN-KEYWORD,claude,🤖 AI 专线\",\n    \"DOMAIN-KEYWORD,chatgpt,🤖 AI 专线\",".into());
+        scenario_rules_code.push("    // AI 专线规则".into());
+        append_domain_rules(&mut scenario_rules_code, AI_DOMAINS, "🤖 AI 专线");
     }
     if data.enable_media_group {
-        scenario_rules_code.push("    // 🎬 国际流媒体规则\n    \"DOMAIN-SUFFIX,youtube.com,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,googlevideo.com,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,ytimg.com,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,netflix.com,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,netflix.net,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,nflxvideo.net,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,disneyplus.com,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,spotify.com,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,tiktok.com,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,hbo.com,🎬 国际流媒体\",\n    \"DOMAIN-SUFFIX,twitch.tv,🎬 国际流媒体\",".into());
+        scenario_rules_code.push("    // 国际流媒体规则".into());
+        append_domain_rules(&mut scenario_rules_code, MEDIA_DOMAINS, "🎬 国际流媒体");
     }
     if data.enable_telegram_group {
-        scenario_rules_code.push(format!("    // 📲 Telegram 规则\n    \"IP-CIDR,91.108.4.0/22,📲 Telegram{}\",\n    \"IP-CIDR,91.108.8.0/22,📲 Telegram{}\",\n    \"IP-CIDR,91.108.12.0/22,📲 Telegram{}\",\n    \"IP-CIDR,91.108.56.0/22,📲 Telegram{}\",\n    \"IP-CIDR,149.154.160.0/20,📲 Telegram{}\",\n    \"IP-CIDR,149.154.164.0/22,📲 Telegram{}\",\n    \"DOMAIN-SUFFIX,telegram.org,📲 Telegram\",\n    \"DOMAIN-SUFFIX,t.me,📲 Telegram\",\n    \"DOMAIN-SUFFIX,telegram.me,📲 Telegram\",", no_resolve_suffix, no_resolve_suffix, no_resolve_suffix, no_resolve_suffix, no_resolve_suffix, no_resolve_suffix));
+        scenario_rules_code.push("    // Telegram 规则".into());
+        scenario_rules_code.extend(
+            TELEGRAM_IPS
+                .iter()
+                .map(|ip| format!("    \"IP-CIDR,{ip},📲 Telegram{no_resolve_suffix}\",")),
+        );
+        append_domain_rules(&mut scenario_rules_code, TELEGRAM_DOMAINS, "📲 Telegram");
     }
     if data.enable_game_group {
-        scenario_rules_code.push("    // 🎮 游戏平台规则\n    \"DOMAIN-SUFFIX,steampowered.com,🎮 游戏平台\",\n    \"DOMAIN-SUFFIX,steamcommunity.com,🎮 游戏平台\",\n    \"DOMAIN-SUFFIX,epicgames.com,🎮 游戏平台\",\n    \"DOMAIN-SUFFIX,ea.com,🎮 游戏平台\",\n    \"DOMAIN-SUFFIX,riotgames.com,🎮 游戏平台\",\n    \"DOMAIN-SUFFIX,blizzard.com,🎮 游戏平台\",\n    \"DOMAIN-SUFFIX,playstation.com,🎮 游戏平台\",".into());
+        scenario_rules_code.push("    // 游戏平台规则".into());
+        append_domain_rules(&mut scenario_rules_code, GAME_DOMAINS, "🎮 游戏平台");
     }
-    // 🐙 GitHub / 全球极客开发者生态 (必须置于 Apple/微软 之前，防止被微软直连拦截)
-    scenario_rules_code.push("    // 🐙 GitHub / 全球极客开发者生态 (强制走主代理节点)\n    `DOMAIN-SUFFIX,github.com,${targetProxyName}`,\n    `DOMAIN-SUFFIX,githubusercontent.com,${targetProxyName}`,\n    `DOMAIN-SUFFIX,githubassets.com,${targetProxyName}`,\n    `DOMAIN-SUFFIX,git-lfs.github.com,${targetProxyName}`,\n    `DOMAIN-SUFFIX,github.io,${targetProxyName}`,\n    `DOMAIN-SUFFIX,ghcr.io,${targetProxyName}`,\n    `DOMAIN-KEYWORD,github,${targetProxyName}`,\n    `DOMAIN-SUFFIX,gitlab.com,${targetProxyName}`,\n    `DOMAIN-SUFFIX,nodeseek.com,${targetProxyName}`,\n    `DOMAIN-SUFFIX,linux.do,${targetProxyName}`,\n    `DOMAIN-SUFFIX,v2ex.com,${targetProxyName}`,".into());
-
+    scenario_rules_code.push("    // GitHub 与开发者社区规则".into());
+    scenario_rules_code.push("    `GEOSITE,github,${targetProxyName}`,".into());
+    scenario_rules_code.extend(
+        GITHUB_DEVELOPER_DOMAINS
+            .iter()
+            .map(|domain| format!("    `DOMAIN-SUFFIX,{domain},${{targetProxyName}}`,")),
+    );
+    scenario_rules_code.push("    `DOMAIN-KEYWORD,github,${targetProxyName}`,".into());
     if data.enable_apple_group {
-        scenario_rules_code.push("    // 🍎 Apple / 微软服务规则 (不含 GitHub)\n    \"DOMAIN-SUFFIX,apple.com,🍎 Apple / 微软\",\n    \"DOMAIN-SUFFIX,icloud.com,🍎 Apple / 微软\",\n    \"DOMAIN-SUFFIX,microsoft.com,🍎 Apple / 微软\",\n    \"DOMAIN-SUFFIX,windowsupdate.com,🍎 Apple / 微软\",\n    \"DOMAIN-SUFFIX,office.com,🍎 Apple / 微软\",\n    \"DOMAIN-SUFFIX,live.com,🍎 Apple / 微软\",\n    \"DOMAIN-SUFFIX,azure.com,🍎 Apple / 微软\",".into());
+        scenario_rules_code.push("    // Apple / 微软服务规则".into());
+        append_domain_rules(
+            &mut scenario_rules_code,
+            APPLE_MICROSOFT_DOMAINS,
+            "🍎 Apple / 微软",
+        );
     }
 
-    let fake_ip_filter_json = serde_json::to_string_pretty(&data.fake_ip_filter).unwrap_or_else(|_| "[]".into());
-    let nameservers_json = serde_json::to_string(&data.nameservers).unwrap_or_else(|_| "[\"223.5.5.5\", \"119.29.29.29\"]".into());
-    let fallback_dns_json = serde_json::to_string(&data.fallback_dns).unwrap_or_else(|_| "[\"https://1.1.1.1/dns-query\", \"https://8.8.8.8/dns-query\"]".into());
+    let fake_ip_filter_json = serde_json::to_string_pretty(&effective_fake_ip_filter(data))
+        .unwrap_or_else(|_| "[]".into());
+    let nameservers_json = serde_json::to_string(&effective_nameservers(data))
+        .unwrap_or_else(|_| "[\"223.5.5.5\", \"119.29.29.29\"]".into());
+    let fallback_dns_json =
+        serde_json::to_string(&effective_fallback_dns(data)).unwrap_or_else(|_| {
+            "[\"https://1.1.1.1/dns-query\", \"https://8.8.8.8/dns-query\"]".into()
+        });
 
     let target_proxy_init = match &data.custom_proxy_group_name {
-        Some(custom) if !custom.trim().is_empty() => format!("let targetProxyName = \"{}\";", custom.trim()),
+        Some(custom) if !custom.trim().is_empty() => format!(
+            "let targetProxyName = {};",
+            serde_json::to_string(custom.trim()).unwrap_or_else(|_| "\"Proxy\"".into())
+        ),
         _ => r#"let targetProxyName = (profileName || "Proxy");
   if (config["proxy-groups"] && Array.isArray(config["proxy-groups"]) && config["proxy-groups"].length > 0) {
     const preferred = config["proxy-groups"].find(g => 
@@ -136,9 +192,21 @@ pub fn compile_config_to_js(data: &UserConfig, client_ua: &str) -> String {
         scenario_groups_defs.push("      { name: \"🐟 漏网之鱼\", type: \"select\", proxies: [targetProxyName, \"DIRECT\", ...allProxiesList] },");
     }
 
-    let tcp_concurrent_str = if data.enable_tcp_concurrent { "  config[\"tcp-concurrent\"] = true; // 开启 TCP 并发握手连接加速\n" } else { "" };
-    let unified_delay_str = if data.enable_unified_delay { "  config[\"unified-delay\"] = true;  // 统一 RTT 延迟测速标准\n" } else { "" };
-    let process_strict_str = if data.enable_process_strict { "  config[\"find-process-mode\"] = \"strict\"; // 严格匹配本地进程规则\n" } else { "" };
+    let tcp_concurrent_str = if data.enable_tcp_concurrent {
+        "  config[\"tcp-concurrent\"] = true; // 开启 TCP 并发握手连接加速\n"
+    } else {
+        ""
+    };
+    let unified_delay_str = if data.enable_unified_delay {
+        "  config[\"unified-delay\"] = true;  // 统一 RTT 延迟测速标准\n"
+    } else {
+        ""
+    };
+    let process_strict_str = if data.enable_process_strict && allow_process_rules {
+        "  config[\"find-process-mode\"] = \"strict\"; // 严格匹配本地进程规则\n"
+    } else {
+        ""
+    };
 
     let sniffer_str = if data.enable_sniffer {
         r#"
@@ -239,18 +307,39 @@ pub fn compile_config_to_js(data: &UserConfig, client_ua: &str) -> String {
     };
 
     let loyalsoldier_tail = if data.enable_loyalsoldier {
-        format!("    \"RULE-SET,applications,DIRECT\",\n    \"RULE-SET,reject,REJECT\",\n    `RULE-SET,proxy,${{targetProxyName}}`,\n    `RULE-SET,gfw,${{targetProxyName}}`,\n    `RULE-SET,tld-not-cn,${{targetProxyName}}`,\n    \"RULE-SET,direct,DIRECT\",\n    \"RULE-SET,lancidr,DIRECT{}\",\n    \"RULE-SET,cncidr,DIRECT{}\",\n", no_resolve_suffix, no_resolve_suffix)
+        format!("    \"RULE-SET,applications,DIRECT\",\n    \"RULE-SET,reject,REJECT\",\n    `RULE-SET,proxy,${{targetProxyName}}`,\n    `RULE-SET,gfw,${{targetProxyName}}`,\n    `RULE-SET,tld-not-cn,${{targetProxyName}}`,\n    \"RULE-SET,direct,DIRECT\",\n    \"RULE-SET,lancidr,DIRECT{no_resolve_suffix}\",\n    \"RULE-SET,cncidr,DIRECT{no_resolve_suffix}\",\n")
     } else {
         "".into()
     };
 
-    let geosite_cn_str = if data.enable_geo_site_cn { "    \"GEOSITE,cn,DIRECT\",\n" } else { "" };
-    let geoip_cn_str = if data.enable_geo_ip_cn { format!("    \"GEOIP,CN,DIRECT{}\",\n", no_resolve_suffix) } else { "".into() };
-    let fallback_rule_str = if data.fallback_rule == "DIRECT" { "\"MATCH,DIRECT\"" } else { "`MATCH,${targetProxyName}`" };
+    let geosite_cn_str = if data.enable_geo_site_cn {
+        "    \"GEOSITE,cn,DIRECT\",\n"
+    } else {
+        ""
+    };
+    let geoip_cn_str = if data.enable_geo_ip_cn {
+        format!("    \"GEOIP,CN,DIRECT{no_resolve_suffix}\",\n")
+    } else {
+        "".into()
+    };
+    let domestic_policy_str = if data.enable_geo_site_cn {
+        format!("      \"geosite:cn,private\": {nameservers_json},\n")
+    } else {
+        String::new()
+    };
+    let nameserver_policy_str = format!(
+        "    \"nameserver-policy\": {{\n{domestic_policy_str}      \"+.wmxhub.com\": [\"https://223.5.5.5/dns-query\", \"https://1.12.12.12/dns-query\", \"https://1.1.1.1/dns-query\"],\n    }},\n"
+    );
+    let fallback_rule_str = if data.fallback_rule == "DIRECT" {
+        "\"MATCH,DIRECT\""
+    } else {
+        "`MATCH,${targetProxyName}`"
+    };
 
-    format!(r#"// =========================================================================
+    format!(
+        r#"// =========================================================================
 // Clash / Mihomo 预处理脚本 (由 Sub Hub 自动化生成 v2.0.1)
-// 生成时间: {timestamp}
+// 生成器版本: {generator_version}
 // =========================================================================
 
 function main(config, profileName) {{
@@ -300,8 +389,8 @@ function main(config, profileName) {{
   // 🌟 剔除原订阅配置文件中夹在半路上的旧 MATCH 规则
   config.rules = config.rules.filter(rule => typeof rule === 'string' ? !rule.startsWith("MATCH,") : true);
 
-  // 将用户直连规则、场景规则、用户代理规则插入最上方
-  const myRules = [...forceDirectRules, ...scenarioRules, ...forceProxyRules];
+  // 用户显式覆盖优先，其次才是内置场景规则
+  const myRules = [...forceDirectRules, ...forceProxyRules, ...scenarioRules];
   config.rules.unshift(...myRules);
 
   // 4. DNS 与 Fake-IP 防泄漏高级配置
@@ -322,10 +411,7 @@ function main(config, profileName) {{
       "geoip-code": "CN",
       ipcidr: ["240.0.0.0/4"],
     }},
-    "nameserver-policy": {{
-      "geosite:cn,private": {nameservers_json},
-      "+.wmxhub.com": ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query", "https://1.1.1.1/dns-query"],
-    }},
+{nameserver_policy_str}
   }});
   config.hosts = config.hosts || {{}};
   config.hosts["subhub.wmxhub.com"] = "64.186.237.84";{sniffer_str}{loyalsoldier_providers_str}
@@ -342,7 +428,7 @@ function main(config, profileName) {{
   return config;
 }}
 "#,
-        timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+        generator_version = env!("CARGO_PKG_VERSION"),
         tcp_concurrent_str = tcp_concurrent_str,
         unified_delay_str = unified_delay_str,
         process_strict_str = process_strict_str,
@@ -354,6 +440,7 @@ function main(config, profileName) {{
         fake_ip_filter_json = fake_ip_filter_json,
         nameservers_json = nameservers_json,
         fallback_dns_json = fallback_dns_json,
+        nameserver_policy_str = nameserver_policy_str,
         sniffer_str = sniffer_str,
         loyalsoldier_providers_str = loyalsoldier_providers_str,
         loyalsoldier_tail = loyalsoldier_tail,
@@ -362,4 +449,51 @@ function main(config, profileName) {{
         geoip_cn_str = geoip_cn_str,
         fallback_rule_str = fallback_rule_str,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_group_name_is_encoded_as_a_javascript_string() {
+        let config = UserConfig {
+            custom_proxy_group_name: Some("quoted \"group\"".to_string()),
+            ..UserConfig::default()
+        };
+        let output = compile_config_to_js(&config, "");
+        assert!(output.contains(r#"let targetProxyName = "quoted \"group\"";"#));
+    }
+
+    #[test]
+    fn script_uses_shared_scenario_catalog_and_explicit_priority() {
+        let output = compile_config_to_js(&UserConfig::default(), "");
+        assert!(output.contains("DOMAIN-SUFFIX,bilibili.tv,🎬 国际流媒体"));
+        assert!(output.contains("IP-CIDR,91.108.20.0/22,📲 Telegram,no-resolve"));
+        assert!(output.contains(
+            "const myRules = [...forceDirectRules, ...forceProxyRules, ...scenarioRules];"
+        ));
+        assert!(
+            output.find("GEOSITE,github,${targetProxyName}").unwrap()
+                < output
+                    .find("DOMAIN-SUFFIX,apple.com,🍎 Apple / 微软")
+                    .unwrap()
+        );
+        assert!(output.contains(r#""use-hosts": true"#));
+        assert!(output.contains(r#"config.hosts["subhub.wmxhub.com"] = "64.186.237.84""#));
+    }
+
+    #[test]
+    fn script_uses_dns_and_fake_ip_defaults_when_lists_are_empty() {
+        let config = UserConfig {
+            nameservers: Vec::new(),
+            fallback_dns: Vec::new(),
+            fake_ip_filter: Vec::new(),
+            ..UserConfig::default()
+        };
+        let output = compile_config_to_js(&config, "");
+        assert!(output.contains(r#""https://223.5.5.5/dns-query""#));
+        assert!(output.contains(r#""https://1.1.1.1/dns-query""#));
+        assert!(output.contains(r#""*.lan""#));
+    }
 }
