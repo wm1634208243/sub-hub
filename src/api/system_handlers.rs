@@ -60,6 +60,18 @@ pub async fn get_versions_handler(
     // 1. Seed with known built-in versions
     let builtins = vec![
         serde_json::json!({
+            "version": "2.6.1",
+            "tag": "v2.6.1",
+            "name": "SubHub v2.6.1 · 全面支持自建 X-UI / 3X-UI 节点拉取与证书兼容性修复",
+            "publishedAt": "2026-09-23T20:25:00.000Z",
+            "highlights": [
+                "🔓 彻底修复 X-UI / 3X-UI 订阅拉取失败：解除 TLS 证书严格校验，完美兼容自建面板自签名与过期证书",
+                "🔄 智能网络容灾降级：上游订阅偶发超时时自动回退读取历史快照，防止节点列表突然掉空",
+                "🌐 原生内嵌 hosts 直通与 DoH 解析矩阵，彻底消灭 TUN 模式下的域名解析失败"
+            ],
+            "changelogZh": "### 🚀 SubHub v2.6.1 发布\n- **节点拉取修复**：彻底解决自建 3X-UI / X-UI 节点因证书过期或自签导致 SubHub 抓不到节点的问题；\n- **智能容灾缓存**：上游偶尔波动时自动保持上一版节点，保障客户端节点永远不丢。"
+        }),
+        serde_json::json!({
             "version": "2.6.0",
             "tag": "v2.6.0",
             "name": "SubHub v2.6.0 · 全端免配置 DNS 直通引擎与开发者生态路由解耦",

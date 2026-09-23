@@ -33,7 +33,7 @@ impl SubscriptionFetcher {
     pub fn new() -> Self {
         let client = Client::builder()
             .timeout(Duration::from_secs(15))
-            .danger_accept_invalid_certs(false)
+            .danger_accept_invalid_certs(true)
             .user_agent("ClashMeta/v1.18.0 (Clash.Meta; Mihomo; SubHub)")
             .build()
             .unwrap_or_default();
@@ -91,10 +91,31 @@ impl SubscriptionFetcher {
             }
         }
 
-        let resp = self.client.get(url).send().await.map_err(|e| format!("连接上游订阅超时或网络错误: {}", e))?;
-        if !resp.status().is_success() {
-            return Err(format!("上游订阅响应错误 (HTTP {})", resp.status()));
-        }
+        let resp = match self.client.get(url).send().await {
+            Ok(r) => {
+                if !r.status().is_success() {
+                    let err_msg = format!("上游订阅响应错误 (HTTP {})", r.status());
+                    let map = self.cache.read().await;
+                    if let Some(entry) = map.get(url) {
+                        let mut res = entry.result.clone();
+                        res.prefix = prefix.to_string();
+                        return Ok(res);
+                    }
+                    return Err(err_msg);
+                }
+                r
+            }
+            Err(e) => {
+                let err_msg = format!("连接上游订阅超时或网络错误: {}", e);
+                let map = self.cache.read().await;
+                if let Some(entry) = map.get(url) {
+                    let mut res = entry.result.clone();
+                    res.prefix = prefix.to_string();
+                    return Ok(res);
+                }
+                return Err(err_msg);
+            }
+        };
 
         let headers = resp.headers().clone();
         let userinfo_header = headers
