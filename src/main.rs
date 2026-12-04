@@ -18,7 +18,7 @@ use api::config_handlers::{
     admin_save_backup_settings_handler, clear_access_logs_handler, compile_transient_handler,
     get_access_logs_handler, get_config_handler, get_config_history_handler, inspect_nodes_handler, nodes_health_handler,
     restore_config_history_handler, validate_config_handler,
-    preview_config_handler, preview_rename_handler, purge_config_handler, refresh_subscriptions_handler,
+    preview_config_handler, preview_rename_handler, purge_config_handler, refresh_subscriptions_handler, run_subscription_auto_refresh_scheduler,
     regenerate_token_handler, save_config_handler, serve_rules_js_handler, set_token_expiry_handler,
     test_subscription_handler,
 };
@@ -152,6 +152,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         fetcher: Arc::new(SubscriptionFetcher::new()),
         rate_limiter,
     };
+    tokio::spawn(run_subscription_auto_refresh_scheduler(state.clone()));
 
     let cors = CorsLayer::new()
         .allow_origin(Any)

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
+use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,16 @@ pub struct FetchResult {
     pub refresh_error: Option<String>,
 }
 
+impl FetchResult {
+    fn with_prefix(mut self, prefix: &str) -> Self {
+        if !prefix.is_empty() {
+            for node in &mut self.nodes { node.name = format!("[{}] {}", prefix, node.name); }
+        }
+        self.prefix = prefix.to_owned();
+        self
+    }
+}
+
 #[derive(Clone)]
 struct CacheEntry {
     result: FetchResult,
@@ -28,6 +39,21 @@ struct CacheEntry {
 
 pub struct SubscriptionFetcher {
     cache: Arc<RwLock<HashMap<String, CacheEntry>>>,
+    latency_scores: RwLock<HashMap<[u8; 32], LatencyScore>>,
+}
+
+#[derive(Clone, Copy)]
+struct LatencyScore {
+    ewma_ms: u64,
+    last_seen: Instant,
+}
+
+pub(super) fn proxy_fingerprint(proxy: &ProxyNode) -> [u8; 32] {
+    let mut value = serde_json::to_value(proxy).unwrap_or(serde_json::Value::Null);
+    if let Some(object) = value.as_object_mut() {
+        object.remove("name");
+    }
+    Sha256::digest(serde_json::to_vec(&value).expect("JSON value is serializable")).into()
 }
 
 const MAX_REDIRECTS: usize = 10;
@@ -94,7 +120,47 @@ impl SubscriptionFetcher {
     pub fn new() -> Self {
         Self {
             cache: Arc::new(RwLock::new(HashMap::new())),
+            latency_scores: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// 只从第二个有效样本开始参与排名；同一轮的重复节点不充当历史样本。
+    pub async fn update_latency_scores(&self, proxies: &[ProxyNode], results: &[super::aggregator::ProbeResult]) -> Vec<Option<u64>> {
+        let samples = results.iter().filter(|r| r.alive).map(|r| (r.proxy_index, r.latency));
+        self.record_samples(proxies, samples).await
+    }
+
+    async fn record_samples(&self, proxies: &[ProxyNode], samples: impl Iterator<Item = (usize, u64)>) -> Vec<Option<u64>> {
+        let mut ranks = vec![None; proxies.len()];
+        let mut groups = HashMap::<_, Vec<_>>::new();
+        for (index, sample) in samples {
+            if let Some(node) = proxies.get(index) {
+                groups.entry(proxy_fingerprint(node)).or_default().push((index, sample));
+            }
+        }
+        let mut history = self.latency_scores.write().await;
+        let now = Instant::now();
+        history.retain(|_, score| now.duration_since(score.last_seen) < Duration::from_secs(7 * 86400));
+        for (key, group) in groups {
+            let sample = group.iter().map(|(_, ms)| ms).sum::<u64>() / group.len() as u64;
+            let score = match history.get(&key) {
+                Some(old) => {
+                    let smoothed = (old.ewma_ms * 3 + sample + 2) / 4;
+                    for (index, _) in group { ranks[index] = Some(smoothed); }
+                    smoothed
+                }
+                None => sample,
+            };
+            history.insert(key, LatencyScore { ewma_ms: score, last_seen: now });
+        }
+        const MAX_HISTORY: usize = 20_000;
+        if history.len() > MAX_HISTORY {
+            let mut ages: Vec<_> = history.iter().map(|(k, v)| (*k, v.last_seen)).collect();
+            let excess = ages.len() - MAX_HISTORY;
+            ages.select_nth_unstable_by_key(excess, |(_, seen)| *seen);
+            for (key, _) in &ages[..excess] { history.remove(key); }
+        }
+        ranks
     }
 
     pub async fn clear_cache(&self, url: Option<&str>) {
@@ -138,9 +204,7 @@ impl SubscriptionFetcher {
             let map = self.cache.read().await;
             if let Some(entry) = map.get(url) {
                 if entry.cached_at.elapsed() < Duration::from_secs(600) {
-                    let mut res = entry.result.clone();
-                    res.prefix = prefix.to_string();
-                    return Ok(res);
+                    return Ok(entry.result.clone().with_prefix(prefix));
                 }
             }
         }
@@ -183,7 +247,8 @@ impl SubscriptionFetcher {
         }
 
         let body_text = String::from_utf8_lossy(&bytes).to_string();
-        let nodes = parse_subscription_content(&body_text, prefix);
+        // Cache canonical names; the same URL can be configured with several prefixes.
+        let nodes = parse_subscription_content(&body_text, "");
         if nodes.is_empty() {
             return self.stale_or_error(url, prefix, "上游返回内容中没有解析到有效节点，已保留上次成功结果".to_string()).await;
         }
@@ -191,7 +256,7 @@ impl SubscriptionFetcher {
 
         let result = FetchResult {
             url: url.to_string(),
-            prefix: prefix.to_string(),
+            prefix: String::new(),
             nodes,
             user_info,
             source_type,
@@ -207,7 +272,7 @@ impl SubscriptionFetcher {
             });
         }
 
-        Ok(result)
+        Ok(result.with_prefix(prefix))
     }
 
     async fn stale_or_error(
@@ -218,8 +283,7 @@ impl SubscriptionFetcher {
     ) -> Result<FetchResult, String> {
         let map = self.cache.read().await;
         if let Some(entry) = map.get(url) {
-            let mut result = entry.result.clone();
-            result.prefix = prefix.to_string();
+            let mut result = entry.result.clone().with_prefix(prefix);
             result.refresh_error = Some(error);
             return Ok(result);
         }
@@ -388,11 +452,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn latency_score_smooths_spikes_and_ignores_renames() {
+        let fetcher = SubscriptionFetcher::new();
+        let proxy = ProxyNode {
+            name: "Airport A · Tokyo".into(),
+            node_type: "vless".into(),
+            server: "node.example.com".into(),
+            port: 443,
+            uuid: Some("user-id".into()),
+            ..Default::default()
+        };
+        let duplicates = [proxy.clone(), proxy.clone()];
+        assert_eq!(fetcher.record_samples(&duplicates, [(0, 100), (1, 100)].into_iter()).await, [None, None]);
+        let mut renamed = proxy;
+        renamed.name = "Airport B · Tokyo".into();
+        let scores = fetcher.record_samples(&[renamed], [(0, 500)].into_iter()).await;
+        assert_eq!(scores, [Some(200)]);
+    }
+
+    #[tokio::test]
     async fn stale_result_preserves_cached_nodes_and_reports_refresh_error() {
         let fetcher = SubscriptionFetcher::new();
         let cached = FetchResult {
             url: "https://example.com/sub".into(),
-            prefix: "old".into(),
+            prefix: String::new(),
             nodes: vec![ProxyNode {
                 name: "cached-node".into(),
                 node_type: "vless".into(),
@@ -419,7 +502,9 @@ mod tests {
             .expect("cached result should be retained");
 
         assert_eq!(stale.nodes.len(), 1);
-        assert_eq!(stale.nodes[0].name, "cached-node");
+        assert_eq!(stale.nodes[0].name, "[new-prefix] cached-node");
+        let fresh = fetcher.fetch("https://example.com/sub", "other", false).await.unwrap();
+        assert_eq!(fresh.nodes[0].name, "[other] cached-node");
         assert_eq!(stale.prefix, "new-prefix");
         assert_eq!(stale.refresh_error.as_deref(), Some("upstream failed"));
     }

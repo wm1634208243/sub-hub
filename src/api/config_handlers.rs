@@ -10,6 +10,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path as FilePath;
+use std::collections::{HashMap, HashSet};
 
 lazy_static::lazy_static! {
     static ref ACCESS_LOG_LOCKS: tokio::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>> = tokio::sync::Mutex::new(std::collections::HashMap::new());
@@ -467,6 +468,101 @@ pub struct RefreshSubscriptionsPayload {
     pub subscription_id: Option<String>,
 }
 
+fn auto_refresh_interval_seconds(interval_minutes: u32) -> Option<u64> {
+    (interval_minutes > 0).then_some(interval_minutes.min(1440) as u64 * 60)
+}
+
+/// 后台按每个订阅配置的周期刷新上游并预热共享缓存，供后续客户端订阅请求复用。
+pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
+    use futures::stream::StreamExt;
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    let mut ticker = tokio::time::interval(Duration::from_secs(30));
+    let mut schedules: HashMap<String, (Instant, u32, u32)> = HashMap::new();
+    loop {
+        ticker.tick().await;
+        let users = state.users.read().await.clone();
+        let mut active_keys = HashSet::new();
+        let mut due = Vec::new();
+        let now = Instant::now();
+
+        for user in users {
+            if user.disabled.unwrap_or(false) { continue; }
+            let config = load_user_config(&state.config_dir, &user.username, &user.password_hash).await;
+            for sub in config.subscriptions.iter().filter(|sub| sub.enabled && !sub.url.is_empty()) {
+                let Some(interval_seconds) = auto_refresh_interval_seconds(sub.auto_refresh_interval) else { continue; };
+                let interval_minutes = (interval_seconds / 60) as u32;
+                if !(sub.url.starts_with("http://") || sub.url.starts_with("https://")) {
+                    continue;
+                }
+                let key = format!("{}:{}", user.username.to_lowercase(), sub.id);
+                active_keys.insert(key.clone());
+                let schedule = schedules.entry(key.clone()).or_insert_with(|| {
+                    let next_due = sub.updated_at.as_deref()
+                        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                        .map(|updated| {
+                            let due_at = updated.with_timezone(&chrono::Utc) + chrono::Duration::minutes(interval_minutes as i64);
+                            let remaining = (due_at - chrono::Utc::now()).to_std().unwrap_or_default();
+                            now + remaining
+                        })
+                        .unwrap_or(now);
+                    (next_due, interval_minutes, 0)
+                });
+                if schedule.1 != interval_minutes {
+                    schedule.1 = interval_minutes;
+                    schedule.0 = now;
+                }
+                if schedule.0 <= now {
+                    due.push((key, user.username.clone(), sub.name.clone(), sub.url.clone(), sub.prefix.clone().unwrap_or_else(|| sub.name.clone()), interval_minutes));
+                    // Set a temporary deadline before dispatch so a slow fetch cannot be launched twice.
+                    schedule.0 = now + Duration::from_secs(30);
+                }
+            }
+        }
+        schedules.retain(|key, _| active_keys.contains(key));
+        if due.is_empty() {
+            continue;
+        }
+
+        let fetcher = state.fetcher.clone();
+        let outcomes = futures::stream::iter(due.into_iter().map(|(key, username, name, url, prefix, interval_minutes)| {
+            let fetcher = fetcher.clone();
+            async move {
+                let result = fetcher.fetch(&url, &prefix, true).await;
+                (key, username, name, interval_minutes, result)
+            }
+        }))
+        .buffer_unordered(4)
+        .collect::<Vec<_>>()
+        .await;
+
+        for (key, username, name, interval_minutes, result) in outcomes {
+            let schedule = schedules.entry(key).or_insert((Instant::now(), interval_minutes, 0));
+            schedule.1 = interval_minutes;
+            match result {
+                Ok(result) if result.refresh_error.is_none() => {
+                    schedule.2 = 0;
+                    schedule.0 = Instant::now() + Duration::from_secs(interval_minutes as u64 * 60);
+                    tracing::info!("订阅自动刷新成功: user={}, source={}, nodes={}", username, name, result.nodes.len());
+                }
+                Ok(result) => {
+                    schedule.2 = schedule.2.saturating_add(1);
+                    let backoff = (60u64.saturating_mul(1u64 << schedule.2.min(8))).min(interval_minutes as u64 * 60);
+                    schedule.0 = Instant::now() + Duration::from_secs(backoff.max(60));
+                    tracing::warn!("订阅自动刷新使用缓存: user={}, source={}, error={}", username, name, result.refresh_error.unwrap_or_default());
+                }
+                Err(error) => {
+                    schedule.2 = schedule.2.saturating_add(1);
+                    let backoff = (60u64.saturating_mul(1u64 << schedule.2.min(8))).min(interval_minutes as u64 * 60);
+                    schedule.0 = Instant::now() + Duration::from_secs(backoff.max(60));
+                    tracing::warn!("订阅自动刷新失败: user={}, source={}, error={}", username, name, error);
+                }
+            }
+        }
+    }
+}
+
 pub async fn refresh_subscriptions_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -621,30 +717,95 @@ pub async fn nodes_health_handler(
     headers: HeaderMap,
     Json(payload): Json<HealthTestPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    use futures::stream::StreamExt;
+
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
     let cfg = load_user_config(&state.config_dir, &uname, &secret).await;
+    let enabled_subs: Vec<(usize, crate::models::SubscriptionItem)> = cfg.subscriptions.iter().cloned().enumerate()
+        .filter(|(_, sub)| sub.enabled && !sub.url.is_empty())
+        .collect();
+    let fetcher = state.fetcher.clone();
+    let mut fetched = futures::stream::iter(enabled_subs.into_iter().map(|(index, sub)| {
+        let fetcher = fetcher.clone();
+        async move {
+            let prefix = sub.prefix.as_deref().unwrap_or(&sub.name);
+            let result = fetcher.fetch(&sub.url, prefix, payload.force_refresh).await;
+            (index, sub, result)
+        }
+    }))
+    .buffer_unordered(4)
+    .collect::<Vec<_>>()
+    .await;
+    fetched.sort_by_key(|(index, _, _)| *index);
+
     let mut all_proxies = Vec::new();
-    for sub in &cfg.subscriptions {
-        if sub.enabled {
-            let prefix = sub.prefix.as_deref().or(Some(&sub.name)).unwrap_or_default();
-            if let Ok(res) = state.fetcher.fetch(&sub.url, prefix, payload.force_refresh).await {
-                all_proxies.extend(res.nodes);
+    let mut proxy_sources = Vec::new();
+    let mut source_results = Vec::new();
+    let mut source_result_indexes = HashMap::new();
+    for (source_index, sub, result) in fetched {
+        let mut source_error = None;
+        let mut source_status = "online";
+        let start = all_proxies.len();
+        match result {
+            Ok(result) => {
+                all_proxies.extend(result.nodes);
+                if let Some(error) = result.refresh_error {
+                    source_status = "stale";
+                    source_error = Some(error);
+                }
+            }
+            Err(error) => {
+                source_status = "error";
+                source_error = Some(error);
             }
         }
+        let end = all_proxies.len();
+        proxy_sources.extend(std::iter::repeat(source_index).take(end - start));
+        source_result_indexes.insert(source_index, source_results.len());
+        source_results.push(serde_json::json!({
+            "subscriptionId": sub.id,
+            "name": sub.name,
+            "status": source_status,
+            "nodesCount": end - start,
+            "error": source_error,
+            "aliveCount": 0,
+            "deadCount": 0,
+            "skippedCount": end - start,
+            "avgLatency": 0
+        }));
     }
 
     let timeout_ms = payload.timeout_ms.clamp(250, 10_000);
     let results = crate::engine::aggregator::batch_test_proxies_health(&all_proxies, timeout_ms).await;
+    state.fetcher.update_latency_scores(&all_proxies, &results).await;
+    let mut source_stats: HashMap<usize, (usize, usize, u64, usize)> = HashMap::new();
+    for result in &results {
+        let Some(source_index) = proxy_sources.get(result.proxy_index).copied() else { continue };
+        let stats = source_stats.entry(source_index).or_default();
+        stats.3 += 1;
+        if result.alive {
+            stats.0 += 1;
+            stats.2 = stats.2.saturating_add(result.latency);
+        } else {
+            stats.1 += 1;
+        }
+    }
+    for (source_index, stats) in source_stats {
+        if let Some(source) = source_result_indexes.get(&source_index).and_then(|index| source_results.get_mut(*index)) {
+            let total_nodes = source.get("nodesCount").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+            if let Some(object) = source.as_object_mut() {
+                object.insert("aliveCount".into(), serde_json::json!(stats.0));
+                object.insert("deadCount".into(), serde_json::json!(stats.1));
+                object.insert("avgLatency".into(), serde_json::json!(if stats.3 == 0 { 0 } else { stats.2 / stats.3 as u64 }));
+                object.insert("skippedCount".into(), serde_json::json!(total_nodes.saturating_sub(stats.3)));
+            }
+        }
+    }
 
-    let alive_count = results.iter().filter(|r| r.get("alive").and_then(|v| v.as_bool()) == Some(true)).count();
+    let alive_count = results.iter().filter(|r| r.alive).count();
     let dead_count = results.len().saturating_sub(alive_count);
-    let average_latency = if alive_count == 0 {
-        0
-    } else {
-        results.iter()
-            .filter(|r| r.get("alive").and_then(|v| v.as_bool()) == Some(true))
-            .filter_map(|r| r.get("latency").and_then(|v| v.as_u64()))
-            .sum::<u64>() / alive_count as u64
+    let average_latency = if alive_count == 0 { 0 } else {
+        results.iter().filter(|r| r.alive).map(|r| r.latency).sum::<u64>() / alive_count as u64
     };
     let tested_at = chrono::Utc::now().to_rfc3339();
 
@@ -657,6 +818,7 @@ pub async fn nodes_health_handler(
         "aliveCount": alive_count,
         "deadCount": dead_count,
         "avgLatency": average_latency,
+        "subscriptionResults": source_results,
         "results": results.clone(),
         "proxies": results
     })))
@@ -1182,6 +1344,14 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_refresh_interval_is_bounded_and_zero_disables_it() {
+        assert_eq!(auto_refresh_interval_seconds(0), None);
+        assert_eq!(auto_refresh_interval_seconds(30), Some(1800));
+        assert_eq!(auto_refresh_interval_seconds(60), Some(3600));
+        assert_eq!(auto_refresh_interval_seconds(u32::MAX), Some(86400));
+    }
 
     #[tokio::test]
     async fn generated_default_config_passes_yaml_and_rule_reference_validation() {

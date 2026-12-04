@@ -1,8 +1,12 @@
-use crate::engine::fetcher::SubscriptionFetcher;
+use crate::engine::fetcher::{proxy_fingerprint, SubscriptionFetcher};
 use crate::engine::renamer::{detect_node_primary_region, format_node_name, REGION_FLAGS};
 use crate::models::{ProxyNode, UserConfig};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
+
+fn proxy_rank_key(is_alive: Option<bool>, score_ms: Option<u64>) -> (bool, u64) {
+    (is_alive == Some(false), score_ms.unwrap_or(u64::MAX))
+}
 
 pub struct AggregatedResult {
     pub yaml: String,
@@ -24,7 +28,7 @@ pub async fn aggregate_clash_yaml(
     let mut min_expire: Option<u64> = None;
 
     let mut seen_names: HashMap<String, usize> = HashMap::new();
-    let mut seen_node_fingerprints: HashSet<String> = HashSet::new();
+    let mut seen_node_fingerprints: HashSet<[u8; 32]> = HashSet::new();
     let mut sub_info_nodes = Vec::new();
 
     let enabled_subs: Vec<_> = config.subscriptions.iter().filter(|s| s.enabled && !s.url.is_empty()).collect();
@@ -142,12 +146,7 @@ pub async fn aggregate_clash_yaml(
                 );
 
                 // Deduplicate names strictly
-                if let Some(count) = seen_names.get_mut(&formatted) {
-                    *count += 1;
-                    formatted = format!("{} ({})", formatted, *count);
-                } else {
-                    seen_names.insert(formatted.clone(), 1);
-                }
+                formatted = unique_node_name(formatted, &mut seen_names);
 
                 node.name = formatted.clone();
                 node.extra.remove("name");
@@ -176,31 +175,27 @@ pub async fn aggregate_clash_yaml(
 
     if config.enable_latency_sort || config.enable_dead_node_filter {
         let health = batch_test_proxies_health(&all_proxies, config.latency_timeout_ms as u64).await;
-        let health_by_name: HashMap<String, (bool, u64)> = health
-            .iter()
-            .filter_map(|item| {
-                Some((
-                    item.get("name")?.as_str()?.to_string(),
-                    (
-                        item.get("alive")?.as_bool()?,
-                        item.get("latency")?.as_u64()?,
-                    ),
-                ))
-            })
-            .collect();
+        let scores = fetcher.update_latency_scores(&all_proxies, &health).await;
+        let mut offline = vec![false; all_proxies.len()];
+        for probe in &health {
+            offline[probe.proxy_index] = !probe.alive;
+        }
+        let mut indexed: Vec<_> = all_proxies.into_iter().enumerate().collect();
         if config.enable_dead_node_filter {
-            all_proxies.retain(|node| health_by_name.get(&node.name).map_or(true, |(alive, _)| *alive));
-            for (_, names) in &mut sub_group_map {
-                names.retain(|name| health_by_name.get(name).map_or(true, |(alive, _)| *alive));
-            }
+            indexed.retain(|(i, _)| !offline[*i]);
         }
         if config.enable_latency_sort {
-            all_proxies.sort_by_key(|node| {
-                health_by_name
-                    .get(&node.name)
-                    .map(|(alive, latency)| if *alive { *latency } else { u64::MAX })
-                    .unwrap_or(u64::MAX)
-            });
+            // Stable ties retain upstream order. A failed probe never inherits an old fast score.
+            indexed.sort_by_key(|(index, _)| proxy_rank_key(Some(!offline[*index]), scores[*index]));
+        }
+        all_proxies = indexed.into_iter().map(|(_, node)| node).collect();
+        let positions: HashMap<_, _> = all_proxies.iter().enumerate()
+            .map(|(i, node)| (node.name.as_str(), i)).collect();
+        for (_, names) in &mut sub_group_map {
+            names.retain(|name| positions.contains_key(name.as_str()));
+            if config.enable_latency_sort {
+                names.sort_by_key(|name| positions[name.as_str()]);
+            }
         }
     }
 
@@ -819,12 +814,15 @@ pub async fn aggregate_clash_yaml(
     })
 }
 
-fn proxy_fingerprint(proxy: &ProxyNode) -> String {
-    let mut value = serde_json::to_value(proxy).unwrap_or(serde_json::Value::Null);
-    if let Some(object) = value.as_object_mut() {
-        object.remove("name");
+fn unique_node_name(base: String, seen: &mut HashMap<String, usize>) -> String {
+    let mut candidate = base.clone();
+    while seen.contains_key(&candidate) {
+        let suffix = seen.get_mut(&base).expect("base name already registered");
+        *suffix += 1;
+        candidate = format!("{} ({})", base, suffix);
     }
-    serde_json::to_string(&value).unwrap_or_default()
+    seen.insert(candidate.clone(), 1);
+    candidate
 }
 
 #[allow(dead_code)]
@@ -847,7 +845,21 @@ pub fn format_bytes_human(bytes: u64) -> String {
     }
 }
 
-pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -> Vec<serde_json::Value> {
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeResult {
+    pub proxy_index: usize,
+    pub name: String,
+    pub server: String,
+    pub port: u16,
+    pub alive: bool,
+    pub latency: u64,
+    pub error: Option<String>,
+    pub test_method: &'static str,
+    pub test_target: String,
+}
+
+pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -> Vec<ProbeResult> {
     use futures::stream::{self, StreamExt};
     use std::time::Instant;
     use tokio::net::{lookup_host, TcpStream};
@@ -889,23 +901,24 @@ pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -
                 Err(_) => (false, Some(format!("连接超时 ({} ms)", timeout_ms.max(1)))),
             };
             let latency = if alive { started.elapsed().as_millis() as u64 } else { 0 };
-            (index, serde_json::json!({
-                "name": proxy.name,
-                "server": proxy.server,
-                "port": proxy.port,
-                "alive": alive,
-                "latency": latency,
-                "error": error,
-                "testMethod": "tcp-connect",
-                "testTarget": format!("{}:{}", proxy.server, proxy.port)
-            }))
+            ProbeResult {
+                proxy_index: index,
+                test_target: format!("{}:{}", proxy.server, proxy.port),
+                test_method: "tcp-connect",
+                name: proxy.name,
+                server: proxy.server,
+                port: proxy.port,
+                alive,
+                latency,
+                error,
+            }
         })
         .buffer_unordered(64)
         .collect::<Vec<_>>()
         .await;
 
-    results.sort_by_key(|(index, _)| *index);
-    results.into_iter().map(|(_, result)| result).collect()
+    results.sort_by_key(|result| result.proxy_index);
+    results
 }
 
 pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
@@ -992,6 +1005,20 @@ pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranking_never_uses_a_stale_fast_score_for_an_offline_node() {
+        assert!(proxy_rank_key(Some(false), Some(1)) > proxy_rank_key(Some(true), Some(90)));
+        assert_eq!(proxy_rank_key(Some(true), None), proxy_rank_key(Some(true), None));
+    }
+
+    #[test]
+    fn duplicate_names_receive_distinct_group_safe_names() {
+        let mut seen = HashMap::new();
+        assert_eq!(unique_node_name("Tokyo".into(), &mut seen), "Tokyo");
+        assert_eq!(unique_node_name("Tokyo".into(), &mut seen), "Tokyo (2)");
+        assert_eq!(unique_node_name("Tokyo".into(), &mut seen), "Tokyo (3)");
+    }
 
     #[test]
     fn node_fingerprint_ignores_display_name_but_keeps_connection_fields() {

@@ -1,12 +1,12 @@
 <div align="center">
 
-# 🦀 SubHub (Clash Sub Hub) v2.6.3
+# 🦀 SubHub (Clash Sub Hub) v2.6.4
 
 ### 基于 Rust 原生单二进制架构的高性能通用订阅聚合、智能分流覆写与多源流量中台
 **Next-Generation High-Performance Universal Subscription Aggregator, Rule Override Hub & Traffic Dashboard in Pure Rust**
 
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/Release-v2.6.3-blue.svg)](https://github.com/wm1634208243/sub-hub/releases)
+[![Version](https://img.shields.io/badge/Release-v2.6.4-blue.svg)](https://github.com/wm1634208243/sub-hub/releases)
 [![Memory](https://img.shields.io/badge/Memory-~5MB-success.svg)]()
 [![Single Binary](https://img.shields.io/badge/Single_Binary-Zero_Dependencies-brightgreen.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -69,6 +69,12 @@ bash <(curl -fsSL https://raw.githubusercontent.com/wm1634208243/sub-hub/main/in
 **SubHub** 专为解决上述痛点而生，率先采用 **「纯本地离线隐私模式」** 与 **「AES-256 多租户云端模式」** 的**双轨制架构**，并全面由 **Rust 原生高性能单文件架构** 驱动，提供一个**开箱即用、极速轻量、安全隔离**的现代化中台服务。
 
 ---
+
+## 🆕 v2.6.4 订阅自动刷新与稳定测速
+
+- 服务端按订阅设置自动刷新上游并预热共享缓存；支持关闭自动刷新，禁用账号不会触发后台订阅任务。
+- 节点延迟采用平滑分值降低瞬时波动引起的换位；首次测速保持原有顺序，离线节点不会沿用过期的低延迟排名。
+- 健康检测按订阅源汇总抓取状态、节点存活/离线/未测速数量和平均延迟；同 URL 不同前缀的订阅正确复用缓存。
 
 ## 🆕 v2.6.3 安全与持久化加固
 

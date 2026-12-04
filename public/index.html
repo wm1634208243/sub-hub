@@ -991,7 +991,7 @@
                         <option value="AU">🇦🇺 澳大利亚 (AU)</option>
                       </select>
                     </div>
-                    <span class="truncate">🔄 {{ sub.autoRefreshInterval !== undefined && sub.autoRefreshInterval > 0 ? (sub.autoRefreshInterval >= 60 ? (sub.autoRefreshInterval/60) + 'h' : sub.autoRefreshInterval + 'm') : '1h' }}</span>
+                    <span class="truncate">🔄 {{ sub.autoRefreshInterval === 0 ? '仅手动' : (sub.autoRefreshInterval !== undefined ? (sub.autoRefreshInterval >= 60 ? (sub.autoRefreshInterval/60) + 'h' : sub.autoRefreshInterval + 'm') : '1h') }}</span>
                   </div>
                   <div class="flex items-center gap-2 shrink-0">
                     <button 
@@ -1397,7 +1397,7 @@
                     <span>⚡ 按延迟优选排序</span>
                     <span class="text-[10px] bg-cyan-500/10 text-cyan-400 px-1.5 py-0.2 rounded border border-cyan-500/20">极速前置</span>
                   </div>
-                  <div class="text-xs text-slate-400 mt-1">生成订阅时按 TCP 建连耗时由低到高排序；测速会增加订阅生成耗时</div>
+                  <div class="text-xs text-slate-400 mt-1">生成订阅时按多次 TCP 测速的平滑均值排序，降低瞬时波动导致的节点换位；首次测速保留原始顺序</div>
                 </div>
                 <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
                   <input type="checkbox" v-model="config.enableLatencySort" @change="markDirty" class="sr-only peer">
@@ -1486,6 +1486,20 @@
                 <div class="bg-slate-900/90 border border-cyan-500/20 rounded-xl p-2.5 flex items-center justify-between">
                   <span class="text-cyan-400">⚡ 平均延迟</span>
                   <span class="font-bold text-cyan-300">{{ healthResults.avgLatency }} ms</span>
+                </div>
+              </div>
+
+              <!-- 按订阅源展示抓取与节点健康状态 -->
+              <div v-if="healthResults && healthResults.subscriptionResults && healthResults.subscriptionResults.length" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div v-for="source in healthResults.subscriptionResults" :key="source.subscriptionId" class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 text-xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-semibold text-slate-200 truncate">{{ source.name }}</span>
+                    <span :class="source.status === 'online' ? 'text-emerald-400' : source.status === 'stale' ? 'text-amber-400' : 'text-rose-400'">
+                      {{ source.status === 'online' ? '● 正常' : source.status === 'stale' ? '● 使用缓存' : '● 抓取失败' }}
+                    </span>
+                  </div>
+                  <div class="mt-1 text-slate-400">{{ source.nodesCount }} 节点 · 存活 {{ source.aliveCount }} · 离线 {{ source.deadCount }} · 未测速 {{ source.skippedCount }} · 平均 {{ source.avgLatency }} ms</div>
+                  <div v-if="source.error" class="mt-1 text-amber-300/90 break-words">{{ source.error }}</div>
                 </div>
               </div>
 
@@ -5871,6 +5885,7 @@
                 <option :value="1440">🗓️ 每 24 小时</option>
                 <option :value="0">🚫 仅手动刷新</option>
               </select>
+              <p class="text-[10px] text-slate-500 mt-1">自动刷新由服务端执行，关闭浏览器后仍按周期更新订阅缓存；设为“仅手动”可关闭定时拉取。</p>
             </div>
           </div>
 
