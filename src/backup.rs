@@ -214,14 +214,14 @@ pub async fn restore_backup_archive(
         if let Ok(new_users) = serde_json::from_value::<Vec<User>>(users_val.clone()) {
             let mut users = state.users.write().await;
             *users = new_users.clone();
-            save_users_to_disk(config_dir, &new_users).await;
+            save_users_to_disk(config_dir, &new_users).await.map_err(|e| format!("写入备份用户列表失败: {}", e))?;
         }
     }
 
     if let Some(configs_val) = payload.get("configs").and_then(|v| v.as_object()) {
         for (uname, cfg_json) in configs_val {
             if let Ok(cfg) = serde_json::from_value::<UserConfig>(cfg_json.clone()) {
-                save_user_config_to_disk(config_dir, uname, &cfg).await;
+                save_user_config_to_disk(config_dir, uname, &cfg).await.map_err(|e| format!("写入备份用户配置失败: {}", e))?;
             }
         }
     }

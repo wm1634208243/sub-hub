@@ -60,11 +60,11 @@ pub async fn unified_sub_handler(
         }
     };
 
-    let users = state.users.read().await;
+    let users = state.users.read().await.clone();
     let mut matched_user = None;
     let mut matched_cfg = None;
 
-    for u in users.iter() {
+    for u in &users {
         let cfg = load_user_config(&state.config_dir, &u.username, &u.password_hash).await;
         if cfg.subscription_token == token {
             matched_user = Some(u.clone());

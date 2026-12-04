@@ -1,12 +1,12 @@
 <div align="center">
 
-# 🦀 SubHub (Clash Sub Hub) v2.6.2
+# 🦀 SubHub (Clash Sub Hub) v2.6.3
 
 ### 基于 Rust 原生单二进制架构的高性能通用订阅聚合、智能分流覆写与多源流量中台
 **Next-Generation High-Performance Universal Subscription Aggregator, Rule Override Hub & Traffic Dashboard in Pure Rust**
 
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/Release-v2.6.2-blue.svg)](https://github.com/wm1634208243/sub-hub/releases)
+[![Version](https://img.shields.io/badge/Release-v2.6.3-blue.svg)](https://github.com/wm1634208243/sub-hub/releases)
 [![Memory](https://img.shields.io/badge/Memory-~5MB-success.svg)]()
 [![Single Binary](https://img.shields.io/badge/Single_Binary-Zero_Dependencies-brightgreen.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -69,6 +69,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/wm1634208243/sub-hub/main/in
 **SubHub** 专为解决上述痛点而生，率先采用 **「纯本地离线隐私模式」** 与 **「AES-256 多租户云端模式」** 的**双轨制架构**，并全面由 **Rust 原生高性能单文件架构** 驱动，提供一个**开箱即用、极速轻量、安全隔离**的现代化中台服务。
 
 ---
+
+## 🆕 v2.6.3 安全与持久化加固
+
+- 订阅抓取校验 DNS 解析结果和每一跳重定向，并固定连接目标，降低 SSRF 与 DNS 重绑定风险，同时兼容自签名面板。
+- 用户配置强制加密并原子保存；密码变更采用事务日志，服务启动时自动恢复未完成更新。
+- bcrypt 运算移入阻塞线程池；配置历史与访问日志写入改进原子性和并发处理。
+- Release 工作流增加 Clippy、测试和 Release 构建门禁。
 
 ## 🆕 v2.6.2 稳定性与运维优化
 

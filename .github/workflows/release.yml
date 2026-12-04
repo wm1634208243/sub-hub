@@ -7,10 +7,30 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked
+      - name: Run test suite
+        run: cargo test --locked
+      - name: Verify release build
+        run: cargo build --release --locked
+
   build-release:
+    needs: test
+    permissions:
+      contents: write
     name: Build Binary (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:

@@ -140,17 +140,24 @@ pub fn is_private_or_loopback_ip(ip: &IpAddr) -> bool {
                 || ipv4.is_private()
                 || ipv4.is_link_local()
                 || ipv4.is_broadcast()
+                || ipv4.is_multicast()
+                || (ipv4.octets()[0] == 192 && ipv4.octets()[1] == 0 && ipv4.octets()[2] == 0)
+                || (ipv4.octets()[0] == 198 && ipv4.octets()[1] == 51 && ipv4.octets()[2] == 100)
+                || (ipv4.octets()[0] == 203 && ipv4.octets()[1] == 0 && ipv4.octets()[2] == 113)
+                || (ipv4.octets()[0] == 240)
                 || (ipv4.octets()[0] == 169 && ipv4.octets()[1] == 254) // Cloud metadata (AWS, GCP, Azure, etc.)
                 || (ipv4.octets()[0] == 100 && (ipv4.octets()[1] & 0xC0) == 64) // Shared CGNAT (RFC 6598)
                 || (ipv4.octets()[0] == 198 && (ipv4.octets()[1] == 18 || ipv4.octets()[1] == 19)) // Benchmark
                 || ipv4.octets()[0] == 0 // Current network
         }
         IpAddr::V6(ipv6) => {
-            ipv6.is_loopback()
+            ipv6.to_ipv4().map(|mapped| is_private_or_loopback_ip(&IpAddr::V4(mapped))).unwrap_or(false)
+                || ipv6.is_loopback()
                 || ipv6.is_unspecified()
+                || ipv6.is_multicast()
                 // Unique local address fc00::/7
                 || (ipv6.segments()[0] & 0xfe00) == 0xfc00
-                // Link-local fe80::/10
+                // Link-local address fe80::/10
                 || (ipv6.segments()[0] & 0xffc0) == 0xfe80
         }
     }
@@ -274,6 +281,8 @@ mod tests {
         assert!(is_ssrf_forbidden_host("172.16.0.1"));
         assert!(is_ssrf_forbidden_host("169.254.169.254")); // Cloud metadata IP
         assert!(is_ssrf_forbidden_host("::1"));
+        assert!(is_ssrf_forbidden_host("::ffff:127.0.0.1"));
+        assert!(is_ssrf_forbidden_host("224.0.0.1"));
 
         // Public IPs should pass
         assert!(!is_ssrf_forbidden_host("8.8.8.8"));

@@ -6,6 +6,7 @@ use axum::{
 };
 use serde::Deserialize;
 use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -13,6 +14,17 @@ pub struct SessionInfo {
     pub username: String,
     pub created_at: u64,
     pub expires_at: u64,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PasswordChangeJournal {
+    files: Vec<JournalFile>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct JournalFile {
+    path: String,
+    content: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -127,6 +139,33 @@ pub async fn check_admin(state: &AppState, headers: &HeaderMap) -> Result<User, 
     Ok(user)
 }
 
+async fn verify_password_async(password: String, hash: String) -> bool {
+    tokio::task::spawn_blocking(move || bcrypt::verify(password, &hash).unwrap_or(false))
+        .await
+        .unwrap_or(false)
+}
+
+async fn hash_password_async(password: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || bcrypt::hash(password, 10))
+        .await
+        .map_err(|e| format!("密码哈希任务失败: {}", e))?
+        .map_err(|e| format!("密码哈希失败: {}", e))
+}
+
+async fn run_dummy_bcrypt_async(password: String) {
+    let _ = tokio::task::spawn_blocking(move || crate::security::dummy_bcrypt_verify(&password)).await;
+}
+
+fn validate_password_length(password: &str) -> Result<(), &'static str> {
+    if password.len() < 4 {
+        return Err("密码至少 4 个字节");
+    }
+    if password.len() > 72 {
+        return Err("密码不能超过 72 个字节");
+    }
+    Ok(())
+}
+
 // ── Auth APIs ────────────────────────────────────────────────────────────────
 
 pub async fn login_handler(
@@ -138,6 +177,9 @@ pub async fn login_handler(
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let ip_key = format!("login_ip:{}", client_ip);
     let uname = payload.username.trim().to_lowercase();
+    if payload.password.len() > 72 {
+        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "密码不能超过 72 个字节" }))));
+    }
     let user_key = format!("login_user:{}", uname);
 
     // 1. Check IP and Username Rate Limits (Anti-Brute Force)
@@ -172,24 +214,26 @@ pub async fn login_handler(
     }
 
     // 2. Lookup User
-    let users = state.users.read().await;
-    let user = users.iter().find(|u| u.username.to_lowercase() == uname);
+    let user = {
+        let users = state.users.read().await;
+        users.iter().find(|u| u.username.to_lowercase() == uname).cloned()
+    };
 
     let (is_valid, user_data) = match user {
-        Some(u) => {
-            if u.disabled.unwrap_or(false) {
-                let msg = u.disabled_reason.clone().unwrap_or_else(|| "账号已被封禁".into());
+        Some(user) => {
+            if user.disabled.unwrap_or(false) {
+                let msg = user.disabled_reason.clone().unwrap_or_else(|| "账号已被封禁".into());
                 return Err((
                     StatusCode::FORBIDDEN,
                     Json(serde_json::json!({ "error": format!("该账号已被禁用: {}", msg) })),
                 ));
             }
-            let valid = bcrypt::verify(&payload.password, &u.password_hash).unwrap_or(false);
-            (valid, Some(u.clone()))
+            let valid = verify_password_async(payload.password.clone(), user.password_hash.clone()).await;
+            (valid, Some(user))
         }
         None => {
-            // Timing-attack mitigation: execute dummy bcrypt verify so response time is identical
-            crate::security::dummy_bcrypt_verify(&payload.password);
+            // 保持用户名不存在时的耗时均衡，同时避免 bcrypt 阻塞异步运行时。
+            run_dummy_bcrypt_async(payload.password.clone()).await;
             (false, None)
         }
     };
@@ -289,11 +333,8 @@ pub async fn register_handler(
             Json(serde_json::json!({ "error": "用户名至少 3 个字符" })),
         ));
     }
-    if payload.password.len() < 4 {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "密码至少 4 个字符" })),
-        ));
+    if let Err(error) = validate_password_length(&payload.password) {
+        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": error }))));
     }
 
     let mut users = state.users.write().await;
@@ -307,12 +348,8 @@ pub async fn register_handler(
     let is_first_user = users.is_empty();
     let role = if is_first_user { "admin" } else { "user" };
 
-    let password_hash = bcrypt::hash(&payload.password, 10).map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": format!("密码哈希失败: {}", e) })),
-        )
-    })?;
+    let password_hash = hash_password_async(payload.password.clone()).await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     let new_user = User {
         username: uname.clone(),
@@ -325,10 +362,10 @@ pub async fn register_handler(
     };
 
     users.push(new_user);
-    save_users_to_disk(&state.config_dir, &users).await;
+    save_users_to_disk(&state.config_dir, &users).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     let user_cfg = UserConfig::default();
-    save_user_config_to_disk(&state.config_dir, &uname, &user_cfg).await;
+    save_user_config_to_disk(&state.config_dir, &uname, &user_cfg).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     use rand::Rng;
     let token: String = (0..32)
@@ -386,7 +423,7 @@ pub async fn change_password_handler(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let curr_user = check_auth(&state, &headers).await?;
 
-    let is_valid = bcrypt::verify(&payload.old_password, &curr_user.password_hash).unwrap_or(false);
+    let is_valid = verify_password_async(payload.old_password.clone(), curr_user.password_hash.clone()).await;
     if !is_valid {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -394,26 +431,24 @@ pub async fn change_password_handler(
         ));
     }
 
-    if payload.new_password.len() < 4 {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "新密码至少 4 个字符" })),
-        ));
+    if let Err(error) = validate_password_length(&payload.new_password) {
+        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": error }))));
     }
 
     // 1. Load user config with the OLD secret BEFORE updating hash!
     let user_cfg = crate::api::config_handlers::load_user_config(&state.config_dir, &curr_user.username, &curr_user.password_hash).await;
 
-    let new_hash = bcrypt::hash(&payload.new_password, 10).unwrap();
+    let new_hash = hash_password_async(payload.new_password.clone()).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     let mut users = state.users.write().await;
-    if let Some(u) = users.iter_mut().find(|u| u.username.to_lowercase() == curr_user.username.to_lowercase()) {
-        u.password_hash = new_hash;
-    }
-    save_users_to_disk(&state.config_dir, &users).await;
-
-    // 2. Persist the user config immediately so it's safely updated and plaintext!
-    save_user_config_to_disk(&state.config_dir, &curr_user.username, &user_cfg).await;
+    let mut updated_users = users.clone();
+    let Some(user) = updated_users.iter_mut().find(|u| u.username.eq_ignore_ascii_case(&curr_user.username)) else {
+        return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "用户不存在" }))));
+    };
+    user.password_hash = new_hash.clone();
+    persist_password_change(&state.config_dir, &updated_users, &curr_user.username, &new_hash, &user_cfg)
+        .await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    *users = updated_users;
 
     // 3. Invalidate existing sessions for this user
     let mut sessions = state.sessions.write().await;
@@ -463,11 +498,8 @@ pub async fn create_user_handler(
             Json(serde_json::json!({ "error": "用户名至少 3 个字符" })),
         ));
     }
-    if payload.password.len() < 4 {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "密码至少 4 个字符" })),
-        ));
+    if let Err(error) = validate_password_length(&payload.password) {
+        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": error }))));
     }
 
     let mut users = state.users.write().await;
@@ -478,7 +510,7 @@ pub async fn create_user_handler(
         ));
     }
 
-    let password_hash = bcrypt::hash(&payload.password, 10).unwrap();
+    let password_hash = hash_password_async(payload.password.clone()).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
     let new_user = User {
         username: uname.clone(),
         password_hash,
@@ -490,10 +522,10 @@ pub async fn create_user_handler(
     };
 
     users.push(new_user);
-    save_users_to_disk(&state.config_dir, &users).await;
+    save_users_to_disk(&state.config_dir, &users).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     let user_cfg = UserConfig::default();
-    save_user_config_to_disk(&state.config_dir, &uname, &user_cfg).await;
+    save_user_config_to_disk(&state.config_dir, &uname, &user_cfg).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -533,7 +565,7 @@ pub async fn delete_user_handler(
         ));
     }
 
-    save_users_to_disk(&state.config_dir, &users).await;
+    save_users_to_disk(&state.config_dir, &users).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     // Delete user config files across all candidate directories
     let uname_lower = target_username.to_lowercase();
@@ -594,7 +626,7 @@ pub async fn user_status_handler(
         user.disabled_reason = None;
     }
 
-    save_users_to_disk(&state.config_dir, &users).await;
+    save_users_to_disk(&state.config_dir, &users).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     // Invalidate sessions for banned user
     if payload.disabled {
@@ -644,7 +676,7 @@ pub async fn user_role_handler(
     })?;
 
     user.role = new_role.clone();
-    save_users_to_disk(&state.config_dir, &users).await;
+    save_users_to_disk(&state.config_dir, &users).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -667,28 +699,30 @@ pub async fn reset_password_handler(
         ));
     }
 
-    if payload.new_password.len() < 4 {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "新密码至少 4 个字符" })),
-        ));
+    if let Err(error) = validate_password_length(&payload.new_password) {
+        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": error }))));
     }
 
-    let mut users = state.users.write().await;
-    let user = users.iter_mut().find(|u| u.username.to_lowercase() == target_username.to_lowercase()).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "用户不存在" })),
-        )
-    })?;
-
-    let old_hash = user.password_hash.clone();
+    let current_user = {
+        let users = state.users.read().await;
+        users.iter().find(|u| u.username.eq_ignore_ascii_case(&target_username)).cloned()
+    }.ok_or_else(|| (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "用户不存在" }))))?;
+    let old_hash = current_user.password_hash.clone();
     let user_cfg = crate::api::config_handlers::load_user_config(&state.config_dir, &target_username, &old_hash).await;
+    let new_hash = hash_password_async(payload.new_password.clone()).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
-    user.password_hash = bcrypt::hash(&payload.new_password, 10).unwrap();
-    save_users_to_disk(&state.config_dir, &users).await;
-
-    save_user_config_to_disk(&state.config_dir, &target_username, &user_cfg).await;
+    let mut users = state.users.write().await;
+    let mut updated_users = users.clone();
+    let Some(user) = updated_users.iter_mut().find(|u| u.username.eq_ignore_ascii_case(&target_username)) else {
+        return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "用户不存在" }))));
+    };
+    if user.password_hash != old_hash {
+        return Err((StatusCode::CONFLICT, Json(serde_json::json!({ "error": "用户密码已被其他操作更新，请重试" }))));
+    }
+    user.password_hash = new_hash.clone();
+    persist_password_change(&state.config_dir, &updated_users, &target_username, &new_hash, &user_cfg)
+        .await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    *users = updated_users;
 
     // Invalidate existing sessions for this user
     let mut sessions = state.sessions.write().await;
@@ -711,7 +745,7 @@ pub async fn admin_reset_user_config_handler(
     let mut empty_cfg = UserConfig::default();
     empty_cfg.subscriptions = Vec::new();
     empty_cfg.subscription_token = crate::models::default_token();
-    save_user_config_to_disk(&state.config_dir, &clean_uname, &empty_cfg).await;
+    save_user_config_to_disk(&state.config_dir, &clean_uname, &empty_cfg).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -755,41 +789,154 @@ pub async fn public_system_settings_handler() -> Json<serde_json::Value> {
 
 // ── Persistence Helpers ──────────────────────────────────────────────────────
 
-pub async fn save_users_to_disk(config_dir: &str, users: &[User]) {
+pub async fn save_users_to_disk(config_dir: &str, users: &[User]) -> Result<(), String> {
     let file = std::path::Path::new(config_dir).join("users.json");
-    if let Ok(content) = serde_json::to_string_pretty(users) {
-        let _ = tokio::fs::write(&file, content).await;
-    }
+    let content = serde_json::to_vec_pretty(users).map_err(|e| format!("序列化用户列表失败: {}", e))?;
+    atomic_write_file(&file, &content).await.map_err(|e| format!("保存用户列表失败: {}", e))
 }
 
-pub async fn save_user_config_to_disk(config_dir: &str, username: &str, config: &UserConfig) {
+pub async fn save_user_config_to_disk(config_dir: &str, username: &str, config: &UserConfig) -> Result<(), String> {
     let uname_lower = username.trim().to_lowercase();
     let users_file = std::path::Path::new(config_dir).join("users.json");
-    let mut user_secret = None;
-    if let Ok(content) = tokio::fs::read_to_string(&users_file).await {
-        if let Ok(users) = serde_json::from_str::<Vec<User>>(&content) {
-            if let Some(u) = users.iter().find(|u| u.username.to_lowercase() == uname_lower) {
-                user_secret = Some(u.password_hash.clone());
-            }
-        }
-    }
+    let content = tokio::fs::read_to_string(&users_file).await
+        .map_err(|e| format!("读取用户列表失败，拒绝以明文保存配置: {}", e))?;
+    let users: Vec<User> = serde_json::from_str(&content)
+        .map_err(|e| format!("用户列表格式无效，拒绝保存配置: {}", e))?;
+    let secret = users.iter()
+        .find(|u| u.username.to_lowercase() == uname_lower)
+        .map(|u| u.password_hash.as_str())
+        .ok_or_else(|| "用户不存在，拒绝保存配置".to_string())?;
+    save_user_config_with_secret(config_dir, &uname_lower, config, secret).await
+}
 
-    let config_val = serde_json::to_value(config).unwrap_or(serde_json::Value::Null);
-    let to_write = if let Some(secret) = user_secret {
-        if let Ok(encrypted_bundle) = crate::engine::crypto::encrypt_user_config_bundle(&config_val, &secret, &uname_lower) {
-            serde_json::to_string_pretty(&encrypted_bundle).unwrap_or_else(|_| serde_json::to_string_pretty(config).unwrap_or_default())
-        } else {
-            serde_json::to_string_pretty(config).unwrap_or_default()
-        }
-    } else {
-        serde_json::to_string_pretty(config).unwrap_or_default()
-    };
+fn serialize_user_config_with_secret(username: &str, config: &UserConfig, secret: &str) -> Result<Vec<u8>, String> {
+    let config_value = serde_json::to_value(config).map_err(|e| format!("序列化用户配置失败: {}", e))?;
+    let encrypted = crate::engine::crypto::encrypt_user_config_bundle(&config_value, secret, username)?;
+    serde_json::to_vec_pretty(&encrypted).map_err(|e| format!("序列化加密配置失败: {}", e))
+}
 
-    let file = std::path::Path::new(config_dir).join(format!("user_{}.json", uname_lower));
-    let _ = tokio::fs::write(&file, &to_write).await;
+pub async fn save_user_config_with_secret(config_dir: &str, username: &str, config: &UserConfig, secret: &str) -> Result<(), String> {
+    let uname_lower = username.trim().to_lowercase();
+    let serialized = serialize_user_config_with_secret(&uname_lower, config, secret)?;
 
+    let root_file = std::path::Path::new(config_dir).join(format!("user_{}.json", uname_lower));
     let configs_dir = std::path::Path::new(config_dir).join("configs");
-    let _ = tokio::fs::create_dir_all(&configs_dir).await;
-    let configs_file = configs_dir.join(format!("{}.json", username));
-    let _ = tokio::fs::write(&configs_file, &to_write).await;
+    tokio::fs::create_dir_all(&configs_dir).await.map_err(|e| format!("创建配置目录失败: {}", e))?;
+    let legacy_file = configs_dir.join(format!("{}.json", uname_lower));
+
+    // 主文件先原子替换；兼容副本失败只告警，不覆盖已经成功保存的主数据结果。
+    atomic_write_file(&root_file, &serialized).await.map_err(|e| format!("写入用户配置失败: {}", e))?;
+    if let Err(error) = atomic_write_file(&legacy_file, &serialized).await {
+        tracing::warn!("更新用户配置兼容副本失败 ({}): {}", uname_lower, error);
+    }
+    Ok(())
+}
+
+async fn persist_password_change(
+    config_dir: &str,
+    updated_users: &[User],
+    username: &str,
+    new_hash: &str,
+    config: &UserConfig,
+) -> Result<(), String> {
+    let uname_lower = username.trim().to_lowercase();
+    let users_content = serde_json::to_vec_pretty(updated_users)
+        .map_err(|e| format!("序列化用户列表失败: {}", e))?;
+    let config_content = serialize_user_config_with_secret(&uname_lower, config, new_hash)?;
+    let journal = PasswordChangeJournal {
+        files: vec![
+            JournalFile { path: "users.json".to_string(), content: users_content },
+            JournalFile { path: format!("user_{}.json", uname_lower), content: config_content.clone() },
+            JournalFile { path: format!("configs/{}.json", uname_lower), content: config_content },
+        ],
+    };
+    let journal_content = serde_json::to_vec(&journal).map_err(|e| format!("序列化密码变更事务失败: {}", e))?;
+    let journal_path = std::path::Path::new(config_dir).join(".password_change_journal.json");
+
+    // 事务日志先持久化；崩溃恢复统一向前完成整组文件更新，避免密钥状态不一致。
+    atomic_write_file(&journal_path, &journal_content).await
+        .map_err(|e| format!("写入密码变更事务日志失败: {}", e))?;
+    apply_password_change_journal(config_dir).await
+}
+
+pub async fn recover_password_change(config_dir: &str) -> Result<(), String> {
+    apply_password_change_journal(config_dir).await
+}
+
+async fn apply_password_change_journal(config_dir: &str) -> Result<(), String> {
+    let journal_path = std::path::Path::new(config_dir).join(".password_change_journal.json");
+    let content = match tokio::fs::read(&journal_path).await {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("读取密码变更事务日志失败: {}", error)),
+    };
+    let journal: PasswordChangeJournal = serde_json::from_slice(&content)
+        .map_err(|e| format!("密码变更事务日志损坏，拒绝启动: {}", e))?;
+    for file in journal.files {
+        let relative = std::path::Path::new(&file.path);
+        if relative.components().any(|component| !matches!(component, std::path::Component::Normal(_))) {
+            return Err("密码变更事务日志包含非法路径，拒绝恢复".into());
+        }
+        atomic_write_file(&std::path::Path::new(config_dir).join(relative), &file.content).await
+            .map_err(|e| format!("恢复密码变更文件失败 ({}): {}", file.path, e))?;
+    }
+    tokio::fs::remove_file(&journal_path).await
+        .map_err(|e| format!("清理密码变更事务日志失败: {}", e))?;
+    Ok(())
+}
+
+async fn atomic_write_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io;
+    let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "配置文件缺少父目录"))?;
+    tokio::fs::create_dir_all(parent).await?;
+    let filename = path.file_name().and_then(|name| name.to_str()).unwrap_or("config.json");
+    let temp_path = parent.join(format!(".{}.{}.tmp", filename, rand::random::<u64>()));
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        options.mode(0o600);
+    }
+    let mut temp = options.open(&temp_path).await?;
+    let write_result = async {
+        temp.write_all(bytes).await?;
+        temp.sync_all().await?;
+        drop(temp);
+        tokio::fs::rename(&temp_path, path).await
+    }.await;
+    if write_result.is_err() {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+    }
+    write_result
+}
+
+
+#[cfg(test)]
+mod password_recovery_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pending_password_journal_completes_all_file_updates() {
+        let dir = std::env::temp_dir().join(format!("subhub_password_recovery_{}", rand::random::<u64>()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        tokio::fs::write(dir.join("users.json"), b"old-users").await.unwrap();
+        tokio::fs::write(dir.join("user_admin.json"), b"old-config").await.unwrap();
+        let journal = PasswordChangeJournal {
+            files: vec![
+                JournalFile { path: "users.json".into(), content: b"new-users".to_vec() },
+                JournalFile { path: "user_admin.json".into(), content: b"new-config".to_vec() },
+                JournalFile { path: "configs/admin.json".into(), content: b"new-config".to_vec() },
+            ],
+        };
+        let journal_bytes = serde_json::to_vec(&journal).unwrap();
+        atomic_write_file(&dir.join(".password_change_journal.json"), &journal_bytes).await.unwrap();
+
+        recover_password_change(dir.to_str().unwrap()).await.unwrap();
+
+        assert_eq!(tokio::fs::read(dir.join("users.json")).await.unwrap(), b"new-users");
+        assert_eq!(tokio::fs::read(dir.join("user_admin.json")).await.unwrap(), b"new-config");
+        assert_eq!(tokio::fs::read(dir.join("configs/admin.json")).await.unwrap(), b"new-config");
+        assert!(!dir.join(".password_change_journal.json").exists());
+        let _ = tokio::fs::remove_dir_all(dir).await;
+    }
 }

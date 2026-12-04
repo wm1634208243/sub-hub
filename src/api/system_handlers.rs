@@ -71,6 +71,18 @@ pub async fn get_versions_handler(
     // 1. Seed with known built-in versions
     let builtins = vec![
         serde_json::json!({
+            "version": "2.6.3",
+            "tag": "v2.6.3",
+            "name": "SubHub v2.6.3 · 安全与持久化加固",
+            "publishedAt": "2026-12-04T00:00:00.000Z",
+            "highlights": [
+                "🛡️ 订阅抓取增加 DNS 解析、重定向及固定目标校验，强化 SSRF 防护",
+                "🔐 用户配置加密原子保存，密码变更事务日志支持启动恢复",
+                "⚙️ bcrypt 移出异步执行器，Release 增加 Clippy、测试和构建门禁"
+            ],
+            "changelogZh": "### 🚀 SubHub v2.6.3 发布\n- **订阅安全**：校验 DNS 解析结果和每一跳重定向，并固定连接地址以降低 SSRF 与 DNS 重绑定风险；保留自签名面板订阅兼容。\n- **数据持久化**：配置加密保存与原子替换；密码变更增加事务日志和启动恢复，降低异常中断导致密钥不一致的风险。\n- **运行稳定性**：bcrypt 运算移入阻塞线程池；配置历史和访问日志改进原子写入及并发处理。\n- **发布质量**：Release 流程新增 Clippy、测试和 Release 构建门禁。"
+        }),
+        serde_json::json!({
             "version": "2.6.2",
             "tag": "v2.6.2",
             "name": "SubHub v2.6.2 · 订阅稳定性、配置校验与回滚、节点测速优化",

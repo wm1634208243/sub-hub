@@ -5,6 +5,7 @@ use base64::Engine;
 use reqwest::Client;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
@@ -26,29 +27,72 @@ struct CacheEntry {
 }
 
 pub struct SubscriptionFetcher {
-    client: Client,
     cache: Arc<RwLock<HashMap<String, CacheEntry>>>,
+}
+
+const MAX_REDIRECTS: usize = 10;
+
+/// 解析并校验订阅主机的所有地址，供 HTTP 客户端固定连接目标以防 DNS 重绑定。
+async fn resolve_public_addresses(url: &url::Url) -> Result<Vec<SocketAddr>, String> {
+    let host = url.host_str().ok_or_else(|| "订阅链接缺少主机名".to_string())?;
+    let port = url.port_or_known_default().ok_or_else(|| "订阅链接端口无效".to_string())?;
+    let addresses = if let Ok(ip) = host.parse::<IpAddr>() {
+        vec![SocketAddr::new(ip, port)]
+    } else {
+        tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host((host, port)))
+            .await
+            .map_err(|_| "解析订阅服务器域名超时".to_string())?
+            .map_err(|_| "无法解析订阅服务器域名".to_string())?
+            .collect::<Vec<_>>()
+    };
+    if addresses.is_empty() {
+        return Err("订阅服务器域名没有可用地址".into());
+    }
+    if addresses.iter().any(|address| crate::security::is_private_or_loopback_ip(&address.ip())) {
+        return Err("订阅服务器解析到禁止访问的本地、内网或保留地址".into());
+    }
+    Ok(addresses)
+}
+
+/// 每一跳重新解析、校验并固定 DNS 结果，避免重定向及 DNS 重绑定绕过 SSRF 检查。
+async fn fetch_with_safe_redirects(initial_url: &str) -> Result<reqwest::Response, String> {
+    let mut current = url::Url::parse(initial_url).map_err(|_| "订阅链接 URL 格式无效".to_string())?;
+    for redirect_count in 0..=MAX_REDIRECTS {
+        crate::security::validate_subscription_url(current.as_str()).map_err(str::to_string)?;
+        let addresses = resolve_public_addresses(&current).await?;
+        let host = current.host_str().ok_or_else(|| "订阅链接缺少主机名".to_string())?;
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve_to_addrs(host, &addresses)
+            .timeout(Duration::from_secs(15))
+            // 保持兼容使用自签名证书的订阅面板。
+            .danger_accept_invalid_certs(true)
+            .user_agent("ClashMeta/v1.18.0 (Clash.Meta; Mihomo; SubHub)")
+            .build()
+            .map_err(|e| format!("创建上游 HTTP 客户端失败: {}", e))?;
+        let response = client.get(current.clone()).send().await
+            .map_err(|e| format!("连接上游订阅超时或网络错误: {}", e))?;
+        if !response.status().is_redirection() {
+            return Ok(response);
+        }
+        if redirect_count == MAX_REDIRECTS {
+            return Err("上游订阅重定向次数超出限制".into());
+        }
+        let location = response.headers().get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| "上游重定向缺少有效 Location".to_string())?;
+        let next = current.join(location).map_err(|_| "上游重定向 URL 无效".to_string())?;
+        if current.scheme() == "https" && next.scheme() != "https" {
+            return Err("拒绝从 HTTPS 订阅降级重定向到非 HTTPS 地址".into());
+        }
+        current = next;
+    }
+    Err("上游订阅重定向失败".into())
 }
 
 impl SubscriptionFetcher {
     pub fn new() -> Self {
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if crate::security::validate_subscription_url(attempt.url().as_str()).is_ok() {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }))
-            .timeout(Duration::from_secs(15))
-            // Subscription providers often use private panels with self-signed certificates.
-            .danger_accept_invalid_certs(true)
-            .user_agent("ClashMeta/v1.18.0 (Clash.Meta; Mihomo; SubHub)")
-            .build()
-            .unwrap_or_default();
-
         Self {
-            client,
             cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
@@ -101,15 +145,14 @@ impl SubscriptionFetcher {
             }
         }
 
-        let resp = match self.client.get(url).send().await {
+        let resp = match fetch_with_safe_redirects(url).await {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
                 let err_msg = format!("上游订阅响应错误 (HTTP {})", r.status());
                 return self.stale_or_error(url, prefix, err_msg).await;
             }
             Err(e) => {
-                let err_msg = format!("连接上游订阅超时或网络错误: {}", e);
-                return self.stale_or_error(url, prefix, err_msg).await;
+                return self.stale_or_error(url, prefix, e).await;
             }
         };
 
@@ -203,14 +246,14 @@ pub fn parse_user_info(header: &str) -> Option<serde_json::Value> {
                     "upload" => upload = num,
                     "download" => download = num,
                     "total" => total = num,
-                    "expire" => expire = Some(num * 1000),
+                    "expire" => expire = Some(num.saturating_mul(1000)),
                     _ => {}
                 }
             }
         }
     }
 
-    let used = upload + download;
+    let used = upload.saturating_add(download);
     let remaining = if total > used { total - used } else { 0 };
     let percent_used = if total > 0 { ((used as f64 / total as f64) * 100.0).round() as u32 } else { 0 };
 
@@ -326,6 +369,23 @@ pub fn detect_source_type(sub_url: &str, body_text: &str, nodes: &[ProxyNode]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_info_arithmetic_saturates_instead_of_overflowing() {
+        let parsed = parse_user_info("upload=18446744073709551615; download=1; total=18446744073709551615; expire=18446744073709551615")
+            .expect("header should parse");
+        assert_eq!(parsed["used"], u64::MAX);
+        assert_eq!(parsed["expire"], u64::MAX);
+    }
+
+    #[tokio::test]
+    async fn rejects_private_and_mapped_loopback_dns_targets() {
+        for address in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            let url = url::Url::parse(&format!("http://{}/sub", if address.contains(':') { format!("[{}]", address) } else { address.to_string() }))
+                .expect("test URL should parse");
+            assert!(resolve_public_addresses(&url).await.is_err(), "{} must be blocked", address);
+        }
+    }
 
     #[tokio::test]
     async fn stale_result_preserves_cached_nodes_and_reports_refresh_error() {

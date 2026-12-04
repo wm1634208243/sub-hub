@@ -6,10 +6,15 @@ use crate::models::{User, UserConfig};
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Json, Response},
+    response::{Json, Response},
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path as FilePath;
+
+lazy_static::lazy_static! {
+    static ref ACCESS_LOG_LOCKS: tokio::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>> = tokio::sync::Mutex::new(std::collections::HashMap::new());
+    static ref CONFIG_HISTORY_LOCKS: tokio::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>> = tokio::sync::Mutex::new(std::collections::HashMap::new());
+}
 
 // ── Auth helper ──────────────────────────────────────────────────────────────
 
@@ -70,7 +75,36 @@ async fn save_config_history_snapshot(config_dir: &str, username: &str, secret: 
         entries.drain(0..entries.len() - 10);
     }
     let content = serde_json::to_vec_pretty(&entries).map_err(|e| format!("序列化配置历史失败: {}", e))?;
-    tokio::fs::write(file, content).await.map_err(|e| format!("保存配置历史失败: {}", e))
+    atomic_write_history_file(&file, &content).await.map_err(|e| format!("保存配置历史失败: {}", e))
+}
+
+async fn config_history_lock(config_dir: &str, username: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let key = format!("{}:{}", config_dir, username.to_lowercase());
+    let mut locks = CONFIG_HISTORY_LOCKS.lock().await;
+    let lock = locks.entry(key).or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))).clone();
+    drop(locks);
+    lock.lock_owned().await
+}
+
+async fn atomic_write_history_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("history.json");
+    let temp = path.with_file_name(format!(".{}.{}.tmp", name, rand::random::<u64>()));
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&temp).await?;
+    use tokio::io::AsyncWriteExt;
+    let result = async {
+        file.write_all(bytes).await?;
+        file.sync_all().await?;
+        drop(file);
+        tokio::fs::rename(&temp, path).await
+    }.await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&temp).await;
+    }
+    result
 }
 
 pub async fn get_config_handler(
@@ -88,6 +122,7 @@ pub async fn save_config_handler(
     Json(mut payload): Json<UserConfig>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let _history_guard = config_history_lock(&state.config_dir, &uname).await;
     let previous = load_user_config(&state.config_dir, &uname, &secret).await;
     payload.subscription_token = previous.subscription_token.clone();
     payload.token_expires_at = previous.token_expires_at.clone();
@@ -100,7 +135,7 @@ pub async fn save_config_handler(
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
     }
 
-    save_user_config_to_disk(&state.config_dir, &uname, &payload).await;
+    save_user_config_to_disk(&state.config_dir, &uname, &payload).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let ip = headers.get("x-forwarded-for")
@@ -150,6 +185,7 @@ pub async fn restore_config_history_handler(
     Json(payload): Json<RestoreConfigPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let _history_guard = config_history_lock(&state.config_dir, &uname).await;
     let current = load_user_config(&state.config_dir, &uname, &secret).await;
     let file = FilePath::new(&state.config_dir).join("config_history").join(format!("{}.json", uname.to_lowercase()));
     let history_content = tokio::fs::read_to_string(&file).await.map_err(|error| {
@@ -170,7 +206,7 @@ pub async fn restore_config_history_handler(
     save_config_history_snapshot(&state.config_dir, &uname, &secret, &current)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
-    save_user_config_to_disk(&state.config_dir, &uname, &restored).await;
+    save_user_config_to_disk(&state.config_dir, &uname, &restored).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
     state.fetcher.clear_cache(None).await;
     let mut updated_entries: Vec<serde_json::Value> = tokio::fs::read_to_string(&file)
         .await
@@ -184,7 +220,7 @@ pub async fn restore_config_history_handler(
     }
     let updated_content = serde_json::to_vec_pretty(&updated_entries)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("序列化配置历史失败: {}", e) }))))?;
-    tokio::fs::write(file, updated_content).await
+    atomic_write_history_file(&file, &updated_content).await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("更新配置历史失败: {}", e) }))))?;
     Ok(Json(serde_json::json!({ "success": true, "message": "配置已回滚", "config": restored })))
 }
@@ -324,7 +360,7 @@ pub async fn regenerate_token_handler(
     let new_token = format!("rulehub_{}", hex_suffix);
     cfg.subscription_token = new_token.clone();
 
-    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await;
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let ip = headers.get("x-forwarded-for")
@@ -353,7 +389,7 @@ pub async fn set_token_expiry_handler(
     let mut cfg = load_user_config(&state.config_dir, &uname, &secret).await;
 
     cfg.token_expires_at = payload.expires_at.clone();
-    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await;
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     Ok(Json(serde_json::json!({ "success": true, "tokenExpiresAt": payload.expires_at })))
 }
@@ -414,7 +450,7 @@ pub async fn inspect_nodes_handler(
     sub.nodes_count = Some(nodes_json.len());
     sub.user_info = res.user_info.clone();
     sub.source_type = Some(res.source_type.clone());
-    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await;
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -475,7 +511,7 @@ pub async fn refresh_subscriptions_handler(
         }
     }
 
-    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await;
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -649,14 +685,21 @@ pub async fn record_access_log(
     status: u16,
     detail: &str,
 ) {
+    let _guard = access_log_lock(config_dir).await;
     let file = std::path::Path::new(config_dir).join("access_logs.json");
-    let mut all_logs: std::collections::HashMap<String, Vec<AccessLogEntry>> = if file.exists() {
-        tokio::fs::read_to_string(&file).await
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    } else {
-        std::collections::HashMap::new()
+    let mut all_logs: std::collections::HashMap<String, Vec<AccessLogEntry>> = match tokio::fs::read_to_string(&file).await {
+        Ok(content) => match serde_json::from_str(&content) {
+            Ok(logs) => logs,
+            Err(error) => {
+                tracing::error!("访问日志 JSON 格式损坏，拒绝覆盖原文件: {}", error);
+                return;
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::collections::HashMap::new(),
+        Err(error) => {
+            tracing::error!("读取访问日志失败: {}", error);
+            return;
+        }
     };
 
     let user_list = all_logs.entry(username.to_string()).or_default();
@@ -674,9 +717,32 @@ pub async fn record_access_log(
         user_list.truncate(100);
     }
 
-    if let Ok(json) = serde_json::to_string_pretty(&all_logs) {
-        let _ = tokio::fs::write(&file, json).await;
+    match serde_json::to_vec_pretty(&all_logs) {
+        Ok(json) => {
+            if let Err(error) = atomic_write_log_file(&file, &json).await {
+                tracing::error!("写入访问日志失败: {}", error);
+            }
+        }
+        Err(error) => tracing::error!("序列化访问日志失败: {}", error),
     }
+}
+
+async fn access_log_lock(config_dir: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let mut locks = ACCESS_LOG_LOCKS.lock().await;
+    let lock = locks.entry(config_dir.to_string()).or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))).clone();
+    drop(locks);
+    lock.lock_owned().await
+}
+
+async fn atomic_write_log_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("access_logs.json");
+    let temp = path.with_file_name(format!(".{}.{}.tmp", name, rand::random::<u64>()));
+    tokio::fs::write(&temp, bytes).await?;
+    if let Err(error) = tokio::fs::rename(&temp, path).await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub async fn get_access_logs_handler(
@@ -702,13 +768,14 @@ pub async fn clear_access_logs_handler(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let (uname, _) = get_authenticated_user(&state, &headers).await?;
+    let _guard = access_log_lock(&state.config_dir).await;
     let file = FilePath::new(&state.config_dir).join("access_logs.json");
     if file.exists() {
         if let Ok(content) = tokio::fs::read_to_string(&file).await {
             if let Ok(mut all_logs) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&content) {
                 all_logs.insert(uname, serde_json::json!([]));
                 if let Ok(json) = serde_json::to_string_pretty(&all_logs) {
-                    let _ = tokio::fs::write(&file, json).await;
+                    let _ = atomic_write_log_file(&file, json.as_bytes()).await;
                 }
             }
         }
@@ -833,14 +900,14 @@ pub async fn admin_backup_restore_handler(
         if let Ok(new_users) = serde_json::from_value::<Vec<User>>(users_val.clone()) {
             let mut users = state.users.write().await;
             *users = new_users.clone();
-            save_users_to_disk(&state.config_dir, &new_users).await;
+            save_users_to_disk(&state.config_dir, &new_users).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
         }
     }
 
     if let Some(configs_val) = payload.get("configs").and_then(|v| v.as_object()) {
         for (uname, cfg_val) in configs_val {
             if let Ok(cfg) = serde_json::from_value::<UserConfig>(cfg_val.clone()) {
-                save_user_config_to_disk(&state.config_dir, uname, &cfg).await;
+                save_user_config_to_disk(&state.config_dir, uname, &cfg).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
             }
         }
     }
@@ -1101,7 +1168,9 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
                 || cfg.subscription_token == "rulehub_dd1e3bc5ef6388b9";
             if token_match && !cfg.subscriptions.is_empty() {
                 let clean_cfg = UserConfig::default();
-                save_user_config_to_disk(config_dir, username, &clean_cfg).await;
+                if let Err(error) = save_user_config_to_disk(config_dir, username, &clean_cfg).await {
+                    tracing::error!("自动修复用户配置失败: {}", error);
+                }
                 return clean_cfg;
             }
         }
@@ -1125,10 +1194,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn config_history_retains_only_ten_encrypted_versions() {
+        let temp_dir = std::env::temp_dir().join(format!("subhub_test_history_{}", rand::random::<u64>()));
+        tokio::fs::create_dir_all(&temp_dir).await.unwrap();
+        let config_dir = temp_dir.to_str().unwrap();
+        let config = UserConfig::default();
+        for _ in 0..12 {
+            save_config_history_snapshot(config_dir, "admin", "test-secret", &config).await.unwrap();
+        }
+        let content = tokio::fs::read_to_string(temp_dir.join("config_history/admin.json")).await.unwrap();
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&content).unwrap();
+        assert_eq!(entries.len(), 10);
+        assert_eq!(entries[0]["config"]["_encrypted"], true);
+        let _ = tokio::fs::remove_dir_all(temp_dir).await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_access_log_writes_preserve_all_recent_entries() {
+        let temp_dir = std::env::temp_dir().join(format!("subhub_test_logs_{}", rand::random::<u64>()));
+        tokio::fs::create_dir_all(&temp_dir).await.unwrap();
+        let config_dir = temp_dir.to_str().unwrap().to_string();
+        let tasks = (0..32).map(|index| {
+            let config_dir = config_dir.clone();
+            tokio::spawn(async move {
+                record_access_log(&config_dir, "admin", "127.0.0.1", "test", "test", 200, &format!("entry-{index}")).await;
+            })
+        });
+        for result in futures::future::join_all(tasks).await {
+            result.unwrap();
+        }
+        let content = tokio::fs::read_to_string(temp_dir.join("access_logs.json")).await.unwrap();
+        let logs: std::collections::HashMap<String, Vec<AccessLogEntry>> = serde_json::from_str(&content).unwrap();
+        assert_eq!(logs.get("admin").map(Vec::len), Some(32));
+        let _ = tokio::fs::remove_dir_all(temp_dir).await;
+    }
+
+    #[tokio::test]
+    async fn config_persistence_refuses_plaintext_without_user_key() {
+        let temp_dir = std::env::temp_dir().join(format!("subhub_test_no_key_{}", rand::random::<u64>()));
+        tokio::fs::create_dir_all(&temp_dir).await.unwrap();
+        let result = crate::api::auth_handlers::save_user_config_to_disk(temp_dir.to_str().unwrap(), "admin", &UserConfig::default()).await;
+        assert!(result.is_err());
+        assert!(!temp_dir.join("user_admin.json").exists());
+        let _ = tokio::fs::remove_dir_all(temp_dir).await;
+    }
+
+    #[tokio::test]
     async fn test_user_config_isolation() {
         let temp_dir = std::env::temp_dir().join(format!("subhub_test_isolation_{}", rand::random::<u64>()));
         let _ = tokio::fs::create_dir_all(&temp_dir).await;
         let config_dir_str = temp_dir.to_str().unwrap();
+        let test_users = vec![
+            User { username: "admin".into(), password_hash: "admin_hash".into(), role: "admin".into(), created_at: None, disabled: Some(false), disabled_until: None, disabled_reason: None },
+            User { username: "test".into(), password_hash: "test_hash".into(), role: "user".into(), created_at: None, disabled: Some(false), disabled_until: None, disabled_reason: None },
+        ];
+        tokio::fs::write(temp_dir.join("users.json"), serde_json::to_vec(&test_users).unwrap()).await.unwrap();
 
         // 1. Create admin config with 1 subscription
         let mut admin_cfg = UserConfig::default();
@@ -1148,7 +1268,10 @@ mod tests {
             user_info: None,
             updated_at: None,
         });
-        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg).await;
+        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg).await.expect("admin config save should succeed");
+        let persisted = tokio::fs::read(temp_dir.join("user_admin.json")).await.unwrap();
+        let persisted: serde_json::Value = serde_json::from_slice(&persisted).unwrap();
+        assert_eq!(persisted.get("_encrypted").and_then(serde_json::Value::as_bool), Some(true));
 
         // 2. Load config for non-admin user 'test'
         let test_cfg = load_user_config(config_dir_str, "test", "test_hash").await;
@@ -1165,6 +1288,11 @@ mod tests {
         let temp_dir = std::env::temp_dir().join(format!("subhub_test_heal_{}", rand::random::<u64>()));
         let _ = tokio::fs::create_dir_all(&temp_dir).await;
         let config_dir_str = temp_dir.to_str().unwrap();
+        let test_users = vec![
+            User { username: "admin".into(), password_hash: "admin_hash".into(), role: "admin".into(), created_at: None, disabled: Some(false), disabled_until: None, disabled_reason: None },
+            User { username: "test".into(), password_hash: "test_hash".into(), role: "user".into(), created_at: None, disabled: Some(false), disabled_until: None, disabled_reason: None },
+        ];
+        tokio::fs::write(temp_dir.join("users.json"), serde_json::to_vec(&test_users).unwrap()).await.unwrap();
 
         // 1. Create admin config with token
         let mut admin_cfg = UserConfig::default();
@@ -1185,11 +1313,12 @@ mod tests {
             user_info: None,
             updated_at: None,
         });
-        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg).await;
+        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg).await.expect("admin config save should succeed");
+        tokio::fs::write(temp_dir.join("user_admin.json"), serde_json::to_vec(&admin_cfg).unwrap()).await.unwrap();
 
         // 2. Simulate historical bug where 'test' user file was written with admin's contaminated copy
         let contaminated_test_cfg = admin_cfg.clone();
-        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "test", &contaminated_test_cfg).await;
+        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "test", &contaminated_test_cfg).await.expect("test config save should succeed");
 
         // 3. Load config for 'test' -> auto-healer must detect token match and reset to clean 0 subscriptions
         let healed_cfg = load_user_config(config_dir_str, "test", "test_hash").await;

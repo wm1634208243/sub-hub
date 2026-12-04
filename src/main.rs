@@ -8,7 +8,7 @@ mod static_files;
 use api::auth_handlers::{
     admin_get_system_settings_handler, admin_reset_user_config_handler, admin_save_system_settings_handler,
     change_password_handler, create_user_handler, delete_user_handler, list_users_handler, login_handler,
-    logout_handler, me_handler, public_system_settings_handler, register_handler, reset_password_handler,
+    logout_handler, me_handler, public_system_settings_handler, recover_password_change, register_handler, reset_password_handler,
     user_role_handler, user_status_handler, AppState,
 };
 use api::config_handlers::{
@@ -67,6 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let args = Args::parse();
     tokio::fs::create_dir_all(&args.config_dir).await?;
+    recover_password_change(&args.config_dir).await?;
 
     // Load or initialize users (support multiple migration paths)
     let users_file = Path::new(&args.config_dir).join("users.json");
