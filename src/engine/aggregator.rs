@@ -24,6 +24,7 @@ pub async fn aggregate_clash_yaml(
     let mut min_expire: Option<u64> = None;
 
     let mut seen_names: HashMap<String, usize> = HashMap::new();
+    let mut seen_node_fingerprints: HashSet<String> = HashSet::new();
     let mut sub_info_nodes = Vec::new();
 
     let enabled_subs: Vec<_> = config.subscriptions.iter().filter(|s| s.enabled && !s.url.is_empty()).collect();
@@ -124,6 +125,13 @@ pub async fn aggregate_clash_yaml(
 
         if let Ok(res) = fetched_res {
             for mut node in res.nodes {
+                if config.deduplicate_nodes {
+                    let fingerprint = proxy_fingerprint(&node);
+                    if !seen_node_fingerprints.insert(fingerprint) {
+                        continue;
+                    }
+                }
+
                 let mut formatted = format_node_name(
                     &node.name,
                     &node.server,
@@ -163,6 +171,36 @@ pub async fn aggregate_clash_yaml(
                 let sec = ndt.and_utc().timestamp() as u64;
                 if sec > 0 { min_expire = Some(min_expire.map_or(sec, |m| m.min(sec))); }
             }
+        }
+    }
+
+    if config.enable_latency_sort || config.enable_dead_node_filter {
+        let health = batch_test_proxies_health(&all_proxies, config.latency_timeout_ms as u64).await;
+        let health_by_name: HashMap<String, (bool, u64)> = health
+            .iter()
+            .filter_map(|item| {
+                Some((
+                    item.get("name")?.as_str()?.to_string(),
+                    (
+                        item.get("alive")?.as_bool()?,
+                        item.get("latency")?.as_u64()?,
+                    ),
+                ))
+            })
+            .collect();
+        if config.enable_dead_node_filter {
+            all_proxies.retain(|node| health_by_name.get(&node.name).map_or(true, |(alive, _)| *alive));
+            for (_, names) in &mut sub_group_map {
+                names.retain(|name| health_by_name.get(name).map_or(true, |(alive, _)| *alive));
+            }
+        }
+        if config.enable_latency_sort {
+            all_proxies.sort_by_key(|node| {
+                health_by_name
+                    .get(&node.name)
+                    .map(|(alive, latency)| if *alive { *latency } else { u64::MAX })
+                    .unwrap_or(u64::MAX)
+            });
         }
     }
 
@@ -781,6 +819,14 @@ pub async fn aggregate_clash_yaml(
     })
 }
 
+fn proxy_fingerprint(proxy: &ProxyNode) -> String {
+    let mut value = serde_json::to_value(proxy).unwrap_or(serde_json::Value::Null);
+    if let Some(object) = value.as_object_mut() {
+        object.remove("name");
+    }
+    serde_json::to_string(&value).unwrap_or_default()
+}
+
 #[allow(dead_code)]
 pub fn format_bytes_human(bytes: u64) -> String {
     if bytes == 0 {
@@ -802,30 +848,64 @@ pub fn format_bytes_human(bytes: u64) -> String {
 }
 
 pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -> Vec<serde_json::Value> {
-    use tokio::net::TcpStream;
-    use tokio::time::{timeout, Duration, Instant};
+    use futures::stream::{self, StreamExt};
+    use std::time::Instant;
+    use tokio::net::{lookup_host, TcpStream};
+    use tokio::time::{timeout, Duration};
 
-    let mut results = Vec::new();
-    for p in proxies {
-        if p.name.starts_with("📊") || p.name.starts_with("📅") || p.name.starts_with("⏰") || p.server == "127.0.0.1" || p.server == "198.18.0.1" {
-            continue;
-        }
-        let addr = format!("{}:{}", p.server, p.port);
-        let start = Instant::now();
-        let is_alive = match timeout(Duration::from_millis(timeout_ms), TcpStream::connect(&addr)).await {
-            Ok(Ok(_)) => true,
-            _ => false,
-        };
-        let latency = if is_alive { start.elapsed().as_millis() as u64 } else { 9999 };
-        results.push(serde_json::json!({
-            "name": p.name,
-            "server": p.server,
-            "port": p.port,
-            "alive": is_alive,
-            "latency": latency
-        }));
-    }
-    results
+    let targets: Vec<(usize, ProxyNode)> = proxies
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            !p.name.starts_with("📊")
+                && !p.name.starts_with("📅")
+                && !p.name.starts_with("⏰")
+                && p.server != "127.0.0.1"
+                && p.server != "198.18.0.1"
+        })
+        .map(|(i, p)| (i, p.clone()))
+        .collect();
+
+    let mut results = stream::iter(targets)
+        .map(|(index, proxy)| async move {
+            let started = Instant::now();
+            let test = async {
+                let mut addresses = lookup_host((proxy.server.as_str(), proxy.port))
+                    .await
+                    .map_err(|e| format!("DNS 解析失败: {}", e))?;
+                let mut last_error = None;
+                while let Some(address) = addresses.next() {
+                    match TcpStream::connect(address).await {
+                        Ok(_) => return Ok::<(), String>(()),
+                        Err(e) => last_error = Some(e.to_string()),
+                    }
+                }
+                Err(last_error.unwrap_or_else(|| "DNS 未返回可连接地址".into()))
+            };
+
+            let (alive, error) = match timeout(Duration::from_millis(timeout_ms.max(1)), test).await {
+                Ok(Ok(())) => (true, None),
+                Ok(Err(error)) => (false, Some(format!("TCP 连接失败: {}", error))),
+                Err(_) => (false, Some(format!("连接超时 ({} ms)", timeout_ms.max(1)))),
+            };
+            let latency = if alive { started.elapsed().as_millis() as u64 } else { 0 };
+            (index, serde_json::json!({
+                "name": proxy.name,
+                "server": proxy.server,
+                "port": proxy.port,
+                "alive": alive,
+                "latency": latency,
+                "error": error,
+                "testMethod": "tcp-connect",
+                "testTarget": format!("{}:{}", proxy.server, proxy.port)
+            }))
+        })
+        .buffer_unordered(64)
+        .collect::<Vec<_>>()
+        .await;
+
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
@@ -912,6 +992,24 @@ pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_fingerprint_ignores_display_name_but_keeps_connection_fields() {
+        let first = ProxyNode {
+            name: "Airport A · Tokyo".into(),
+            node_type: "vless".into(),
+            server: "node.example.com".into(),
+            port: 443,
+            uuid: Some("user-id".into()),
+            ..Default::default()
+        };
+        let mut renamed = first.clone();
+        renamed.name = "Airport B · Tokyo".into();
+        assert_eq!(proxy_fingerprint(&first), proxy_fingerprint(&renamed));
+
+        renamed.port = 8443;
+        assert_ne!(proxy_fingerprint(&first), proxy_fingerprint(&renamed));
+    }
 
     #[test]
     fn test_sanitize_vless_reality_no_nulls() {

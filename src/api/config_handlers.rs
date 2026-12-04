@@ -48,6 +48,30 @@ async fn get_authenticated_user(state: &AppState, headers: &HeaderMap) -> Result
 }
 
 // ── Config Handlers ──────────────────────────────────────────────────────────
+// 配置历史仅保存加密快照，并限制为最近 10 个版本。
+async fn save_config_history_snapshot(config_dir: &str, username: &str, secret: &str, config: &UserConfig) -> Result<(), String> {
+    let history_dir = FilePath::new(config_dir).join("config_history");
+    tokio::fs::create_dir_all(&history_dir).await.map_err(|e| format!("创建配置历史目录失败: {}", e))?;
+    let file = history_dir.join(format!("{}.json", username.to_lowercase()));
+    let existing = match tokio::fs::read_to_string(&file).await {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "[]".to_string(),
+        Err(error) => return Err(format!("读取配置历史失败: {}", error)),
+    };
+    let mut entries: Vec<serde_json::Value> = serde_json::from_str(&existing)
+        .map_err(|e| format!("配置历史文件格式损坏: {}", e))?;
+    let config_value = serde_json::to_value(config).map_err(|e| format!("序列化配置历史失败: {}", e))?;
+    let encrypted = crate::engine::crypto::encrypt_user_config_bundle(&config_value, secret, &username.to_lowercase())?;
+    entries.push(serde_json::json!({
+        "savedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+        "config": encrypted
+    }));
+    if entries.len() > 10 {
+        entries.drain(0..entries.len() - 10);
+    }
+    let content = serde_json::to_vec_pretty(&entries).map_err(|e| format!("序列化配置历史失败: {}", e))?;
+    tokio::fs::write(file, content).await.map_err(|e| format!("保存配置历史失败: {}", e))
+}
 
 pub async fn get_config_handler(
     State(state): State<AppState>,
@@ -61,9 +85,20 @@ pub async fn get_config_handler(
 pub async fn save_config_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<UserConfig>,
+    Json(mut payload): Json<UserConfig>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let (uname, _) = get_authenticated_user(&state, &headers).await?;
+    let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let previous = load_user_config(&state.config_dir, &uname, &secret).await;
+    payload.subscription_token = previous.subscription_token.clone();
+    payload.token_expires_at = previous.token_expires_at.clone();
+    validate_generated_config(&payload, &state.fetcher).await.map_err(|error| {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": error })))
+    })?;
+    if serde_json::to_value(&previous).ok() != serde_json::to_value(&payload).ok() {
+        save_config_history_snapshot(&state.config_dir, &uname, &secret, &previous)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    }
 
     save_user_config_to_disk(&state.config_dir, &uname, &payload).await;
 
@@ -84,12 +119,188 @@ pub async fn save_config_handler(
     Ok(Json(serde_json::json!({ "success": true, "message": "配置保存成功" })))
 }
 
+pub async fn get_config_history_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let (uname, _) = get_authenticated_user(&state, &headers).await?;
+    let file = FilePath::new(&state.config_dir).join("config_history").join(format!("{}.json", uname.to_lowercase()));
+    let entries: Vec<serde_json::Value> = match tokio::fs::read_to_string(file).await {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("配置历史文件格式损坏: {}", e) })))
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("读取配置历史失败: {}", error) })))),
+    };
+    let history: Vec<serde_json::Value> = entries.iter().rev().filter_map(|entry| {
+        entry.get("savedAt").cloned().map(|saved_at| serde_json::json!({ "savedAt": saved_at }))
+    }).collect();
+    Ok(Json(serde_json::json!({ "success": true, "history": history, "retention": 10 })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreConfigPayload {
+    pub saved_at: String,
+}
+
+pub async fn restore_config_history_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<RestoreConfigPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let current = load_user_config(&state.config_dir, &uname, &secret).await;
+    let file = FilePath::new(&state.config_dir).join("config_history").join(format!("{}.json", uname.to_lowercase()));
+    let history_content = tokio::fs::read_to_string(&file).await.map_err(|error| {
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("读取配置历史失败: {}", error) })))
+    })?;
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&history_content).map_err(|error| {
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("配置历史文件格式损坏: {}", error) })))
+    })?;
+    let Some(index) = entries.iter().position(|entry| entry.get("savedAt").and_then(|v| v.as_str()) == Some(payload.saved_at.as_str())) else {
+        return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "配置历史版本不存在" }))));
+    };
+    let encrypted = entries[index].get("config").cloned().unwrap_or(serde_json::Value::Null);
+    let restored_value = crate::engine::crypto::decrypt_user_config_bundle(&encrypted, &secret, &uname.to_lowercase())
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": format!("历史配置解密失败: {}", e) }))))?;
+    let restored: UserConfig = serde_json::from_value(restored_value)
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": format!("历史配置格式无效: {}", e) }))))?;
+
+    save_config_history_snapshot(&state.config_dir, &uname, &secret, &current)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    save_user_config_to_disk(&state.config_dir, &uname, &restored).await;
+    state.fetcher.clear_cache(None).await;
+    let mut updated_entries: Vec<serde_json::Value> = tokio::fs::read_to_string(&file)
+        .await
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    if let Some(restored_index) = updated_entries.iter().position(|entry| {
+        entry.get("savedAt").and_then(|value| value.as_str()) == Some(payload.saved_at.as_str())
+    }) {
+        updated_entries.remove(restored_index);
+    }
+    let updated_content = serde_json::to_vec_pretty(&updated_entries)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("序列化配置历史失败: {}", e) }))))?;
+    tokio::fs::write(file, updated_content).await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("更新配置历史失败: {}", e) }))))?;
+    Ok(Json(serde_json::json!({ "success": true, "message": "配置已回滚", "config": restored })))
+}
+
+async fn validate_generated_config(config: &UserConfig, fetcher: &crate::engine::fetcher::SubscriptionFetcher) -> Result<serde_yaml::Value, String> {
+    let mut preview_config = config.clone();
+    preview_config.enable_dead_node_filter = false;
+    preview_config.enable_latency_sort = false;
+    let aggregated = crate::engine::aggregator::aggregate_clash_yaml(&preview_config, fetcher).await?;
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&aggregated.yaml)
+        .map_err(|e| format!("生成配置 YAML 校验失败: {}", e))?;
+    let groups = yaml.get("proxy-groups").and_then(serde_yaml::Value::as_sequence)
+        .ok_or_else(|| "生成配置缺少 proxy-groups 列表".to_string())?;
+    let mut valid_targets = std::collections::HashSet::from([
+        "DIRECT".to_string(), "REJECT".to_string(), "GLOBAL".to_string(),
+    ]);
+    let mut group_names = std::collections::HashSet::new();
+    for group in groups {
+        if let Some(name) = group.get("name").and_then(serde_yaml::Value::as_str) {
+            if !group_names.insert(name.to_string()) {
+                return Err(format!("策略组名称重复：{}", name));
+            }
+            valid_targets.insert(name.to_string());
+        }
+    }
+    if let Some(proxies) = yaml.get("proxies").and_then(serde_yaml::Value::as_sequence) {
+        for proxy in proxies {
+            if let Some(name) = proxy.get("name").and_then(serde_yaml::Value::as_str) {
+                valid_targets.insert(name.to_string());
+            }
+        }
+    }
+    for group in groups {
+        if let Some(members) = group.get("proxies").and_then(serde_yaml::Value::as_sequence) {
+            for member in members {
+                let Some(target) = member.as_str() else {
+                    return Err("策略组包含无效的代理引用".into());
+                };
+                if !valid_targets.contains(target) {
+                    return Err(format!("策略组引用了不存在的节点或策略组：{}", target));
+                }
+            }
+        }
+    }
+    let rules = yaml.get("rules").and_then(serde_yaml::Value::as_sequence)
+        .ok_or_else(|| "生成配置缺少 rules 列表".to_string())?;
+    for (index, rule) in rules.iter().enumerate() {
+        let Some(rule) = rule.as_str() else {
+            return Err(format!("第 {} 条规则不是字符串", index + 1));
+        };
+        let fields: Vec<&str> = rule.rsplit(',').map(str::trim).collect();
+        let modifier_count = fields.iter().take_while(|field| matches!(**field, "no-resolve" | "src" | "dst" | "extended-matching")).count();
+        let Some(target) = fields.get(modifier_count).copied() else {
+            return Err(format!("第 {} 条规则格式无效", index + 1));
+        };
+        if !valid_targets.contains(target) {
+            return Err(format!("第 {} 条规则引用了不存在的策略组：{}", index + 1, target));
+        }
+    }
+    Ok(yaml)
+}
+
+pub async fn validate_config_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<UserConfig>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let saved_cfg = load_user_config(&state.config_dir, &uname, &secret).await;
+    let mut candidate = payload;
+    // Preserve server-managed token fields; validation must not become a token update path.
+    candidate.subscription_token = saved_cfg.subscription_token;
+    candidate.token_expires_at = saved_cfg.token_expires_at;
+
+    let yaml = validate_generated_config(&candidate, &state.fetcher).await.map_err(|e| {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": e })))
+    })?;
+    let proxies = yaml.get("proxies").and_then(serde_yaml::Value::as_sequence).cloned().unwrap_or_default();
+    let proxy_count = proxies.len();
+    let proxy_total = proxies.iter().filter(|proxy| {
+        proxy.get("name").and_then(serde_yaml::Value::as_str)
+            .map_or(false, |name| !name.starts_with("📊") && !name.starts_with("📅") && !name.starts_with("⏰"))
+    }).count();
+    let group_count = yaml.get("proxy-groups").and_then(serde_yaml::Value::as_sequence).map_or(0, Vec::len);
+    let rule_count = yaml.get("rules").and_then(serde_yaml::Value::as_sequence).map_or(0, Vec::len);
+    let enabled_subscriptions = candidate.subscriptions.iter().filter(|s| s.enabled && !s.url.trim().is_empty()).count();
+    let warnings = if enabled_subscriptions == 0 {
+        vec!["没有启用的订阅源；生成结果将不包含上游节点。"]
+    } else if proxy_total == 0 {
+        vec!["启用的订阅源未提供有效节点，请检查订阅地址及刷新状态。"]
+    } else {
+        Vec::<&str>::new()
+    };
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "valid": true,
+        "summary": {
+            "enabledSubscriptions": enabled_subscriptions,
+            "nodes": proxy_total,
+            "proxyEntries": proxy_count,
+            "proxyGroups": group_count,
+            "rules": rule_count
+        },
+        "warnings": warnings
+    })))
+}
+
 pub async fn purge_config_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let (uname, _) = get_authenticated_user(&state, &headers).await?;
 
+    let history_file = FilePath::new(&state.config_dir).join("config_history").join(format!("{}.json", uname.to_lowercase()));
+    let _ = tokio::fs::remove_file(history_file).await;
     let cfg_file = FilePath::new(&state.config_dir).join(format!("user_{}.json", uname.to_lowercase()));
     let _ = tokio::fs::remove_file(cfg_file).await;
 
@@ -214,22 +425,52 @@ pub async fn inspect_nodes_handler(
     })))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshSubscriptionsPayload {
+    pub subscription_id: Option<String>,
+}
+
 pub async fn refresh_subscriptions_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
+    payload: Option<Json<RefreshSubscriptionsPayload>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
     let mut cfg = load_user_config(&state.config_dir, &uname, &secret).await;
+    let selected_id = payload.and_then(|Json(value)| value.subscription_id);
+    if let Some(id) = selected_id.as_ref() {
+        if !cfg.subscriptions.iter().any(|sub| &sub.id == id) {
+            return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "订阅源不存在" }))));
+        }
+    }
+    let mut refreshed_count = 0usize;
+    let mut failed_count = 0usize;
 
     for sub in &mut cfg.subscriptions {
-        if !sub.url.is_empty() {
+        if selected_id.as_ref().map_or(true, |id| id == &sub.id) && !sub.url.is_empty() {
             let prefix = sub.prefix.as_deref().or(Some(&sub.name)).unwrap_or_default();
-            if let Ok(res) = state.fetcher.fetch(&sub.url, prefix, true).await {
-                sub.nodes_count = Some(res.nodes.len());
-                sub.user_info = res.user_info;
-                sub.source_type = Some(res.source_type);
-                sub.status = Some("online".into());
-                sub.updated_at = Some(res.updated_at);
+            match state.fetcher.fetch(&sub.url, prefix, true).await {
+                Ok(res) => {
+                    sub.nodes_count = Some(res.nodes.len());
+                    sub.user_info = res.user_info;
+                    sub.source_type = Some(res.source_type);
+                    sub.updated_at = Some(res.updated_at);
+                    if let Some(error) = res.refresh_error {
+                        failed_count += 1;
+                        sub.status = Some("error".into());
+                        sub.error = Some(error);
+                    } else {
+                        refreshed_count += 1;
+                        sub.status = Some("online".into());
+                        sub.error = None;
+                    }
+                }
+                Err(error) => {
+                    failed_count += 1;
+                    sub.status = Some("error".into());
+                    sub.error = Some(error);
+                }
             }
         }
     }
@@ -238,7 +479,9 @@ pub async fn refresh_subscriptions_handler(
 
     Ok(Json(serde_json::json!({
         "success": true,
-        "message": "所有订阅已成功刷新！",
+        "message": format!("刷新完成：{} 个成功，{} 个失败", refreshed_count, failed_count),
+        "refreshedCount": refreshed_count,
+        "failedCount": failed_count,
         "subscriptions": cfg.subscriptions
     })))
 }
@@ -329,6 +572,8 @@ pub async fn preview_rename_handler(
 pub struct HealthTestPayload {
     #[serde(default = "default_timeout", alias = "timeoutMs")]
     pub timeout_ms: u64,
+    #[serde(default, alias = "forceRefresh")]
+    pub force_refresh: bool,
 }
 
 fn default_timeout() -> u64 {
@@ -342,24 +587,42 @@ pub async fn nodes_health_handler(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
     let cfg = load_user_config(&state.config_dir, &uname, &secret).await;
-
     let mut all_proxies = Vec::new();
     for sub in &cfg.subscriptions {
         if sub.enabled {
             let prefix = sub.prefix.as_deref().or(Some(&sub.name)).unwrap_or_default();
-            if let Ok(res) = state.fetcher.fetch(&sub.url, prefix, false).await {
+            if let Ok(res) = state.fetcher.fetch(&sub.url, prefix, payload.force_refresh).await {
                 all_proxies.extend(res.nodes);
             }
         }
     }
 
-    let results = crate::engine::aggregator::batch_test_proxies_health(&all_proxies, payload.timeout_ms).await;
+    let timeout_ms = payload.timeout_ms.clamp(250, 10_000);
+    let results = crate::engine::aggregator::batch_test_proxies_health(&all_proxies, timeout_ms).await;
+
+    let alive_count = results.iter().filter(|r| r.get("alive").and_then(|v| v.as_bool()) == Some(true)).count();
+    let dead_count = results.len().saturating_sub(alive_count);
+    let average_latency = if alive_count == 0 {
+        0
+    } else {
+        results.iter()
+            .filter(|r| r.get("alive").and_then(|v| v.as_bool()) == Some(true))
+            .filter_map(|r| r.get("latency").and_then(|v| v.as_u64()))
+            .sum::<u64>() / alive_count as u64
+    };
+    let tested_at = chrono::Utc::now().to_rfc3339();
 
     Ok(Json(serde_json::json!({
         "success": true,
-        "total": all_proxies.len(),
-        "aliveCount": results.iter().filter(|r| r.get("alive").and_then(|v| v.as_bool()) == Some(true)).count(),
-        "results": results
+        "testedAt": tested_at,
+        "testMethod": "TCP connect to proxy server (not end-to-end proxy latency)",
+        "total": results.len(),
+        "totalNodes": results.len(),
+        "aliveCount": alive_count,
+        "deadCount": dead_count,
+        "avgLatency": average_latency,
+        "results": results.clone(),
+        "proxies": results
     })))
 }
 
@@ -850,6 +1113,16 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn generated_default_config_passes_yaml_and_rule_reference_validation() {
+        let fetcher = crate::engine::fetcher::SubscriptionFetcher::new();
+        let yaml = validate_generated_config(&UserConfig::default(), &fetcher)
+            .await
+            .expect("default generated config should be structurally valid");
+        assert!(yaml.get("proxy-groups").and_then(serde_yaml::Value::as_sequence).is_some());
+        assert!(yaml.get("rules").and_then(serde_yaml::Value::as_sequence).is_some());
+    }
 
     #[tokio::test]
     async fn test_user_config_isolation() {

@@ -16,7 +16,8 @@ use api::config_handlers::{
     admin_clear_all_backups_handler, admin_create_backup_archive_handler, admin_delete_backup_archive_handler,
     admin_download_backup_archive_handler, admin_get_backups_handler, admin_restore_backup_archive_handler,
     admin_save_backup_settings_handler, clear_access_logs_handler, compile_transient_handler,
-    get_access_logs_handler, get_config_handler, inspect_nodes_handler, nodes_health_handler,
+    get_access_logs_handler, get_config_handler, get_config_history_handler, inspect_nodes_handler, nodes_health_handler,
+    restore_config_history_handler, validate_config_handler,
     preview_config_handler, preview_rename_handler, purge_config_handler, refresh_subscriptions_handler,
     regenerate_token_handler, save_config_handler, serve_rules_js_handler, set_token_expiry_handler,
     test_subscription_handler,
@@ -24,8 +25,8 @@ use api::config_handlers::{
 use api::convert_handlers::{universal_convert_handler, universal_convert_preview_handler};
 use api::sub_handlers::unified_sub_handler;
 use api::system_handlers::{
-    domain_test_handler, get_system_settings_handler, get_versions_handler, ssl_provision_handler,
-    system_update_handler,
+    domain_test_handler, get_system_settings_handler, get_versions_handler, service_health_handler,
+    ssl_provision_handler, system_update_handler,
 };
 use axum::{
     response::Json,
@@ -177,6 +178,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/admin/users/:username/reset-config", post(admin_reset_user_config_handler))
         // Config & Token APIs
         .route("/api/config", get(get_config_handler).post(save_config_handler))
+        .route("/api/config/validate", post(validate_config_handler))
+        .route("/api/config/history", get(get_config_history_handler))
+        .route("/api/config/history/restore", post(restore_config_history_handler))
         .route("/api/config/purge", delete(purge_config_handler))
         .route("/api/regenerate-token", post(regenerate_token_handler))
         .route("/api/set-token-expiry", post(set_token_expiry_handler))
@@ -213,6 +217,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/public/compile-transient", post(compile_transient_handler))
         .route("/api/preview", post(preview_config_handler))
         // System Settings & Versions & Backup APIs
+        .route("/api/health", get(service_health_handler))
         .route("/api/system/version", get(get_versions_handler))
         .route("/api/system/versions", get(get_versions_handler))
         .route("/api/system/update", post(system_update_handler))

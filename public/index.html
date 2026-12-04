@@ -448,6 +448,13 @@
               <span class="hidden sm:inline">放弃</span>
             </button>
 
+            <button
+              v-if="!currentUser.isGuest && storageMode === 'cloud'"
+              @click="restoreConfigHistory"
+              class="text-slate-400 hover:text-amber-300 bg-slate-800/80 border border-slate-700/60 font-medium px-2 py-1.5 sm:py-2 rounded-xl text-xs whitespace-nowrap shrink-0 cursor-pointer"
+              title="查看并回滚最近 10 个已保存配置版本"
+            >版本回滚</button>
+
             <!-- 保存并发布按钮 -->
             <button 
               @click="saveConfig()" 
@@ -1361,13 +1368,13 @@
                     <span>服务端真实测速与死节点剔除</span>
                     <span class="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full font-mono">Backend Latency Check</span>
                   </h3>
-                  <p class="text-xs text-slate-400">后台对全部节点执行真实 TCP/TLS 连通性测速，自动过滤超时死节点或按延迟优选排序</p>
+                  <p class="text-xs text-slate-400">后台并发测试节点服务器 TCP 建连耗时（不等同于客户端代理完整 RTT），可选过滤不可达节点或按建连耗时排序</p>
                 </div>
               </div>
             </div>
 
             <!-- 开关与参数配置网格 -->
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
               <!-- 死节点自动剔除开关 -->
               <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
                 <div>
@@ -1375,7 +1382,7 @@
                     <span>❌ 自动剔除死节点</span>
                     <span class="text-[10px] bg-rose-500/10 text-rose-400 px-1.5 py-0.2 rounded border border-rose-500/20">健康过滤</span>
                   </div>
-                  <div class="text-xs text-slate-400 mt-1">自动过滤不可达或超时的失效节点，确保客户端只收到可用节点</div>
+                  <div class="text-xs text-slate-400 mt-1">生成订阅时进行 TCP 建连检测并过滤超时节点；网络抖动可能造成误判，请谨慎启用</div>
                 </div>
                 <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
                   <input type="checkbox" v-model="config.enableDeadNodeFilter" @change="markDirty" class="sr-only peer">
@@ -1390,10 +1397,24 @@
                     <span>⚡ 按延迟优选排序</span>
                     <span class="text-[10px] bg-cyan-500/10 text-cyan-400 px-1.5 py-0.2 rounded border border-cyan-500/20">极速前置</span>
                   </div>
-                  <div class="text-xs text-slate-400 mt-1">按握手延迟由低到高自动排序，最快节点排列在列表最前面</div>
+                  <div class="text-xs text-slate-400 mt-1">生成订阅时按 TCP 建连耗时由低到高排序；测速会增加订阅生成耗时</div>
                 </div>
                 <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
                   <input type="checkbox" v-model="config.enableLatencySort" @change="markDirty" class="sr-only peer">
+                  <div class="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
+                </label>
+              </div>
+
+              <div class="bg-slate-950/80 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+                <div>
+                  <div class="text-sm font-semibold text-white flex items-center gap-2">
+                    <span>🧹 去除重复节点</span>
+                    <span class="text-[10px] bg-violet-500/10 text-violet-400 px-1.5 py-0.2 rounded border border-violet-500/20">可选</span>
+                  </div>
+                  <div class="text-xs text-slate-400 mt-1">按协议与完整节点参数识别重复项，保留订阅列表中首次出现的节点</div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
+                  <input type="checkbox" v-model="config.deduplicateNodes" @change="markDirty" class="sr-only peer">
                   <div class="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
                 </label>
               </div>
@@ -1433,7 +1454,7 @@
                       正在并发测速中...
                     </span>
                   </div>
-                  <div class="text-[11px] text-slate-500">点击按钮发起真实网络握手探测，实时查看每个节点的可用性与延迟</div>
+                  <div class="text-[11px] text-slate-500">并发测试节点服务器 TCP 建连；这是服务器可达性与建连耗时，不代表经过代理访问目标网站的完整 RTT</div>
                 </div>
                 <button 
                   type="button" 
@@ -1445,8 +1466,11 @@
                 </button>
               </div>
 
+              <div v-if="healthResults" class="text-[10px] text-slate-500 pt-2 border-t border-slate-800/80">
+                {{ healthResults.testMethod }} · 测试时间：{{ formatDate(healthResults.testedAt) }}
+              </div>
               <!-- 统计指示条 -->
-              <div v-if="healthResults" class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800/80 text-xs font-mono">
+              <div v-if="healthResults" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
                 <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
                   <span class="text-slate-400">总节点数</span>
                   <span class="font-bold text-white">{{ healthResults.totalNodes }}</span>
@@ -7415,7 +7439,8 @@ function main(config, profileName) {
           try {
             const res = await fetch('/api/subscriptions/refresh', {
               method: 'POST',
-              headers: { 'Authorization': `Bearer ${token.value}` }
+              headers: { 'Authorization': `Bearer ${token.value}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ subscriptionId: sub.id })
             });
             const data = await res.json();
             if (res.ok) {
@@ -7514,11 +7539,10 @@ function main(config, profileName) {
             const data = await res.json();
             if (res.ok) {
               config.value.subscriptions = data.subscriptions;
-              const errors = (data.subscriptions || []).filter(s => s.status === 'error');
-              if (errors.length > 0) {
-                showToast(`刷新完成：${data.subscriptions.length - errors.length} 个成功，${errors.length} 个失败`, 'warning');
+              if (data.failedCount > 0) {
+                showToast(`刷新完成：${data.refreshedCount} 个成功，${data.failedCount} 个失败`, 'warning');
               } else {
-                showToast('全部上游订阅已成功同步！');
+                showToast(`全部上游订阅已成功同步：${data.refreshedCount} 个`);
               }
             } else {
               showToast(data.error || '同步失败', 'error');
@@ -7758,6 +7782,42 @@ function main(config, profileName) {
           }
         };
 
+        const restoreConfigHistory = async () => {
+          try {
+            const response = await fetch('/api/config/history', {
+              headers: { 'Authorization': `Bearer ${token.value}` }
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || '读取配置历史失败');
+            if (!data.history || data.history.length === 0) {
+              showToast('暂无可回滚的配置版本', 'warning');
+              return;
+            }
+            const choices = data.history.map((item, index) => `${index + 1}. ${new Date(item.savedAt).toLocaleString()}`).join('\n');
+            const selected = prompt(`选择要恢复的版本序号（保留最近 ${data.retention} 个）\n${choices}`);
+            if (selected === null) return;
+            const index = Number.parseInt(selected, 10) - 1;
+            if (!Number.isInteger(index) || index < 0 || index >= data.history.length) {
+              showToast('版本序号无效', 'error');
+              return;
+            }
+            if (!confirm(`确定恢复到 ${new Date(data.history[index].savedAt).toLocaleString()}？当前配置会自动进入历史记录。`)) return;
+            const restored = await fetch('/api/config/history/restore', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token.value}` },
+              body: JSON.stringify({ savedAt: data.history[index].savedAt })
+            });
+            const result = await restored.json();
+            if (!restored.ok || !result.success) throw new Error(result.error || '回滚失败');
+            config.value = result.config;
+            isDirty.value = false;
+            await updateEditorContent();
+            showToast('配置已回滚并生效');
+          } catch (error) {
+            showToast(error.message || '配置回滚失败', 'error');
+          }
+        };
+
         // 放弃未保存修改并还原至上次保存的配置
         const discardUnsavedChanges = async () => {
           if (!confirm('确定放弃当前所有未保存的修改，还原至上次保存的设置吗？')) return;
@@ -7782,6 +7842,26 @@ function main(config, profileName) {
               }
               await updateEditorContent();
               return true;
+            }
+
+            const validationResponse = await fetch('/api/config/validate', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token.value}`
+              },
+              body: JSON.stringify(config.value)
+            });
+            const validation = await validationResponse.json();
+            if (!validationResponse.ok || !validation.valid) {
+              showToast(validation.error || '配置校验失败，未保存', 'error');
+              return false;
+            }
+            if (!silent) {
+              const summary = validation.summary || {};
+              const warningText = (validation.warnings || []).length ? `\n\n提示：${validation.warnings.join('；')}` : '';
+              const accepted = confirm(`保存前配置预览\n启用订阅：${summary.enabledSubscriptions ?? 0}\n节点：${summary.nodes ?? 0}\n策略组：${summary.proxyGroups ?? 0}\n规则：${summary.rules ?? 0}${warningText}\n\n确认保存并发布吗？`);
+              if (!accepted) return false;
             }
 
             const res = await fetch('/api/config', {
@@ -9308,6 +9388,7 @@ function main(config, profileName) {
           logout,
           discardUnsavedChanges,
           saveConfig,
+          restoreConfigHistory,
           regenerateToken,
           saveTokenExpiry,
           clearTokenExpiry,

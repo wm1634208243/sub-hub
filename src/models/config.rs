@@ -102,6 +102,8 @@ pub struct UserConfig {
     pub enable_dead_node_filter: bool,
     #[serde(default)]
     pub enable_latency_sort: bool,
+    #[serde(default)]
+    pub deduplicate_nodes: bool,
     #[serde(default = "default_2000")]
     pub latency_timeout_ms: u32,
     #[serde(default)]
@@ -227,6 +229,7 @@ impl Default for UserConfig {
             enable_geo_ip_lookup: true,
             enable_dead_node_filter: false,
             enable_latency_sort: false,
+            deduplicate_nodes: false,
             latency_timeout_ms: 2000,
             custom_rename_rules: vec![],
             auto_test_scope: default_all(),

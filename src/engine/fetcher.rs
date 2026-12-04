@@ -16,6 +16,7 @@ pub struct FetchResult {
     pub user_info: Option<serde_json::Value>,
     pub source_type: String,
     pub updated_at: String,
+    pub refresh_error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -32,7 +33,15 @@ pub struct SubscriptionFetcher {
 impl SubscriptionFetcher {
     pub fn new() -> Self {
         let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if crate::security::validate_subscription_url(attempt.url().as_str()).is_ok() {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
             .timeout(Duration::from_secs(15))
+            // Subscription providers often use private panels with self-signed certificates.
             .danger_accept_invalid_certs(true)
             .user_agent("ClashMeta/v1.18.0 (Clash.Meta; Mihomo; SubHub)")
             .build()
@@ -77,6 +86,7 @@ impl SubscriptionFetcher {
                 user_info: None,
                 source_type,
                 updated_at: chrono::Utc::now().to_rfc3339(),
+                refresh_error: None,
             });
         }
 
@@ -92,28 +102,14 @@ impl SubscriptionFetcher {
         }
 
         let resp = match self.client.get(url).send().await {
+            Ok(r) if r.status().is_success() => r,
             Ok(r) => {
-                if !r.status().is_success() {
-                    let err_msg = format!("上游订阅响应错误 (HTTP {})", r.status());
-                    let map = self.cache.read().await;
-                    if let Some(entry) = map.get(url) {
-                        let mut res = entry.result.clone();
-                        res.prefix = prefix.to_string();
-                        return Ok(res);
-                    }
-                    return Err(err_msg);
-                }
-                r
+                let err_msg = format!("上游订阅响应错误 (HTTP {})", r.status());
+                return self.stale_or_error(url, prefix, err_msg).await;
             }
             Err(e) => {
                 let err_msg = format!("连接上游订阅超时或网络错误: {}", e);
-                let map = self.cache.read().await;
-                if let Some(entry) = map.get(url) {
-                    let mut res = entry.result.clone();
-                    res.prefix = prefix.to_string();
-                    return Ok(res);
-                }
-                return Err(err_msg);
+                return self.stale_or_error(url, prefix, err_msg).await;
             }
         };
 
@@ -130,17 +126,24 @@ impl SubscriptionFetcher {
         let max_size: usize = 10 * 1024 * 1024;
         if let Some(len) = resp.content_length() {
             if len as usize > max_size {
-                return Err(format!("上游响应数据超出大小限制 (最大 10MB，当前 {} MB)", len / (1024 * 1024)));
+                let err_msg = format!("上游响应数据超出大小限制 (最大 10MB，当前 {} MB)", len / (1024 * 1024));
+                return self.stale_or_error(url, prefix, err_msg).await;
             }
         }
 
-        let bytes = resp.bytes().await.map_err(|e| format!("读取订阅响应正文失败: {}", e))?;
+        let bytes = match resp.bytes().await {
+            Ok(bytes) => bytes,
+            Err(e) => return self.stale_or_error(url, prefix, format!("读取订阅响应正文失败: {}", e)).await,
+        };
         if bytes.len() > max_size {
-            return Err("上游响应数据超出大小限制 (最大 10MB)".to_string());
+            return self.stale_or_error(url, prefix, "上游响应数据超出大小限制 (最大 10MB)".to_string()).await;
         }
 
         let body_text = String::from_utf8_lossy(&bytes).to_string();
         let nodes = parse_subscription_content(&body_text, prefix);
+        if nodes.is_empty() {
+            return self.stale_or_error(url, prefix, "上游返回内容中没有解析到有效节点，已保留上次成功结果".to_string()).await;
+        }
         let source_type = detect_source_type(url, &body_text, &nodes);
 
         let result = FetchResult {
@@ -150,6 +153,7 @@ impl SubscriptionFetcher {
             user_info,
             source_type,
             updated_at: chrono::Utc::now().to_rfc3339(),
+            refresh_error: None,
         };
 
         {
@@ -161,6 +165,22 @@ impl SubscriptionFetcher {
         }
 
         Ok(result)
+    }
+
+    async fn stale_or_error(
+        &self,
+        url: &str,
+        prefix: &str,
+        error: String,
+    ) -> Result<FetchResult, String> {
+        let map = self.cache.read().await;
+        if let Some(entry) = map.get(url) {
+            let mut result = entry.result.clone();
+            result.prefix = prefix.to_string();
+            result.refresh_error = Some(error);
+            return Ok(result);
+        }
+        Err(error)
     }
 }
 
@@ -306,6 +326,43 @@ pub fn detect_source_type(sub_url: &str, body_text: &str, nodes: &[ProxyNode]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stale_result_preserves_cached_nodes_and_reports_refresh_error() {
+        let fetcher = SubscriptionFetcher::new();
+        let cached = FetchResult {
+            url: "https://example.com/sub".into(),
+            prefix: "old".into(),
+            nodes: vec![ProxyNode {
+                name: "cached-node".into(),
+                node_type: "vless".into(),
+                server: "127.0.0.1".into(),
+                port: 443,
+                ..Default::default()
+            }],
+            user_info: None,
+            source_type: "test".into(),
+            updated_at: "2026-12-04T00:00:00Z".into(),
+            refresh_error: None,
+        };
+        fetcher.cache.write().await.insert(
+            cached.url.clone(),
+            CacheEntry {
+                result: cached,
+                cached_at: Instant::now(),
+            },
+        );
+
+        let stale = fetcher
+            .stale_or_error("https://example.com/sub", "new-prefix", "upstream failed".into())
+            .await
+            .expect("cached result should be retained");
+
+        assert_eq!(stale.nodes.len(), 1);
+        assert_eq!(stale.nodes[0].name, "cached-node");
+        assert_eq!(stale.prefix, "new-prefix");
+        assert_eq!(stale.refresh_error.as_deref(), Some("upstream failed"));
+    }
 
     #[tokio::test]
     async fn test_fetch_direct_vless_node_link() {

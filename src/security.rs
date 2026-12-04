@@ -179,12 +179,13 @@ pub fn validate_subscription_url(url: &str) -> Result<(), &'static str> {
         if u.len() > 65536 {
             return Err("订阅链接长度超出安全限制");
         }
-        if let Ok(parsed) = url::Url::parse(u) {
-            if let Some(host_str) = parsed.host_str() {
-                if is_ssrf_forbidden_host(host_str) {
-                    return Err("禁止抓取本地回环、内网私有地址或元数据服务 (SSRF 安全拦截)");
-                }
-            }
+        let parsed = url::Url::parse(u).map_err(|_| "订阅链接 URL 格式无效")?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err("订阅链接仅支持 HTTP 或 HTTPS");
+        }
+        let host_str = parsed.host_str().ok_or("订阅链接缺少有效主机名")?;
+        if is_ssrf_forbidden_host(host_str) {
+            return Err("禁止抓取本地回环、内网私有地址或元数据服务 (SSRF 安全拦截)");
         }
         return Ok(());
     }
@@ -286,6 +287,8 @@ mod tests {
         assert!(validate_subscription_url("http://localhost/sub").is_err());
         assert!(validate_subscription_url("http://169.254.169.254/latest/meta-data").is_err());
         assert!(validate_subscription_url("http://192.168.1.88/sub.yaml").is_err());
+        assert!(validate_subscription_url("https://").is_err());
+        assert!(validate_subscription_url("https://example.com@127.0.0.1/sub").is_err());
 
         assert!(validate_subscription_url("https://example.com/api/sub?token=123").is_ok());
     }

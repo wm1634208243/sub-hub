@@ -49,6 +49,17 @@ fn compare_semver(v1: &str, v2: &str) -> std::cmp::Ordering {
     std::cmp::Ordering::Equal
 }
 
+pub async fn service_health_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let config_dir_ready = tokio::fs::metadata(&state.config_dir).await.map(|meta| meta.is_dir()).unwrap_or(false);
+    let status = if config_dir_ready { "ok" } else { "degraded" };
+    Json(serde_json::json!({
+        "status": status,
+        "version": env!("CARGO_PKG_VERSION"),
+        "checkedAt": chrono::Utc::now().to_rfc3339(),
+        "checks": { "configStorage": if config_dir_ready { "ready" } else { "unavailable" } }
+    }))
+}
+
 pub async fn get_versions_handler(
     Query(query): Query<VersionQuery>,
 ) -> Json<VersionResponse> {
@@ -59,6 +70,18 @@ pub async fn get_versions_handler(
 
     // 1. Seed with known built-in versions
     let builtins = vec![
+        serde_json::json!({
+            "version": "2.6.2",
+            "tag": "v2.6.2",
+            "name": "SubHub v2.6.2 · 订阅稳定性、配置校验与回滚、节点测速优化",
+            "publishedAt": "2026-12-04T00:00:00.000Z",
+            "highlights": [
+                "🛡️ 订阅刷新失败或空结果时保留上次成功节点，并回报准确失败状态",
+                "🧪 保存前校验生成配置与规则策略组引用，展示配置摘要并支持加密历史回滚",
+                "⚡ 有界并发 TCP 建连测速、可选稳定排序/死节点过滤/重复节点去重"
+            ],
+            "changelogZh": "### 🚀 SubHub v2.6.2 发布\n- **订阅容灾**：刷新失败、超限或解析为空时保留有效缓存并标记错误；支持单个订阅独立刷新。\n- **配置保障**：保存前校验生成配置与规则引用，增加配置摘要预览和最近 10 版加密历史回滚。\n- **节点治理**：新增可选节点去重、TCP 建连耗时排序及死节点过滤；测速改为有界并发并明确区分 TCP 可达性与客户端代理 RTT。\n- **运维与安全**：增加健康检查接口；限制测速超时范围；恢复配置时清理订阅缓存。"
+        }),
         serde_json::json!({
             "version": "2.6.1",
             "tag": "v2.6.1",
