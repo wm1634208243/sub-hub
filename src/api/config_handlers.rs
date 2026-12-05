@@ -127,7 +127,7 @@ pub async fn save_config_handler(
     let previous = load_user_config(&state.config_dir, &uname, &secret).await;
     payload.subscription_token = previous.subscription_token.clone();
     payload.token_expires_at = previous.token_expires_at.clone();
-    validate_generated_config(&payload, &state.fetcher).await.map_err(|error| {
+    let _ = validate_generated_config(&payload, &state.fetcher).await.map_err(|error| {
         (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": error })))
     })?;
     if serde_json::to_value(&previous).ok() != serde_json::to_value(&payload).ok() {
@@ -226,7 +226,7 @@ pub async fn restore_config_history_handler(
     Ok(Json(serde_json::json!({ "success": true, "message": "配置已回滚", "config": restored })))
 }
 
-async fn validate_generated_config(config: &UserConfig, fetcher: &crate::engine::fetcher::SubscriptionFetcher) -> Result<serde_yaml::Value, String> {
+async fn validate_generated_config(config: &UserConfig, fetcher: &crate::engine::fetcher::SubscriptionFetcher) -> Result<(serde_yaml::Value, crate::engine::aggregator::DuplicateAudit), String> {
     let mut preview_config = config.clone();
     preview_config.enable_dead_node_filter = false;
     preview_config.enable_latency_sort = false;
@@ -281,7 +281,7 @@ async fn validate_generated_config(config: &UserConfig, fetcher: &crate::engine:
             return Err(format!("第 {} 条规则引用了不存在的策略组：{}", index + 1, target));
         }
     }
-    Ok(yaml)
+    Ok((yaml, aggregated.duplicate_audit))
 }
 
 pub async fn validate_config_handler(
@@ -296,7 +296,7 @@ pub async fn validate_config_handler(
     candidate.subscription_token = saved_cfg.subscription_token;
     candidate.token_expires_at = saved_cfg.token_expires_at;
 
-    let yaml = validate_generated_config(&candidate, &state.fetcher).await.map_err(|e| {
+    let (yaml, duplicate_audit) = validate_generated_config(&candidate, &state.fetcher).await.map_err(|e| {
         (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": e })))
     })?;
     let proxies = yaml.get("proxies").and_then(serde_yaml::Value::as_sequence).cloned().unwrap_or_default();
@@ -326,7 +326,8 @@ pub async fn validate_config_handler(
             "proxyGroups": group_count,
             "rules": rule_count
         },
-        "warnings": warnings
+        "warnings": warnings,
+        "duplicateAudit": duplicate_audit
     })))
 }
 
@@ -513,10 +514,27 @@ pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
                     schedule.1 = interval_minutes;
                     schedule.0 = now;
                 }
+                {
+                    let mut statuses = state.subscription_refresh_status.write().await;
+                    statuses.entry(key.clone()).or_insert_with(|| serde_json::json!({
+                        "status": "scheduled",
+                        "error": null,
+                        "lastRefreshAt": sub.updated_at,
+                        "nextRefreshAt": (chrono::Utc::now() + chrono::Duration::seconds(schedule.0.saturating_duration_since(now).as_secs() as i64)).to_rfc3339(),
+                        "source": "auto"
+                    }));
+                }
                 if schedule.0 <= now {
-                    due.push((key, user.username.clone(), sub.name.clone(), sub.url.clone(), sub.prefix.clone().unwrap_or_else(|| sub.name.clone()), interval_minutes));
+                    due.push((key.clone(), user.username.clone(), sub.id.clone(), sub.name.clone(), sub.url.clone(), sub.prefix.clone().unwrap_or_else(|| sub.name.clone()), interval_minutes));
                     // Set a temporary deadline before dispatch so a slow fetch cannot be launched twice.
                     schedule.0 = now + Duration::from_secs(30);
+                    state.subscription_refresh_status.write().await.insert(key.clone(), serde_json::json!({
+                        "status": "running",
+                        "error": null,
+                        "lastRefreshAt": sub.updated_at,
+                        "nextRefreshAt": null,
+                        "source": "auto"
+                    }));
                 }
             }
         }
@@ -526,41 +544,62 @@ pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
         }
 
         let fetcher = state.fetcher.clone();
-        let outcomes = futures::stream::iter(due.into_iter().map(|(key, username, name, url, prefix, interval_minutes)| {
+        let outcomes = futures::stream::iter(due.into_iter().map(|(key, username, subscription_id, name, url, prefix, interval_minutes)| {
             let fetcher = fetcher.clone();
             async move {
                 let result = fetcher.fetch(&url, &prefix, true).await;
-                (key, username, name, interval_minutes, result)
+                (key, username, subscription_id, name, interval_minutes, result)
             }
         }))
         .buffer_unordered(4)
         .collect::<Vec<_>>()
         .await;
 
-        for (key, username, name, interval_minutes, result) in outcomes {
+        for (key, username, subscription_id, name, interval_minutes, result) in outcomes {
             let schedule = schedules.entry(key).or_insert((Instant::now(), interval_minutes, 0));
             schedule.1 = interval_minutes;
-            match result {
+            let (status, error, next_refresh) = match result {
                 Ok(result) if result.refresh_error.is_none() => {
                     schedule.2 = 0;
                     schedule.0 = Instant::now() + Duration::from_secs(interval_minutes as u64 * 60);
                     tracing::info!("订阅自动刷新成功: user={}, source={}, nodes={}", username, name, result.nodes.len());
+                    ("success", None, interval_minutes as u64 * 60)
                 }
                 Ok(result) => {
                     schedule.2 = schedule.2.saturating_add(1);
                     let backoff = (60u64.saturating_mul(1u64 << schedule.2.min(8))).min(interval_minutes as u64 * 60);
                     schedule.0 = Instant::now() + Duration::from_secs(backoff.max(60));
-                    tracing::warn!("订阅自动刷新使用缓存: user={}, source={}, error={}", username, name, result.refresh_error.unwrap_or_default());
+                    let error = result.refresh_error.unwrap_or_default();
+                    tracing::warn!("订阅自动刷新使用缓存: user={}, source={}, error={}", username, name, error);
+                    ("stale", Some(error), schedule.0.saturating_duration_since(Instant::now()).as_secs())
                 }
                 Err(error) => {
                     schedule.2 = schedule.2.saturating_add(1);
                     let backoff = (60u64.saturating_mul(1u64 << schedule.2.min(8))).min(interval_minutes as u64 * 60);
                     schedule.0 = Instant::now() + Duration::from_secs(backoff.max(60));
                     tracing::warn!("订阅自动刷新失败: user={}, source={}, error={}", username, name, error);
+                    ("error", Some(error), schedule.0.saturating_duration_since(Instant::now()).as_secs())
                 }
-            }
+            };
+            state.subscription_refresh_status.write().await.insert(
+                format!("{}:{}", username.to_lowercase(), subscription_id),
+                serde_json::json!({"status": status, "error": error, "lastRefreshAt": chrono::Utc::now().to_rfc3339(), "nextRefreshAt": (chrono::Utc::now() + chrono::Duration::seconds(next_refresh as i64)).to_rfc3339(), "source": "auto"}),
+            );
         }
     }
+}
+
+pub async fn subscription_refresh_status_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let (username, _) = get_authenticated_user(&state, &headers).await?;
+    let prefix = format!("{}:", username.to_lowercase());
+    let statuses = state.subscription_refresh_status.read().await;
+    let result: HashMap<String, serde_json::Value> = statuses.iter()
+        .filter_map(|(key, value)| key.strip_prefix(&prefix).map(|id| (id.to_string(), value.clone())))
+        .collect();
+    Ok(Json(serde_json::json!({"statuses": result})))
 }
 
 pub async fn refresh_subscriptions_handler(
@@ -1346,6 +1385,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_configs_default_to_exact_duplicate_removal_but_explicit_opt_out_is_kept() {
+        assert!(UserConfig::default().deduplicate_nodes);
+        let missing = serde_json::from_value::<UserConfig>(serde_json::json!({})).unwrap();
+        assert!(missing.deduplicate_nodes);
+        let opted_out = serde_json::from_value::<UserConfig>(serde_json::json!({ "deduplicateNodes": false })).unwrap();
+        assert!(!opted_out.deduplicate_nodes);
+    }
+
+    #[test]
     fn auto_refresh_interval_is_bounded_and_zero_disables_it() {
         assert_eq!(auto_refresh_interval_seconds(0), None);
         assert_eq!(auto_refresh_interval_seconds(30), Some(1800));
@@ -1356,9 +1404,10 @@ mod tests {
     #[tokio::test]
     async fn generated_default_config_passes_yaml_and_rule_reference_validation() {
         let fetcher = crate::engine::fetcher::SubscriptionFetcher::new();
-        let yaml = validate_generated_config(&UserConfig::default(), &fetcher)
+        let (yaml, duplicate_audit) = validate_generated_config(&UserConfig::default(), &fetcher)
             .await
             .expect("default generated config should be structurally valid");
+        assert_eq!(duplicate_audit.exact_duplicate_count, 0);
         assert!(yaml.get("proxy-groups").and_then(serde_yaml::Value::as_sequence).is_some());
         assert!(yaml.get("rules").and_then(serde_yaml::Value::as_sequence).is_some());
     }

@@ -34,6 +34,7 @@ pub struct AppState {
     pub sessions: Arc<RwLock<std::collections::HashMap<String, SessionInfo>>>, // token -> SessionInfo
     pub fetcher: Arc<crate::engine::SubscriptionFetcher>,
     pub rate_limiter: crate::security::RateLimiter,
+    pub subscription_refresh_status: Arc<RwLock<std::collections::HashMap<String, serde_json::Value>>>,
 }
 
 #[derive(Deserialize)]

@@ -897,7 +897,14 @@
                       </span>
                     </div>
 
-                    <!-- 启用/停用 高质感胶囊开关 -->
+                    <div v-if="subscriptionRefreshStatuses[sub.id]" class="text-[10px] text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
+                  <span>最近刷新：{{ subscriptionRefreshStatuses[sub.id].lastRefreshAt ? formatFullTime(subscriptionRefreshStatuses[sub.id].lastRefreshAt) : '暂无记录' }}</span>
+                  <span v-if="subscriptionRefreshStatuses[sub.id].nextRefreshAt">下次：{{ formatFullTime(subscriptionRefreshStatuses[sub.id].nextRefreshAt) }}</span>
+                  <span :class="subscriptionRefreshStatuses[sub.id].status === 'success' ? 'text-emerald-400' : subscriptionRefreshStatuses[sub.id].status === 'stale' || subscriptionRefreshStatuses[sub.id].status === 'running' ? 'text-amber-400' : subscriptionRefreshStatuses[sub.id].status === 'scheduled' ? 'text-slate-500' : 'text-rose-400'">
+                    {{ subscriptionRefreshStatuses[sub.id].status === 'success' ? '成功' : subscriptionRefreshStatuses[sub.id].status === 'stale' ? '使用缓存' : subscriptionRefreshStatuses[sub.id].status === 'running' ? '刷新中' : subscriptionRefreshStatuses[sub.id].status === 'scheduled' ? '等待自动刷新' : '失败' }}
+                  </span>
+                </div>
+                <!-- 启用/停用 高质感胶囊开关 -->
                     <div class="flex items-center gap-2 shrink-0">
                       <button 
                         type="button" 
@@ -1397,7 +1404,7 @@
                     <span>⚡ 按延迟优选排序</span>
                     <span class="text-[10px] bg-cyan-500/10 text-cyan-400 px-1.5 py-0.2 rounded border border-cyan-500/20">极速前置</span>
                   </div>
-                  <div class="text-xs text-slate-400 mt-1">生成订阅时按多次 TCP 测速的平滑均值排序，降低瞬时波动导致的节点换位；首次测速保留原始顺序</div>
+                  <div class="text-xs text-slate-400 mt-1">生成订阅时按多次 TCP 测速的平滑均值排序，降低瞬时波动导致的节点换位；策略组入口与真实节点可能同时展示，属于正常分组而非重复节点</div>
                 </div>
                 <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
                   <input type="checkbox" v-model="config.enableLatencySort" @change="markDirty" class="sr-only peer">
@@ -1411,7 +1418,7 @@
                     <span>🧹 去除重复节点</span>
                     <span class="text-[10px] bg-violet-500/10 text-violet-400 px-1.5 py-0.2 rounded border border-violet-500/20">可选</span>
                   </div>
-                  <div class="text-xs text-slate-400 mt-1">按协议与完整节点参数识别重复项，保留订阅列表中首次出现的节点</div>
+                  <div class="text-xs text-slate-400 mt-1">新配置默认开启：按完整连接参数识别完全重复项，只保留一份节点；重复来源仍保留在各自优选组。协议或线路不同的同名节点只提示、不合并。</div>
                 </div>
                 <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
                   <input type="checkbox" v-model="config.deduplicateNodes" @change="markDirty" class="sr-only peer">
@@ -1454,7 +1461,7 @@
                       正在并发测速中...
                     </span>
                   </div>
-                  <div class="text-[11px] text-slate-500">并发测试节点服务器 TCP 建连；这是服务器可达性与建连耗时，不代表经过代理访问目标网站的完整 RTT</div>
+                  <div class="text-[11px] text-slate-500">当前为 TCP 端口连通性检测，仅说明服务器端口可建立连接；不验证代理认证、协议握手或代理转发是否可用，也不代表访问目标网站的延迟</div>
                 </div>
                 <button 
                   type="button" 
@@ -1467,7 +1474,7 @@
               </div>
 
               <div v-if="healthResults" class="text-[10px] text-slate-500 pt-2 border-t border-slate-800/80">
-                {{ healthResults.testMethod }} · 测试时间：{{ formatDate(healthResults.testedAt) }}
+                检测类型：TCP 端口连通性（非代理端到端可用性） · 测试时间：{{ formatFullTime(healthResults.testedAt) }}
               </div>
               <!-- 统计指示条 -->
               <div v-if="healthResults" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
@@ -6803,6 +6810,7 @@ function main(config, profileName) {
           enableGeoIpLookup: true,
           enableDeadNodeFilter: false,
           enableLatencySort: false,
+          deduplicateNodes: true,
           latencyTimeoutMs: 2000,
           customRenameRules: [],
           nameservers: ['223.5.5.5', '119.29.29.29'],
@@ -6826,6 +6834,19 @@ function main(config, profileName) {
         // 服务端连通性与延迟测速状态
         const healthTesting = ref(false);
         const healthResults = ref(null);
+        const subscriptionRefreshStatuses = ref({});
+
+        const loadSubscriptionRefreshStatuses = async () => {
+          if (!token.value) return;
+          try {
+            const res = await fetch('/api/subscriptions/refresh-status', {
+              method: 'POST',
+              headers: { 'Authorization': `Bearer ${token.value}` }
+            });
+            if (res.ok) subscriptionRefreshStatuses.value = (await res.json()).statuses || {};
+          } catch { /* 状态接口短暂不可用时保留上次结果 */ }
+        };
+        setInterval(loadSubscriptionRefreshStatuses, 60000);
 
         const runNodeHealthCheck = async () => {
           healthTesting.value = true;
@@ -7554,6 +7575,7 @@ function main(config, profileName) {
             const data = await res.json();
             if (res.ok) {
               config.value.subscriptions = data.subscriptions;
+              await loadSubscriptionRefreshStatuses();
               if (data.failedCount > 0) {
                 showToast(`刷新完成：${data.refreshedCount} 个成功，${data.failedCount} 个失败`, 'warning');
               } else {
@@ -7874,8 +7896,16 @@ function main(config, profileName) {
             }
             if (!silent) {
               const summary = validation.summary || {};
+              const audit = validation.duplicateAudit || {};
+              const duplicateLines = (audit.examples || []).slice(0, 5).map(item => {
+                const label = item.category === 'exact' ? '完全重复' : item.category === 'same-name' ? '同名不同配置' : '同服务器不同协议';
+                return `- ${label}：${item.name}（${item.firstSource} → ${item.duplicateSource}，${item.firstProtocol} → ${item.protocol}，${item.server}:${item.port}）`;
+              });
+              const duplicateText = (audit.exactDuplicateCount || audit.sameNameDifferentConfigCount || audit.sameEndpointDifferentProtocolCount)
+                ? `\n\n重复检查：完全重复 ${audit.exactDuplicateCount || 0} 组；同名不同配置 ${audit.sameNameDifferentConfigCount || 0} 组；同服务器不同协议 ${audit.sameEndpointDifferentProtocolCount || 0} 组。${duplicateLines.length ? `\n${duplicateLines.join('\n')}` : ''}${!config.value.deduplicateNodes && audit.exactDuplicateCount ? '\n当前未开启完全重复节点去重，可在设置中开启。' : ''}`
+                : '\n重复检查：未发现完全重复节点。';
               const warningText = (validation.warnings || []).length ? `\n\n提示：${validation.warnings.join('；')}` : '';
-              const accepted = confirm(`保存前配置预览\n启用订阅：${summary.enabledSubscriptions ?? 0}\n节点：${summary.nodes ?? 0}\n策略组：${summary.proxyGroups ?? 0}\n规则：${summary.rules ?? 0}${warningText}\n\n确认保存并发布吗？`);
+              const accepted = confirm(`保存前配置预览\n启用订阅：${summary.enabledSubscriptions ?? 0}\n节点：${summary.nodes ?? 0}\n策略组：${summary.proxyGroups ?? 0}\n规则：${summary.rules ?? 0}${duplicateText}${warningText}\n\n确认保存并发布吗？`);
               if (!accepted) return false;
             }
 
@@ -9482,6 +9512,7 @@ function main(config, profileName) {
           healthTesting,
           healthResults,
           runNodeHealthCheck,
+          subscriptionRefreshStatuses,
           systemBackingUp,
           exportSystemSnapshot,
           handleSystemSnapshotImport,

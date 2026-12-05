@@ -13,6 +13,29 @@ pub struct AggregatedResult {
     pub user_info: Option<String>,
     pub total_nodes: usize,
     pub proxies: Vec<ProxyNode>,
+    pub duplicate_audit: DuplicateAudit,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateAudit {
+    pub exact_duplicate_count: usize,
+    pub same_name_different_config_count: usize,
+    pub same_endpoint_different_protocol_count: usize,
+    pub examples: Vec<DuplicateExample>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateExample {
+    pub category: &'static str,
+    pub name: String,
+    pub first_source: String,
+    pub duplicate_source: String,
+    pub first_protocol: String,
+    pub protocol: String,
+    pub server: String,
+    pub port: u16,
 }
 
 pub async fn aggregate_clash_yaml(
@@ -27,8 +50,12 @@ pub async fn aggregate_clash_yaml(
     let mut agg_total: u64 = 0;
     let mut min_expire: Option<u64> = None;
 
-    let mut seen_names: HashMap<String, usize> = HashMap::new();
-    let mut seen_node_fingerprints: HashSet<[u8; 32]> = HashSet::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut canonical_node_names: HashMap<[u8; 32], String> = HashMap::new();
+    let mut seen_fingerprints: HashMap<[u8; 32], (String, String, String)> = HashMap::new();
+    let mut seen_display_names: HashMap<String, ([u8; 32], String, String)> = HashMap::new();
+    let mut seen_endpoints: HashMap<(String, u16), (String, String, [u8; 32])> = HashMap::new();
+    let mut duplicate_audit = DuplicateAudit::default();
     let mut sub_info_nodes = Vec::new();
 
     let enabled_subs: Vec<_> = config.subscriptions.iter().filter(|s| s.enabled && !s.url.is_empty()).collect();
@@ -129,14 +156,21 @@ pub async fn aggregate_clash_yaml(
 
         if let Ok(res) = fetched_res {
             for mut node in res.nodes {
+                let fingerprint = proxy_fingerprint(&node);
+                if let Some((canonical_name, first_source, first_protocol)) = seen_fingerprints.get(&fingerprint) {
+                    record_duplicate_example(&mut duplicate_audit, "exact", canonical_name, first_source, first_protocol, &sub.name, &node);
+                    duplicate_audit.exact_duplicate_count += 1;
+                } else {
+                    seen_fingerprints.insert(fingerprint, (node.name.clone(), sub.name.clone(), node.node_type.clone()));
+                }
                 if config.deduplicate_nodes {
-                    let fingerprint = proxy_fingerprint(&node);
-                    if !seen_node_fingerprints.insert(fingerprint) {
+                    if let Some(canonical_name) = canonical_node_names.get(&fingerprint) {
+                        push_unique_group_node(&mut current_sub_nodes, canonical_name);
                         continue;
                     }
                 }
 
-                let mut formatted = format_node_name(
+                let formatted = format_node_name(
                     &node.name,
                     &node.server,
                     config.enable_auto_flags,
@@ -145,12 +179,41 @@ pub async fn aggregate_clash_yaml(
                     sub.default_region.as_deref(),
                 );
 
-                // Deduplicate names strictly
-                formatted = unique_node_name(formatted, &mut seen_names);
+                let duplicate_base_name = formatted.clone();
+                if let Some((first_fingerprint, first_source, first_protocol)) = seen_display_names.get(&duplicate_base_name) {
+                    if first_fingerprint != &fingerprint {
+                        duplicate_audit.same_name_different_config_count += 1;
+                        record_duplicate_example(&mut duplicate_audit, "same-name", &duplicate_base_name, first_source, first_protocol, &sub.name, &node);
+                    }
+                } else {
+                    seen_display_names.insert(duplicate_base_name.clone(), (fingerprint, sub.name.clone(), node.node_type.clone()));
+                }
+
+                let endpoint_key = (node.server.trim().to_lowercase(), node.port);
+                if let Some((first_protocol, first_source, first_fingerprint)) = seen_endpoints.get(&endpoint_key) {
+                    if !first_protocol.eq_ignore_ascii_case(&node.node_type) && first_fingerprint != &fingerprint {
+                        duplicate_audit.same_endpoint_different_protocol_count += 1;
+                        record_duplicate_example(&mut duplicate_audit, "same-endpoint-protocol", &duplicate_base_name, first_source, first_protocol, &sub.name, &node);
+                    }
+                } else {
+                    seen_endpoints.insert(endpoint_key, (node.node_type.clone(), sub.name.clone(), fingerprint));
+                }
+
+                let formatted = unique_node_name(
+                    formatted,
+                    &node.node_type,
+                    &sub.name,
+                    &node.server,
+                    node.port,
+                    &mut seen_names,
+                );
 
                 node.name = formatted.clone();
                 node.extra.remove("name");
-                current_sub_nodes.push(formatted);
+                push_unique_group_node(&mut current_sub_nodes, &formatted);
+                if config.deduplicate_nodes {
+                    canonical_node_names.insert(fingerprint, formatted);
+                }
                 all_proxies.push(node);
             }
         }
@@ -811,18 +874,75 @@ pub async fn aggregate_clash_yaml(
         user_info: userinfo_header,
         total_nodes: active_proxies.len(),
         proxies: active_proxies,
+        duplicate_audit,
     })
 }
 
-fn unique_node_name(base: String, seen: &mut HashMap<String, usize>) -> String {
-    let mut candidate = base.clone();
-    while seen.contains_key(&candidate) {
-        let suffix = seen.get_mut(&base).expect("base name already registered");
-        *suffix += 1;
-        candidate = format!("{} ({})", base, suffix);
+fn record_duplicate_example(
+    audit: &mut DuplicateAudit,
+    category: &'static str,
+    name: &str,
+    first_source: &str,
+    first_protocol: &str,
+    duplicate_source: &str,
+    node: &ProxyNode,
+) {
+    const MAX_EXAMPLES: usize = 12;
+    if audit.examples.len() < MAX_EXAMPLES {
+        audit.examples.push(DuplicateExample {
+            category,
+            name: name.to_owned(),
+            first_source: first_source.to_owned(),
+            duplicate_source: duplicate_source.to_owned(),
+            first_protocol: first_protocol.to_owned(),
+            protocol: node.node_type.clone(),
+            server: node.server.clone(),
+            port: node.port,
+        });
     }
-    seen.insert(candidate.clone(), 1);
-    candidate
+}
+
+fn unique_node_name(
+    base: String,
+    node_type: &str,
+    source_name: &str,
+    server: &str,
+    port: u16,
+    seen: &mut HashSet<String>,
+) -> String {
+    if seen.insert(base.clone()) {
+        return base;
+    }
+
+    let protocol_name = format!("{} · {}", base, node_type.to_uppercase());
+    if seen.insert(protocol_name.clone()) {
+        return protocol_name;
+    }
+
+    let source_name = format!("{} · {} · {}", base, node_type.to_uppercase(), source_name);
+    if seen.insert(source_name.clone()) {
+        return source_name;
+    }
+
+    let endpoint_name = format!("{} · {}:{}", base, server, port);
+    if seen.insert(endpoint_name.clone()) {
+        return endpoint_name;
+    }
+
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{} · {}:{} ({})", base, server, port, suffix);
+        if seen.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+fn push_unique_group_node(nodes: &mut Vec<String>, name: &str) {
+    if !nodes.iter().any(|existing| existing == name) {
+        nodes.push(name.to_owned());
+    }
 }
 
 #[allow(dead_code)]
@@ -1014,10 +1134,12 @@ mod tests {
 
     #[test]
     fn duplicate_names_receive_distinct_group_safe_names() {
-        let mut seen = HashMap::new();
-        assert_eq!(unique_node_name("Tokyo".into(), &mut seen), "Tokyo");
-        assert_eq!(unique_node_name("Tokyo".into(), &mut seen), "Tokyo (2)");
-        assert_eq!(unique_node_name("Tokyo".into(), &mut seen), "Tokyo (3)");
+        let mut seen = HashSet::new();
+        assert_eq!(unique_node_name("Tokyo".into(), "vless", "A", "a.example", 443, &mut seen), "Tokyo");
+        assert_eq!(unique_node_name("Tokyo".into(), "hy2", "A", "a.example", 443, &mut seen), "Tokyo · HY2");
+        assert_eq!(unique_node_name("Tokyo".into(), "vless", "B", "b.example", 443, &mut seen), "Tokyo · VLESS");
+        assert_eq!(unique_node_name("Tokyo".into(), "vless", "C", "b.example", 443, &mut seen), "Tokyo · VLESS · C");
+        assert_eq!(unique_node_name("Tokyo".into(), "vless", "C", "b.example", 443, &mut seen), "Tokyo · b.example:443");
     }
 
     #[test]
@@ -1068,6 +1190,58 @@ mod tests {
         assert!(!yaml.contains("cipher:"));
         assert!(!yaml.contains("alter_id:"));
         assert!(!yaml.contains("password:"));
+    }
+
+    #[tokio::test]
+    async fn exact_duplicates_are_kept_once_and_remain_in_each_subscription_group() {
+        use crate::models::SubscriptionItem;
+
+        let link_a = "vless://5935302c-3d1c-4063-9b90-8b66fbb6d71d@154.36.179.51:443?type=tcp&security=reality&pbk=JNB0fv4NYiJr4etyNEu7S7b_hGdhxbPJz2yo0ALhaTw&fp=chrome&sni=www.cloudflare.com&sid=ee1a1954#Node-A";
+        let link_b = link_a.replace("Node-A", "Node-B");
+        let mut config = UserConfig {
+            deduplicate_nodes: true,
+            enable_auto_flags: false,
+            enable_clean_ad_and_rate: false,
+            ..UserConfig::default()
+        };
+        config.subscriptions = [
+            ("source-a", "Source A", link_a.to_owned()),
+            ("source-b", "Source B", link_b),
+        ].into_iter().map(|(id, name, url)| SubscriptionItem {
+            id: id.into(),
+            name: name.into(),
+            url,
+            prefix: None,
+            default_region: None,
+            custom_expire: None,
+            enabled: true,
+            auto_refresh_interval: 60,
+            status: None,
+            error: None,
+            nodes_count: None,
+            source_type: None,
+            user_info: None,
+            updated_at: None,
+        }).collect();
+
+        let result = aggregate_clash_yaml(&config, &SubscriptionFetcher::new()).await.unwrap();
+        let yaml: serde_yaml::Value = serde_yaml::from_str(&result.yaml).unwrap();
+        let proxies = yaml["proxies"].as_sequence().unwrap();
+        let node_names: Vec<_> = proxies.iter()
+            .filter_map(|node| node["name"].as_str())
+            .filter(|name| !name.starts_with("📊") && !name.starts_with("📅") && !name.starts_with("⏰"))
+            .collect();
+        assert_eq!(node_names.len(), 1, "exact duplicate should only be emitted once");
+        assert_eq!(result.duplicate_audit.exact_duplicate_count, 1);
+        assert_eq!(result.duplicate_audit.examples[0].first_source, "Source A");
+        assert_eq!(result.duplicate_audit.examples[0].duplicate_source, "Source B");
+
+        let groups = yaml["proxy-groups"].as_sequence().unwrap();
+        for source_name in ["⚡ 优选 · Source A", "⚡ 优选 · Source B"] {
+            let group = groups.iter().find(|group| group["name"] == source_name).unwrap();
+            assert_eq!(group["proxies"].as_sequence().unwrap().len(), 1);
+            assert_eq!(group["proxies"][0].as_str(), node_names.first().copied());
+        }
     }
 
     #[tokio::test]

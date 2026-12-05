@@ -71,6 +71,18 @@ pub async fn get_versions_handler(
     // 1. Seed with known built-in versions
     let builtins = vec![
         serde_json::json!({
+            "version": "2.6.5",
+            "tag": "v2.6.5",
+            "name": "SubHub v2.6.5 · 订阅去重与状态可观测性",
+            "publishedAt": "2026-12-05T00:00:00.000Z",
+            "highlights": [
+                "🧹 配置保存预览重复节点并清理完全相同线路，同时保留各订阅组成员",
+                "🔄 订阅卡片展示最近刷新结果和下次自动刷新时间",
+                "🩺 明确区分 TCP 端口可达与代理端到端可用性"
+            ],
+            "changelogZh": "### 🚀 SubHub v2.6.5 发布\n- **重复节点整理**：配置预览提供重复审计，完全相同线路去重并保留订阅组成员；同名不同线路使用更清晰的名称标识。\n- **刷新状态可视化**：订阅卡片展示最近刷新结果与预计下次自动刷新时间，状态独立于用户配置保存，服务重启后重新建立。\n- **测速结果准确表达**：明确提示健康检测仅测试 TCP 端口连通性，不代表代理认证、协议握手或转发已成功。"
+        }),
+        serde_json::json!({
             "version": "2.6.4",
             "tag": "v2.6.4",
             "name": "SubHub v2.6.4 · 订阅自动刷新与稳定测速",
