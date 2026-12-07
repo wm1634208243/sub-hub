@@ -101,6 +101,210 @@
     [v-cloak] {
       display: none !important;
     }
+
+    /* SubHub visual refresh: calmer surfaces, clearer hierarchy, and consistent focus states. */
+    :root {
+      color-scheme: dark;
+      --app-bg: #080d18;
+      --surface-border: rgba(100, 116, 139, 0.24);
+      --accent-soft: rgba(56, 189, 248, 0.12);
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--app-bg);
+    }
+
+    body {
+      background:
+        radial-gradient(ellipse at 12% -12%, rgba(14, 116, 144, 0.18), transparent 38rem),
+        radial-gradient(ellipse at 95% 8%, rgba(30, 64, 175, 0.12), transparent 34rem),
+        var(--app-bg);
+      background-attachment: fixed;
+    }
+
+    header.app-header {
+      background: rgba(9, 15, 28, 0.88);
+      border-color: rgba(100, 116, 139, 0.2);
+      box-shadow: 0 10px 32px rgba(2, 6, 23, 0.18);
+    }
+
+    main.app-main {
+      padding-top: 1.75rem;
+      padding-bottom: 3rem;
+    }
+
+    #app .app-login-card {
+      background: linear-gradient(145deg, rgba(17, 27, 47, 0.98), rgba(10, 17, 31, 0.98));
+      border-color: rgba(100, 116, 139, 0.28);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.38), 0 1px 0 rgba(148, 163, 184, 0.06) inset;
+    }
+
+    #app .bg-slate-900.rounded-2xl:not(button),
+    #app .bg-slate-900.rounded-3xl:not(button),
+    #app [class*="bg-gradient-to-"].rounded-3xl:not(button) {
+      border-color: var(--surface-border);
+      box-shadow: 0 16px 40px rgba(2, 6, 23, 0.16), 0 1px 0 rgba(148, 163, 184, 0.035) inset;
+    }
+
+    #app input:not([type="checkbox"]):not([type="radio"]),
+    #app select,
+    #app textarea {
+      border-color: rgba(100, 116, 139, 0.34);
+      border-radius: 0.7rem;
+      transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+    }
+
+    #app input:not([type="checkbox"]):not([type="radio"]):focus,
+    #app select:focus,
+    #app textarea:focus {
+      border-color: rgba(56, 189, 248, 0.72);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+      outline: none;
+    }
+
+    #app button {
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #app button:focus-visible,
+    #app a:focus-visible {
+      outline: 2px solid rgba(56, 189, 248, 0.88);
+      outline-offset: 2px;
+    }
+
+    #app button:not(:disabled) {
+      transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+      transition-duration: 160ms;
+      transition-timing-function: ease;
+    }
+
+    #app button:not(:disabled):active {
+      transform: translateY(1px);
+    }
+
+    .app-desktop-nav {
+      background: rgba(2, 6, 23, 0.48);
+      border-color: rgba(100, 116, 139, 0.2);
+      padding: 0.3rem;
+      gap: 0.15rem;
+    }
+
+    .app-desktop-nav > button {
+      min-height: 2.25rem;
+      padding-inline: 0.8rem;
+      color: #a7b4c7;
+    }
+
+    .app-desktop-nav > button:hover {
+      background: rgba(51, 65, 85, 0.42);
+      color: #f1f5f9;
+    }
+
+    .app-desktop-nav > button[class*="font-bold"],
+    .app-desktop-nav > button[class*="font-semibold"] {
+      color: #d7f3ff;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      background: linear-gradient(135deg, rgba(8, 145, 178, 0.24), rgba(37, 99, 235, 0.18));
+      box-shadow: 0 5px 16px rgba(8, 145, 178, 0.1), 0 1px 0 rgba(186, 230, 253, 0.08) inset;
+    }
+
+    .app-mobile-nav {
+      min-height: 3.15rem;
+      background: rgba(8, 13, 24, 0.94);
+      border-color: rgba(100, 116, 139, 0.18);
+      padding-block: 0.45rem;
+      scroll-padding-inline: 0.75rem;
+    }
+
+    .app-mobile-nav > button {
+      min-height: 2.2rem;
+      padding-inline: 0.8rem;
+      border-color: transparent;
+    }
+
+    .app-mobile-nav > button[class*="font-bold"] {
+      color: #d7f3ff;
+      background: linear-gradient(135deg, rgba(8, 145, 178, 0.24), rgba(37, 99, 235, 0.18));
+      border-color: rgba(56, 189, 248, 0.32);
+      box-shadow: 0 4px 14px rgba(8, 145, 178, 0.1);
+    }
+
+    main.app-main h2,
+    main.app-main h3,
+    main.app-main h4 {
+      letter-spacing: -0.018em;
+      text-wrap: pretty;
+    }
+
+    main.app-main h2 {
+      line-height: 1.35;
+    }
+
+    main.app-main h3,
+    main.app-main h4 {
+      line-height: 1.4;
+    }
+
+    main.app-main .text-slate-500 {
+      color: #8795aa;
+    }
+
+    main.app-main .text-slate-400 {
+      color: #a7b4c7;
+    }
+
+    .app-subscription-link-card {
+      background: linear-gradient(150deg, rgba(2, 6, 23, 0.72), rgba(15, 23, 42, 0.54));
+      border-color: rgba(100, 116, 139, 0.24);
+      border-radius: 0.85rem;
+      transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+    }
+
+    .app-subscription-link-card:hover {
+      border-color: rgba(100, 116, 139, 0.42);
+      box-shadow: 0 8px 20px rgba(2, 6, 23, 0.18);
+    }
+
+    .custom-scrollbar {
+      scrollbar-color: #334155 transparent;
+      scrollbar-width: thin;
+    }
+
+    @media (max-width: 640px) {
+      main.app-main {
+        padding: 1rem 0.875rem 2rem;
+      }
+
+      .app-mobile-nav > button {
+        min-height: 2.3rem;
+        padding-inline: 0.75rem;
+      }
+
+      main.app-main > :not([hidden]) ~ :not([hidden]) {
+        margin-top: 1rem;
+      }
+
+      #app .bg-slate-900.rounded-2xl:not(button),
+      #app .bg-slate-900.rounded-3xl:not(button),
+      #app [class*="bg-gradient-to-"].rounded-3xl:not(button) {
+        border-radius: 1.15rem;
+      }
+
+      #app .app-login-card {
+        border-radius: 1.35rem;
+        padding: 1.35rem;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased selection:bg-cyan-500 selection:text-slate-950">
@@ -108,7 +312,7 @@
 
     <!-- 登录 / 注册界面 -->
     <div v-if="!isLoggedIn" class="flex-1 flex items-center justify-center p-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-3xl p-8 max-w-md w-full shadow-2xl relative overflow-hidden">
+      <div class="app-login-card bg-slate-900 border border-slate-800 rounded-3xl p-8 max-w-md w-full shadow-2xl relative overflow-hidden">
         <div class="absolute -top-24 -right-24 w-48 h-48 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div class="absolute -bottom-24 -left-24 w-48 h-48 bg-blue-600/10 rounded-full blur-3xl pointer-events-none"></div>
 
@@ -294,7 +498,7 @@
     <!-- 主管理控制台 -->
     <div v-else class="flex-1 flex flex-col">
       <!-- 顶部导航栏 -->
-      <header class="bg-slate-900/95 backdrop-blur border-b border-slate-800/80 sticky top-0 z-50">
+      <header class="app-header bg-slate-900/95 backdrop-blur border-b border-slate-800/80 sticky top-0 z-50">
         <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
           <!-- Logo & 品牌版本区 -->
           <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
@@ -327,7 +531,7 @@
           </div>
 
           <!-- 桌面端导航 Tabs (md 及以上显示在 Header) -->
-          <div class="hidden md:flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs overflow-x-auto custom-scrollbar shrink min-w-0">
+          <div class="app-desktop-nav hidden md:flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs overflow-x-auto custom-scrollbar shrink min-w-0">
             <button 
               @click="activeTab = 'subs'" 
               :class="activeTab === 'subs' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/30' : 'text-slate-400 hover:text-white'"
@@ -479,7 +683,7 @@
         </div>
 
         <!-- 移动端专属二级平滑水平滚动 Tab 导航条 (md:hidden) -->
-        <div class="md:hidden flex items-center bg-slate-950/90 border-t border-slate-800/80 px-2 py-1.5 overflow-x-auto no-scrollbar gap-1.5 scroll-smooth">
+        <div class="app-mobile-nav md:hidden flex items-center bg-slate-950/90 border-t border-slate-800/80 px-2 py-1.5 overflow-x-auto no-scrollbar gap-1.5 scroll-smooth">
           <button 
             @click="activeTab = 'subs'" 
             :class="activeTab === 'subs' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'"
@@ -536,7 +740,7 @@
       </header>
 
       <!-- 内容主体 -->
-      <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full space-y-6">
+      <main class="app-main max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full space-y-6">
 
         <!-- ========================================== -->
         <!-- Tab 0: 🛰️ 订阅聚合 & 3X-UI 流量看板 -->
@@ -607,7 +811,7 @@
               <!-- 各专用客户端格式栅格 -->
               <div v-show="showExtraSubFormats" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2.5">
                 <!-- 1. Clash / Mihomo YAML -->
-                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                <div class="app-subscription-link-card bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
                   <div class="min-w-0">
                     <div class="text-[10px] text-cyan-400 font-bold uppercase tracking-wide">🌟 Clash / Mihomo (YAML)</div>
                     <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ clashYamlUrl }}</div>
@@ -618,7 +822,7 @@
                 </div>
 
                 <!-- 2. Shadowrocket / V2Ray Base64 -->
-                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                <div class="app-subscription-link-card bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
                   <div class="min-w-0">
                     <div class="text-[10px] text-emerald-400 font-bold uppercase tracking-wide">🔗 小火箭 / V2Ray (Base64)</div>
                     <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ base64Url }}</div>
@@ -629,7 +833,7 @@
                 </div>
 
                 <!-- Shadowrocket 配置文件（带地区测速策略组） -->
-                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                <div class="app-subscription-link-card bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
                   <div class="min-w-0">
                     <div class="text-[10px] text-sky-400 font-bold uppercase tracking-wide">🚀 Shadowrocket 配置</div>
                     <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ shadowrocketConfigUrl }}</div>
@@ -640,7 +844,7 @@
                 </div>
 
                 <!-- 3. Sing-Box JSON -->
-                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                <div class="app-subscription-link-card bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
                   <div class="min-w-0">
                     <div class="text-[10px] text-amber-400 font-bold uppercase tracking-wide">📦 Sing-Box (JSON)</div>
                     <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ singBoxUrl }}</div>
@@ -651,7 +855,7 @@
                 </div>
 
                 <!-- 4. Surge Proxy List -->
-                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                <div class="app-subscription-link-card bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
                   <div class="min-w-0">
                     <div class="text-[10px] text-rose-400 font-bold uppercase tracking-wide">⚡ Surge (Proxy List)</div>
                     <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ surgeUrl }}</div>
