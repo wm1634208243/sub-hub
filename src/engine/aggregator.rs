@@ -320,6 +320,17 @@ pub async fn aggregate_clash_yaml(
         .iter()
         .filter_map(|p| p.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
         .collect();
+    // 手动选择只列出真实代理线路，过滤用于显示流量和到期信息的虚拟节点。
+    let manual_node_names: Vec<String> = all_proxies
+        .iter()
+        .filter(|proxy| {
+            proxy.server != "198.18.0.1"
+                && !proxy.name.starts_with("📊")
+                && !proxy.name.starts_with("📅")
+                && !proxy.name.starts_with("⏰")
+        })
+        .map(|proxy| proxy.name.clone())
+        .collect();
     let active_proxies: Vec<ProxyNode> = all_proxies.clone();
 
     let main_proxy_group = config.custom_proxy_group_name
@@ -408,23 +419,21 @@ pub async fn aggregate_clash_yaml(
     let mut sub_auto_groups: Vec<(String, Vec<String>)> = Vec::new();
     for (group_name, nodes) in &sub_group_map {
         if !nodes.is_empty() {
-            let auto_name = if group_name.starts_with("📦 订阅源 · ") {
-                group_name.replace("📦 订阅源 · ", "⚡ 优选 · ")
-            } else {
-                format!("⚡ 优选 · {}", group_name)
-            };
+            let source_name = group_name.strip_prefix("📦 订阅源 · ").unwrap_or(group_name);
+            let auto_name = format!("⚡ 优选 · {} · 自动切换", source_name);
             sub_auto_groups.push((auto_name, nodes.clone()));
         }
     }
 
     // 3.2 🚀 节点选择 (Master Selector - 置顶展示)
-    let manual_selector_name = "🎯 手动选择";
+    let manual_selector_name = "🎯 手动选择 · 固定线路";
+    let auto_selector_name = "⚡ 自动优选 · 自动切换";
     let mut master_selector_proxies = Vec::new();
-    master_selector_proxies.push("⚡ 自动优选".to_string());
+    master_selector_proxies.push(auto_selector_name.to_string());
     for (auto_name, _) in &sub_auto_groups {
         master_selector_proxies.push(auto_name.clone());
     }
-    if !all_node_names.is_empty() {
+    if !manual_node_names.is_empty() {
         master_selector_proxies.push(manual_selector_name.to_string());
     }
     master_selector_proxies.push("DIRECT".to_string());
@@ -439,7 +448,7 @@ pub async fn aggregate_clash_yaml(
 
     // 3.3 ⚡ 全局自动优选 (从主界面卡片隐藏，收纳于「🚀 节点选择」内)
     proxy_groups.push(serde_json::json!({
-        "name": "⚡ 自动优选",
+        "name": auto_selector_name,
         "type": "url-test",
         "hidden": true,
         "url": "http://cp.cloudflare.com/generate_204",
@@ -463,20 +472,19 @@ pub async fn aggregate_clash_yaml(
         }));
     }
 
-    // 单独收纳原始节点，避免与主选择器中的自动优选组在同一层重复展示。
-    if !all_node_names.is_empty() {
+    // 独立展示手动选线大类，同时保留它作为主选择器的可选模式。
+    if !manual_node_names.is_empty() {
         proxy_groups.push(serde_json::json!({
             "name": manual_selector_name,
             "type": "select",
-            "hidden": true,
-            "proxies": all_node_names
+            "proxies": manual_node_names
         }));
     }
 
     // 3.5 Scenario Groups Proxies List
     let mut scenario_proxies = Vec::new();
     scenario_proxies.push(main_proxy_group.to_string());
-    scenario_proxies.push("⚡ 自动优选".to_string());
+    scenario_proxies.push(auto_selector_name.to_string());
     for (auto_name, _) in &sub_auto_groups {
         scenario_proxies.push(auto_name.clone());
     }
@@ -487,7 +495,7 @@ pub async fn aggregate_clash_yaml(
     let mut direct_first_proxies = Vec::new();
     direct_first_proxies.push("DIRECT".to_string());
     direct_first_proxies.push(main_proxy_group.to_string());
-    direct_first_proxies.push("⚡ 自动优选".to_string());
+    direct_first_proxies.push(auto_selector_name.to_string());
     for (auto_name, _) in &sub_auto_groups {
         direct_first_proxies.push(auto_name.clone());
     }
@@ -1229,6 +1237,11 @@ mod tests {
             updated_at: None,
         }).collect();
 
+        config.subscriptions[0].user_info = Some(serde_json::json!({
+            "upload": 1_000_000_u64,
+            "download": 2_000_000_u64,
+            "total": 10_000_000_u64
+        }));
         let result = aggregate_clash_yaml(&config, &SubscriptionFetcher::new()).await.unwrap();
         let yaml: serde_yaml::Value = serde_yaml::from_str(&result.yaml).unwrap();
         let proxies = yaml["proxies"].as_sequence().unwrap();
@@ -1242,7 +1255,7 @@ mod tests {
         assert_eq!(result.duplicate_audit.examples[0].duplicate_source, "Source B");
 
         let groups = yaml["proxy-groups"].as_sequence().unwrap();
-        for source_name in ["⚡ 优选 · Source A", "⚡ 优选 · Source B"] {
+        for source_name in ["⚡ 优选 · Source A · 自动切换", "⚡ 优选 · Source B · 自动切换"] {
             let group = groups.iter().find(|group| group["name"] == source_name).unwrap();
             assert_eq!(group["proxies"].as_sequence().unwrap().len(), 1);
             assert_eq!(group["proxies"][0].as_str(), node_names.first().copied());
@@ -1250,9 +1263,12 @@ mod tests {
         let master = groups.iter().find(|group| group["name"] == "🚀 节点选择").unwrap();
         let master_candidates = master["proxies"].as_sequence().unwrap();
         assert!(!master_candidates.iter().any(|candidate| candidate.as_str() == node_names.first().copied()));
-        assert!(master_candidates.iter().any(|candidate| candidate == "🎯 手动选择"));
+        assert!(master_candidates.iter().any(|candidate| candidate == "🎯 手动选择 · 固定线路"));
 
-        let manual_selector = groups.iter().find(|group| group["name"] == "🎯 手动选择").unwrap();
+        let manual_selector = groups.iter().find(|group| group["name"] == "🎯 手动选择 · 固定线路").unwrap();
+        assert_eq!(manual_selector["type"].as_str(), Some("select"));
+        assert!(manual_selector.get("hidden").is_none(), "manual selection should be a standalone visible group");
+        assert_eq!(manual_selector["proxies"].as_sequence().unwrap().len(), 1, "system traffic-info proxies must not appear in manual selection");
         assert_eq!(manual_selector["proxies"][0].as_str(), node_names.first().copied());
 
         for group_name in ["🤖 AI 专线", "🎬 国际流媒体", "📲 Telegram", "🎮 游戏平台", "🍎 Apple / 微软"] {
@@ -1301,7 +1317,7 @@ mod tests {
 
         // Check YAML is valid and clean
         assert!(res.yaml.contains("🚀 节点选择"));
-        assert!(res.yaml.contains("⚡ 自动优选"));
+        assert!(res.yaml.contains("⚡ 自动优选 · 自动切换"));
 
         // If mihomo binary is available on system, execute live kernel syntax test
         if std::path::Path::new("/tmp/mihomo").exists() {
