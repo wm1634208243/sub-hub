@@ -1,5 +1,6 @@
 use crate::engine::fetcher::{proxy_fingerprint, SubscriptionFetcher};
 use crate::engine::renamer::{detect_node_primary_region, format_node_name, REGION_FLAGS};
+use crate::engine::ruleset::{allow_process_rules_for_platforms, build_rules, RuleBuildOptions};
 use crate::models::{ProxyNode, UserConfig};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
@@ -534,7 +535,9 @@ pub async fn aggregate_clash_yaml(
         proxy_groups.push(serde_json::json!({ "name": "📲 Telegram", "type": "select", "proxies": scenario_proxies }));
     }
     if config.enable_game_group {
-        proxy_groups.push(serde_json::json!({ "name": "🎮 游戏平台", "type": "select", "proxies": direct_first_proxies }));
+        // International storefronts default to the proxy. Steam download CDNs are
+        // carved out as DIRECT rules so updates do not use the proxy.
+        proxy_groups.push(serde_json::json!({ "name": "🎮 游戏平台", "type": "select", "proxies": scenario_proxies }));
     }
     if config.enable_apple_group {
         proxy_groups.push(serde_json::json!({ "name": "🍎 Apple / 微软", "type": "select", "proxies": direct_first_proxies }));
@@ -544,167 +547,13 @@ pub async fn aggregate_clash_yaml(
         proxy_groups.push(serde_json::json!({ "name": "🐟 漏网之鱼", "type": "select", "proxies": p_list }));
     }
 
-    // 4. Build Rules List
-    let mut rules: Vec<String> = Vec::new();
-    let no_resolve = if config.enable_no_resolve { ",no-resolve" } else { "" };
-
-    // High priority direct
-    for ip in &config.direct_ips {
-        if !ip.trim().is_empty() { rules.push(format!("IP-CIDR,{},DIRECT{}", ip.trim(), no_resolve)); }
-    }
-    for proc in &config.direct_processes {
-        if !proc.trim().is_empty() { rules.push(format!("PROCESS-NAME,{},DIRECT", proc.trim())); }
-    }
-    // High-priority domestic app desktop processes
-    for proc in &["Douyin", "抖音", "Douyin-Darwin", "NeteaseMusic", "QQMusic", "KugouMusic", "WeChat", "企业微信", "DingTalk", "Feishu", "bilibili"] {
-        rules.push(format!("PROCESS-NAME,{},DIRECT", proc));
-    }
-    for kw in &config.direct_keywords {
-        if !kw.trim().is_empty() { rules.push(format!("DOMAIN-KEYWORD,{},DIRECT", kw.trim())); }
-    }
-    // High-priority domestic keyword matches
-    for kw in &[
-        "douyin", "bytedance", "byteimg", "bytetos", "pstatp", "snssdk", "zijieapi", "iesdouyin",
-        "kuaishou", "bilibili", "bilivideo", "hdslb", "alipay", "alicdn", "taobao", "tencent",
-        "qqmusic", "netease", "123pan", "wps", "kingsoft", "todesk"
-    ] {
-        rules.push(format!("DOMAIN-KEYWORD,{},DIRECT", kw));
-    }
-    // SubHub server domain & LAN always DIRECT
-    rules.push("DOMAIN-SUFFIX,wmxhub.com,DIRECT".into());
-
-    for dom in &config.direct_domains {
-        if !dom.trim().is_empty() { rules.push(format!("DOMAIN-SUFFIX,{},DIRECT", dom.trim())); }
-    }
-
-    // Scenario rules (Dedicated application routes take precedence over generic proxy rules)
-    if config.enable_ai_group {
-        rules.push("GEOSITE,openai,🤖 AI 专线".into());
-        rules.push("GEOSITE,anthropic,🤖 AI 专线".into());
-        for d in &["openai.com", "chatgpt.com", "anthropic.com", "claude.ai", "oaistatic.com", "oaiusercontent.com", "gemini.google.com", "x.ai", "grok.com", "mistral.ai", "copilot.microsoft.com", "perplexity.ai"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},🤖 AI 专线", d));
-        }
-    }
-    if config.enable_media_group {
-        rules.push("GEOSITE,youtube,🎬 国际流媒体".into());
-        rules.push("GEOSITE,netflix,🎬 国际流媒体".into());
-        rules.push("GEOSITE,disney,🎬 国际流媒体".into());
-        rules.push("GEOSITE,spotify,🎬 国际流媒体".into());
-        for d in &["youtube.com", "googlevideo.com", "ytimg.com", "netflix.com", "nflxvideo.net", "disneyplus.com", "spotify.com", "hulu.com", "hbo.com", "max.com", "primevideo.com", "bilibili.tv", "bahamut.com.tw"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},🎬 国际流媒体", d));
-        }
-    }
-    if config.enable_telegram_group {
-        rules.push("GEOSITE,telegram,📲 Telegram".into());
-        for ip in &["91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.20.0/22", "91.108.56.0/22", "149.154.160.0/20", "149.154.164.0/22", "149.154.168.0/22", "149.154.172.0/22"] {
-            rules.push(format!("IP-CIDR,{},📲 Telegram{}", ip, no_resolve));
-        }
-        for d in &["t.me", "telegram.org", "telegram.me", "tdesktop.com", "telesco.pe"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},📲 Telegram", d));
-        }
-    }
-    if config.enable_game_group {
-        rules.push("GEOSITE,steam,🎮 游戏平台".into());
-        rules.push("GEOSITE,epicgames,🎮 游戏平台".into());
-        for d in &["steampowered.com", "steamcommunity.com", "steamgames.com", "epicgames.com", "ea.com", "origin.com", "playstation.com", "playstation.net", "xboxlive.com", "battle.net", "riotgames.com"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},🎮 游戏平台", d));
-        }
-    }
-    // 🐙 GitHub & Developer ecosystems (Placed strictly BEFORE GEOSITE,microsoft to avoid being hijacked into Apple/Microsoft group)
-    rules.push(format!("GEOSITE,github,{}", main_proxy_group));
-    for d in &[
-        "github.com", "githubusercontent.com", "githubassets.com", "git-lfs.github.com",
-        "github.io", "github.community", "github.blog", "ghcr.io",
-        "nodeseek.com", "linux.do", "v2ex.com", "hostloc.com", "gitlab.com"
-    ] {
-        rules.push(format!("DOMAIN-SUFFIX,{},{}", d, main_proxy_group));
-    }
-    rules.push(format!("DOMAIN-KEYWORD,github,{}", main_proxy_group));
-
-    if config.enable_apple_group {
-        rules.push("GEOSITE,apple,🍎 Apple / 微软".into());
-        rules.push("GEOSITE,microsoft,🍎 Apple / 微软".into());
-        for d in &["apple.com", "icloud.com", "itunes.com", "apple-cloudkit.com", "microsoft.com", "windowsupdate.com", "office.com", "live.com", "azure.com"] {
-            rules.push(format!("DOMAIN-SUFFIX,{},🍎 Apple / 微软", d));
-        }
-    }
-
-    // High priority user custom proxy rules
-    for ip in &config.proxy_ips {
-        if !ip.trim().is_empty() { rules.push(format!("IP-CIDR,{},{}{}", ip.trim(), main_proxy_group, no_resolve)); }
-    }
-    for proc in &config.proxy_processes {
-        if !proc.trim().is_empty() { rules.push(format!("PROCESS-NAME,{},{}", proc.trim(), main_proxy_group)); }
-    }
-    for kw in &config.proxy_keywords {
-        if !kw.trim().is_empty() { rules.push(format!("DOMAIN-KEYWORD,{},{}", kw.trim(), main_proxy_group)); }
-    }
-    for dom in &config.proxy_domains {
-        if !dom.trim().is_empty() { rules.push(format!("DOMAIN-SUFFIX,{},{}", dom.trim(), main_proxy_group)); }
-    }
-    // High-priority global tech forums & developer ecosystems
-    for d in &[
-        "google.com", "googleapis.com", "gstatic.com", "twitter.com",
-        "x.com", "twimg.com", "reddit.com", "redd.it", "medium.com", "discord.com", "discord.gg",
-        "notion.so", "huggingface.co", "docker.com", "docker.io", "t.me", "telegram.org",
-        "wikipedia.org", "stackoverflow.com", "cloudflare.com", "jsdelivr.net"
-    ] {
-        rules.push(format!("DOMAIN-SUFFIX,{},{}", d, main_proxy_group));
-    }
-
-    // 3.5 Domestic common domains directly to DIRECT (Zero-delay, zero-download, instantaneous startup)
-    if config.enable_geo_site_cn {
-        rules.push("GEOSITE,private,DIRECT".into());
-        rules.push("GEOSITE,cn,DIRECT".into());
-        for d in &[
-            "cn",
-            // ByteDance / Douyin full ecosystem
-            "douyin.com", "douyincdn.com", "douyinpic.com", "douyinstatic.com", "douyinvod.com", "iesdouyin.com",
-            "bytedance.com", "bytegoofy.com", "byteimg.com", "bytescm.com", "bytetos.com", "bytedns.net", "bytednsdoc.com",
-            "pstatp.com", "snssdk.com", "toutiao.com", "toutiaocdn.com", "toutiaopage.com", "zijieapi.com", "volces.com",
-            "volccdn.com", "amemv.com", "feiliao.com", "ixigua.com", "pangle.cn", "oceanengine.com", "ecombdapi.com", "ecombdimg.com",
-            // Kuaishou
-            "kuaishou.com", "yximgs.com", "ksapisvr.com", "gifshow.com",
-            // Tencent / WeChat
-            "qq.com", "weixin.qq.com", "tencent.com", "gtimg.com", "gtimg.cn", "qlogo.cn", "qpic.cn", "servicewechat.com", "tenpay.com",
-            // Alibaba / Taobao / Alipay
-            "aliyun.com", "aliyuncs.com", "taobao.com", "tmall.com", "alipay.com", "alipayobjects.com", "alicdn.com", "tbcdn.cn", "ele.me",
-            // JD
-            "jd.com", "jd.hk", "360buyimg.com", "jdpay.com",
-            // Bilibili
-            "bilibili.com", "bilivideo.com", "hdslb.com", "biliapi.net",
-            // NetEase
-            "163.com", "126.net", "netease.com", "ydstatic.com", "music.163.com", "music.126.net",
-            // Baidu
-            "baidu.com", "baidupcs.com", "bdimg.com", "bdstatic.com", "baidubce.com",
-            // Video / Streaming (Domestic)
-            "iqiyi.com", "iqiyipic.com", "qy.net", "youku.com", "ykimg.com", "mgtv.com", "hunantv.com", "cctv.com",
-            // Social / Content
-            "zhihu.com", "zhimg.com", "xiaohongshu.com", "xhscdn.com", "xhscdn.net", "weibo.com", "weibocdn.com", "sinaimg.cn", "sina.com.cn", "sohu.com",
-            // Life / Travel
-            "meituan.com", "meituan.net", "dianping.com", "dpfile.com", "amap.com", "autonavi.com", "ctrip.com", "qunar.com", "12306.cn",
-            // Productivity / Tools
-            "123pan.com", "123pan.cn", "wps.com", "wps.cn", "wpscdn.com", "kingsoft.com", "ksosoft.com", "todesk.com", "feishu.cn", "dingtalk.com",
-            // Hardware / Cloud
-            "mi.com", "xiaomi.com", "mifile.cn", "huawei.com", "dbankcdn.com", "honor.com", "oppo.com", "vivo.com",
-            // Tech Community
-            "gitee.com", "csdn.net", "juejin.cn", "segmentfault.com", "oschina.net"
-        ] {
-            rules.push(format!("DOMAIN-SUFFIX,{},DIRECT", d));
-        }
-    }
-
-    rules.push(format!("GEOIP,LAN,DIRECT{}", no_resolve));
-    if config.enable_geo_ip_cn {
-        rules.push(format!("GEOIP,CN,DIRECT{}", no_resolve));
-    }
-    rules.push(format!("GEOSITE,geolocation-!cn,{}", main_proxy_group));
-
-    // QUIC Reject to prevent video streaming / Douyin / Bilibili packet loss and stalls
-    rules.insert(0, "AND,((NETWORK,udp),(DST-PORT,443)),REJECT".into());
-
-    let final_group = if config.enable_final_group { "🐟 漏网之鱼" } else if config.fallback_rule == "DIRECT" { "DIRECT" } else { main_proxy_group };
-    rules.push(format!("MATCH,{}", final_group));
+    // 4. Compiled rule plan: GEOSITE tries instead of inline suffix dumps and
+    // overlapping Loyalsoldier text providers.
+    let compiled_rules = build_rules(config, &RuleBuildOptions {
+        allow_process_rules: allow_process_rules_for_platforms(&config.target_platforms),
+        proxy_policy: main_proxy_group.to_string(),
+    });
+    let rules = compiled_rules.all_rules();
 
     let mut clash_map = serde_json::Map::new();
     clash_map.insert("mixed-port".into(), serde_json::json!(7890));
@@ -885,6 +734,29 @@ pub async fn aggregate_clash_yaml(
                 p_arr.push(serde_json::json!("DIRECT"));
             }
         }
+    }
+
+    if let Some(geox) = &compiled_rules.geox_url {
+        clash_map.insert("geodata-mode".into(), serde_json::json!(true));
+        clash_map.insert("geox-url".into(), serde_json::json!({
+            "geoip": geox.geoip,
+            "geosite": geox.geosite,
+            "mmdb": geox.mmdb,
+        }));
+    }
+    if !compiled_rules.providers.is_empty() {
+        let mut providers = serde_json::Map::new();
+        for provider in &compiled_rules.providers {
+            providers.insert(provider.name.clone(), serde_json::json!({
+                "type": "http",
+                "behavior": provider.behavior,
+                "format": provider.format,
+                "url": provider.url,
+                "path": provider.path,
+                "interval": provider.interval,
+            }));
+        }
+        clash_map.insert("rule-providers".into(), serde_json::Value::Object(providers));
     }
 
     clash_map.insert("proxies".into(), serde_json::Value::Array(cleaned_proxies));
