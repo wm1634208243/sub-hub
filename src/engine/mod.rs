@@ -5,6 +5,7 @@ pub mod fetcher;
 pub mod format_converter;
 pub mod protocol_parser;
 pub mod renamer;
+pub mod ruleset;
 
 pub use aggregator::*;
 pub use compiler::*;

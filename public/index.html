@@ -2213,7 +2213,7 @@
                   <span>Loyalsoldier 规则库</span>
                   <span class="text-[10px] bg-emerald-500/10 text-emerald-400 px-1.5 py-0.2 rounded font-normal">极速 CDN</span>
                 </div>
-                <div class="text-xs text-slate-400 mt-0.5">GFW、代理、直连、广告完整规则库</div>
+                <div class="text-xs text-slate-400 mt-0.5">一份 Loyalsoldier 地理数据库，GEOSITE 直接匹配，不再下载 9 份文本规则</div>
               </div>
               <input type="checkbox" v-model="config.enableLoyalsoldier" @change="markDirty" class="w-5 h-5 accent-cyan-500 rounded cursor-pointer">
             </div>
@@ -2315,7 +2315,7 @@
                     <span>🎮 游戏平台</span>
                     <span class="text-[10px] bg-emerald-500/10 text-emerald-400 px-1.5 py-0.2 rounded font-normal">Steam / Epic</span>
                   </div>
-                  <div class="text-[10px] text-slate-400 mt-0.5">Steam, Epic, EA, Riot, PSN (默认直连)</div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">商店默认代理，Steam 下载 CDN 直连</div>
                 </div>
                 <input type="checkbox" v-model="config.enableGameGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
               </div>
@@ -2327,7 +2327,7 @@
                     <span>🍎 Apple / 微软</span>
                     <span class="text-[10px] bg-purple-500/10 text-purple-400 px-1.5 py-0.2 rounded font-normal">App Store / 更新</span>
                   </div>
-                  <div class="text-[10px] text-slate-400 mt-0.5">Apple, iCloud, Windows Update, GitHub</div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">Apple、iCloud、Windows Update、Office（GitHub 仍走代理）</div>
                 </div>
                 <input type="checkbox" v-model="config.enableAppleGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
               </div>
@@ -2339,7 +2339,7 @@
                     <span>🛑 广告拦截</span>
                     <span class="text-[10px] bg-amber-500/10 text-amber-400 px-1.5 py-0.2 rounded font-normal">REJECT 阻断</span>
                   </div>
-                  <div class="text-[10px] text-slate-400 mt-0.5">国内外常见广告与数据遥测</div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">GEOSITE category-ads-all，约 20 万条，不内联进配置</div>
                 </div>
                 <input type="checkbox" v-model="config.enableAdBlock" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
               </div>
@@ -6421,9 +6421,12 @@ function main(config, profileName) {
       const enableGeoSiteCn = /GEOSITE\s*,\s*cn\s*,\s*DIRECT/i.test(code);
       const enableGeoIpCn = /GEOIP\s*,\s*CN\s*,\s*DIRECT/i.test(code);
 
-      // 兜底策略：精准识别 MATCH 规则
+      // 兜底策略：优先读生成注释，再识别 MATCH。漏网之鱼组本身不代表 PROXY。
       let fallbackRule = 'DIRECT';
-      if (/MATCH\s*,\s*(\$\{targetProxyName\}|Proxy|PROXY|PROXIES|节点|🚀|选择)/i.test(code)) {
+      const fallbackComment = code.match(/fallbackRule:\s*(DIRECT|PROXY)/i);
+      if (fallbackComment) {
+        fallbackRule = fallbackComment[1].toUpperCase();
+      } else if (/MATCH\s*,\s*(\$\{targetProxyName\}|Proxy|PROXY|PROXIES|节点|🚀|选择)/i.test(code)) {
         fallbackRule = 'PROXY';
       } else if (/MATCH\s*,\s*DIRECT/i.test(code)) {
         fallbackRule = 'DIRECT';
@@ -6478,7 +6481,7 @@ function main(config, profileName) {
       const ruleRegex = /["'`]?(IP-CIDR|IP-CIDR6|PROCESS-NAME|DOMAIN-SUFFIX|DOMAIN-KEYWORD|DOMAIN|DOMAIN-REGEX)\s*,\s*([^,\s"'`]+)\s*,\s*([^,\s"'`]+)(?:\s*,\s*([^,\s"'`]+))?["'`]?/gi;
       
       let match;
-      let enableNoResolve = false;
+      let enableNoResolve = /enableNoResolve:\s*true/i.test(code);
       const proxyIps = new Set(), proxyProcesses = new Set(), proxyKeywords = new Set(), proxyDomains = new Set();
       const directIps = new Set(), directProcesses = new Set(), directKeywords = new Set(), directDomains = new Set();
 
@@ -6515,9 +6518,9 @@ function main(config, profileName) {
       const enableTelegramGroup = /📲 Telegram/i.test(code) || /telegram\.org/i.test(code) || /91\.108\.4\.0/i.test(code);
       const enableGameGroup = /🎮 游戏平台/i.test(code) || /steampowered\.com/i.test(code);
       const enableAppleGroup = /🍎 Apple/i.test(code) || /apple\.com/i.test(code);
-      const enableAdBlock = /🛑 广告拦截/i.test(code) || /REJECT/i.test(code);
+      const enableAdBlock = /🛑 广告拦截/i.test(code) || /category-ads-all/i.test(code) || /adservice\.google\.com/i.test(code);
       const enableFinalGroup = /🐟 漏网之鱼/i.test(code);
-      const enableLoyalsoldier = /Loyalsoldier/i.test(code) || /RULE-SET\s*,\s*proxy/i.test(code);
+      const enableLoyalsoldier = /Loyalsoldier:\s*on/i.test(code) || /RULE-SET\s*,\s*proxy/i.test(code);
 
       return {
         mode: 'gui',

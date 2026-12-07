@@ -67,21 +67,17 @@ pub fn build_clash_yaml_from_nodes(nodes: &[ProxyNode], enable_udp: bool, _templ
 
     let rules = serde_json::json!([
         "AND,((NETWORK,udp),(DST-PORT,443)),REJECT",
-        "DOMAIN-SUFFIX,openai.com,🤖 AI 专线",
-        "DOMAIN-SUFFIX,chatgpt.com,🤖 AI 专线",
-        "DOMAIN-SUFFIX,claude.ai,🤖 AI 专线",
-        "DOMAIN-SUFFIX,anthropic.com,🤖 AI 专线",
-        "DOMAIN-SUFFIX,gemini.google.com,🤖 AI 专线",
-        "DOMAIN-SUFFIX,youtube.com,🎬 国际流媒体",
-        "DOMAIN-SUFFIX,googlevideo.com,🎬 国际流媒体",
-        "DOMAIN-SUFFIX,netflix.com,🎬 国际流媒体",
-        "DOMAIN-SUFFIX,disneyplus.com,🎬 国际流媒体",
-        "DOMAIN-SUFFIX,spotify.com,🎬 国际流媒体",
+        "GEOSITE,category-ads-all,REJECT",
+        "GEOSITE,category-ai-!cn,🤖 AI 专线",
+        "GEOSITE,youtube,🎬 国际流媒体",
+        "GEOSITE,netflix,🎬 国际流媒体",
+        "GEOSITE,disney,🎬 国际流媒体",
+        "GEOSITE,spotify,🎬 国际流媒体",
         "GEOSITE,private,DIRECT",
         "GEOSITE,cn,DIRECT",
+        "GEOSITE,geolocation-!cn,🚀 节点选择",
         "GEOIP,LAN,DIRECT,no-resolve",
         "GEOIP,CN,DIRECT,no-resolve",
-        "GEOSITE,geolocation-!cn,🚀 节点选择",
         "MATCH,🐟 漏网之鱼"
     ]);
 
@@ -316,7 +312,85 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
         }
     }
 
+    if let Some(rules) = config.get("rules").and_then(serde_yaml::Value::as_sequence) {
+        let original: Vec<String> = rules.iter().filter_map(|rule| rule.as_str().map(str::to_string)).collect();
+        let rewritten: Vec<serde_yaml::Value> = rewrite_rules_for_shadowrocket(&original)
+            .into_iter()
+            .map(serde_yaml::Value::String)
+            .collect();
+        config["rules"] = serde_yaml::Value::Sequence(rewritten);
+    }
+
     serde_yaml::to_string(&config).map_err(|error| format!("Shadowrocket 配置序列化失败: {}", error))
+}
+
+const SHADOWROCKET_SURGE_BASE: &str = "https://testingcf.jsdelivr.net/gh/Loyalsoldier/surge-rules@release";
+
+/// Shadowrocket does not match GEOSITE. Keep classical rules, and turn the large
+/// compiled categories into remote RULE-SET files instead of inlining them.
+fn rewrite_rules_for_shadowrocket(rules: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |rule: String, out: &mut Vec<String>| {
+        if seen.insert(rule.clone()) {
+            out.push(rule);
+        }
+    };
+
+    for rule in rules {
+        if let Some(rest) = rule.strip_prefix("GEOSITE,") {
+            let mut parts = rest.split(',');
+            let code = parts.next().unwrap_or("");
+            let policy = parts.next().unwrap_or("DIRECT");
+            match code {
+                "category-ads-all" => {
+                    push(format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/reject.txt,REJECT"), &mut out);
+                }
+                "private" => {
+                    push(format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/private.txt,DIRECT"), &mut out);
+                }
+                "cn" => {
+                    push(format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/direct.txt,{policy}"), &mut out);
+                }
+                "geolocation-!cn" | "gfw" => {
+                    push(format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/proxy.txt,{policy}"), &mut out);
+                }
+                "tld-!cn" => {
+                    push(format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/tld-not-cn.txt,{policy}"), &mut out);
+                }
+                "category-ai-!cn" | "openai" | "anthropic" => {
+                    for domain in ["openai.com", "chatgpt.com", "anthropic.com", "claude.ai"] {
+                        push(format!("DOMAIN-SUFFIX,{domain},{policy}"), &mut out);
+                    }
+                }
+                "youtube" => push(format!("DOMAIN-SUFFIX,youtube.com,{policy}"), &mut out),
+                "netflix" => push(format!("DOMAIN-SUFFIX,netflix.com,{policy}"), &mut out),
+                "disney" => push(format!("DOMAIN-SUFFIX,disneyplus.com,{policy}"), &mut out),
+                "spotify" => push(format!("DOMAIN-SUFFIX,spotify.com,{policy}"), &mut out),
+                "hbo" => push(format!("DOMAIN-SUFFIX,hbo.com,{policy}"), &mut out),
+                "tiktok" => push(format!("DOMAIN-SUFFIX,tiktok.com,{policy}"), &mut out),
+                "telegram" => {
+                    push(format!("DOMAIN-SUFFIX,telegram.org,{policy}"), &mut out);
+                    push(format!("DOMAIN-SUFFIX,t.me,{policy}"), &mut out);
+                }
+                "github" => push(format!("DOMAIN-SUFFIX,github.com,{policy}"), &mut out),
+                "gitlab" => push(format!("DOMAIN-SUFFIX,gitlab.com,{policy}"), &mut out),
+                "steam" => push(format!("DOMAIN-SUFFIX,steampowered.com,{policy}"), &mut out),
+                "epicgames" => push(format!("DOMAIN-SUFFIX,epicgames.com,{policy}"), &mut out),
+                "apple" => {
+                    push(format!("DOMAIN-SUFFIX,apple.com,{policy}"), &mut out);
+                    push(format!("DOMAIN-SUFFIX,icloud.com,{policy}"), &mut out);
+                }
+                "microsoft" => push(format!("DOMAIN-SUFFIX,microsoft.com,{policy}"), &mut out),
+                _ => {}
+            }
+        } else if rule.starts_with("AND,") {
+            // Shadowrocket's Clash import does not implement this matcher.
+        } else {
+            push(rule.clone(), &mut out);
+        }
+    }
+    out
 }
 
 pub fn convert_to_base64(proxies: &[ProxyNode]) -> String {
@@ -842,6 +916,37 @@ rules: [MATCH, 🚀 节点选择]
         assert_eq!(config["proxies"].as_sequence().unwrap().len(), 1);
         assert!(result.contains("🇭🇰 香港 · 自动切换"));
         assert!(!result.contains("📊 流量信息"));
+    }
+
+    #[test]
+    fn shadowrocket_rewrites_geosite_into_remote_rule_sets() {
+        let yaml = r#"
+proxies: []
+proxy-groups: []
+rules:
+  - GEOSITE,category-ads-all,REJECT
+  - DOMAIN-SUFFIX,v2ex.com,DIRECT
+  - GEOSITE,cn,DIRECT
+  - GEOSITE,geolocation-!cn,🚀 节点选择
+  - GEOSITE,tld-!cn,🚀 节点选择
+  - GEOIP,CN,DIRECT,no-resolve
+  - AND,((NETWORK,udp),(DST-PORT,443)),REJECT
+  - MATCH,🐟 漏网之鱼
+"#;
+        let result = convert_to_shadowrocket_config(yaml).unwrap();
+        assert!(!result.contains("GEOSITE"));
+        assert!(!result.contains("AND,"));
+        assert!(result.contains("surge-rules@release/reject.txt"));
+        assert!(result.contains("surge-rules@release/direct.txt"));
+        assert!(result.contains("surge-rules@release/proxy.txt"));
+        assert!(result.contains("surge-rules@release/tld-not-cn.txt"));
+        assert!(result.contains("DOMAIN-SUFFIX,v2ex.com,DIRECT"));
+        assert!(result.contains("GEOIP,CN,DIRECT,no-resolve"));
+        assert!(result.contains("MATCH,🐟 漏网之鱼"));
+        let direct = result.find("direct.txt").unwrap();
+        let proxy = result.find("proxy.txt").unwrap();
+        let geoip = result.find("GEOIP,CN").unwrap();
+        assert!(direct < proxy && proxy < geoip);
     }
 
     #[test]
