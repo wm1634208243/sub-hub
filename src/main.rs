@@ -202,6 +202,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/sub", get(unified_sub_handler))
         .route("/api/subscription", get(unified_sub_handler))
         .route("/api/clash.yaml", get(unified_sub_handler))
+        .route("/api/shadowrocket.yaml", get(unified_sub_handler))
         .route("/api/sing-box.json", get(unified_sub_handler))
         .route("/api/singbox", get(unified_sub_handler))
         .route("/api/sb.json", get(unified_sub_handler))

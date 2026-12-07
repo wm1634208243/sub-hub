@@ -597,15 +597,15 @@
                 class="w-full py-1.5 px-3 bg-slate-950/60 hover:bg-slate-950 text-slate-400 hover:text-slate-200 border border-slate-800/80 rounded-xl text-xs flex items-center justify-between transition-colors cursor-pointer"
               >
                 <span class="flex items-center gap-1.5">
-                  <span>⚙️ 独立格式订阅直链 (Clash / Base64 / Sing-Box / Surge)</span>
+                  <span>⚙️ 独立格式订阅直链 (Clash / 小火箭配置 / Base64 / Sing-Box / Surge)</span>
                 </span>
                 <span class="text-[11px] font-mono text-cyan-400 flex items-center gap-1">
                   <span>{{ showExtraSubFormats ? '点击收起 ▴' : '点击展开 ▾' }}</span>
                 </span>
               </button>
 
-              <!-- 各专用客户端格式栅格 (4列) -->
-              <div v-show="showExtraSubFormats" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2.5">
+              <!-- 各专用客户端格式栅格 -->
+              <div v-show="showExtraSubFormats" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2.5">
                 <!-- 1. Clash / Mihomo YAML -->
                 <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
                   <div class="min-w-0">
@@ -625,6 +625,17 @@
                   </div>
                   <button @click="copyBase64Url" class="w-full py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/20 rounded-lg text-xs font-medium transition-colors cursor-pointer text-center">
                     复制 Base64 订阅
+                  </button>
+                </div>
+
+                <!-- Shadowrocket 配置文件（带地区测速策略组） -->
+                <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
+                  <div class="min-w-0">
+                    <div class="text-[10px] text-sky-400 font-bold uppercase tracking-wide">🚀 Shadowrocket 配置</div>
+                    <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ shadowrocketConfigUrl }}</div>
+                  </div>
+                  <button @click="copyShadowrocketConfigUrl" class="w-full py-1 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/20 rounded-lg text-xs font-medium transition-colors cursor-pointer text-center">
+                    复制小火箭配置
                   </button>
                 </div>
 
@@ -2984,34 +2995,34 @@
                 <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
                   <div class="flex items-center gap-2">
                     <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">1</span>
-                    <span class="text-xs font-bold text-white">复制 Base64 节点列表</span>
+                    <span class="text-xs font-bold text-white">导入地区优选配置</span>
                   </div>
-                  <p class="text-[11px] text-slate-400">点击下方按钮复制纯节点 Base64 订阅：</p>
+                  <p class="text-[11px] text-slate-400">使用独立配置订阅，可显示香港、日本等地区自动测速组：</p>
                   <button 
-                    @click="copyBase64Url" 
-                    class="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                    @click="copyShadowrocketConfigUrl"
+                    class="w-full py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
                   >
-                    复制 Base64 订阅链接
+                    复制小火箭配置链接
                   </button>
                 </div>
 
                 <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
                   <div class="flex items-center gap-2">
                     <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">2</span>
-                    <span class="text-xs font-bold text-white">小火箭添加订阅</span>
+                    <span class="text-xs font-bold text-white">小火箭添加配置</span>
                   </div>
                   <p class="text-[11px] text-slate-400">
-                    打开 <strong>Shadowrocket</strong>，点击首页右上角 <strong>「+」</strong> 号 -> 类型选择 <strong>「Subscribe」</strong> -> 在 URL 栏粘贴链接并保存。
+                    打开 <strong>Shadowrocket</strong> 的「配置」页，点击右上角「+」，添加远程配置链接并下载/使用配置；不要添加到普通「Subscribe」节点列表。
                   </p>
                 </div>
 
                 <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
                   <div class="flex items-center gap-2">
                     <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">3</span>
-                    <span class="text-xs font-bold text-white">下拉刷新并连接</span>
+                    <span class="text-xs font-bold text-white">选择地区优选组</span>
                   </div>
                   <p class="text-[11px] text-slate-400">
-                    在首页下拉刷新，即可查看到聚合清洗后的全部节点与流量看板；开启代理即可。
+                    选择「🚀 节点选择」或具体地区自动切换组；旧版 Base64 节点订阅仍可继续使用，但不包含策略组。
                   </p>
                 </div>
               </div>
@@ -7043,6 +7054,11 @@ function main(config, profileName) {
           return `${origin}/api/base64?token=${config.value.subscriptionToken}`;
         });
 
+        const shadowrocketConfigUrl = computed(() => {
+          const origin = publicOrigin.value;
+          return `${origin}/api/shadowrocket.yaml?token=${config.value.subscriptionToken}`;
+        });
+
         const singBoxUrl = computed(() => {
           const origin = publicOrigin.value;
           return `${origin}/api/sing-box.json?token=${config.value.subscriptionToken}`;
@@ -7246,6 +7262,10 @@ function main(config, profileName) {
 
         const copyBase64Url = () => {
           copyTextToClipboard(base64Url.value, '🔗 Base64 单节点订阅链接已复制 (小火箭 / V2Ray 通用)！');
+        };
+
+        const copyShadowrocketConfigUrl = () => {
+          copyTextToClipboard(shadowrocketConfigUrl.value, '🚀 小火箭地区优选配置链接已复制！');
         };
 
         const copySingBoxUrl = () => {
@@ -9409,6 +9429,7 @@ function main(config, profileName) {
           clashYamlUrl,
           smartSubUrl,
           base64Url,
+          shadowrocketConfigUrl,
           singBoxUrl,
           surgeUrl,
           isTokenExpired,
@@ -9499,6 +9520,7 @@ function main(config, profileName) {
           copyUrl,
           copyClashUrl,
           copyBase64Url,
+          copyShadowrocketConfigUrl,
           copySingBoxUrl,
           copySurgeUrl,
           copyCode,

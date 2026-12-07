@@ -1,4 +1,5 @@
 use crate::models::ProxyNode;
+use std::collections::HashSet;
 use base64::Engine;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use url::Url;
@@ -283,6 +284,39 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
 
         _ => None,
     }
+}
+
+pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String> {
+    let mut config: serde_yaml::Value = serde_yaml::from_str(clash_yaml)
+        .map_err(|error| format!("Shadowrocket 配置解析失败: {}", error))?;
+    let mut removed_names = HashSet::new();
+
+    if let Some(proxies) = config.get_mut("proxies").and_then(serde_yaml::Value::as_sequence_mut) {
+        proxies.retain(|proxy| {
+            let name = proxy.get("name").and_then(serde_yaml::Value::as_str).unwrap_or_default();
+            let server = proxy.get("server").and_then(serde_yaml::Value::as_str).unwrap_or_default();
+            let is_info_node = name.starts_with("📊")
+                || name.starts_with("📅")
+                || name.starts_with("⏰")
+                || server == "198.18.0.1";
+            if is_info_node {
+                removed_names.insert(name.to_string());
+            }
+            !is_info_node
+        });
+    }
+
+    if let Some(groups) = config.get_mut("proxy-groups").and_then(serde_yaml::Value::as_sequence_mut) {
+        for group in groups {
+            if let Some(candidates) = group.get_mut("proxies").and_then(serde_yaml::Value::as_sequence_mut) {
+                candidates.retain(|candidate| {
+                    candidate.as_str().map_or(true, |name| !removed_names.contains(name))
+                });
+            }
+        }
+    }
+
+    serde_yaml::to_string(&config).map_err(|error| format!("Shadowrocket 配置序列化失败: {}", error))
 }
 
 pub fn convert_to_base64(proxies: &[ProxyNode]) -> String {
@@ -780,6 +814,35 @@ pub fn detect_client_target(ua: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadowrocket_config_keeps_groups_and_filters_virtual_info_nodes() {
+        let yaml = r#"
+proxies:
+  - name: 🇭🇰 香港节点
+    type: ss
+    server: hk.example.com
+    port: 443
+  - name: 📊 流量信息
+    type: ss
+    server: 198.18.0.1
+    port: 80
+proxy-groups:
+  - name: 🚀 节点选择
+    type: select
+    proxies: [🇭🇰 香港 · 自动切换, 📊 流量信息]
+  - name: 🇭🇰 香港 · 自动切换
+    type: url-test
+    proxies: [🇭🇰 香港节点]
+rules: [MATCH, 🚀 节点选择]
+"#;
+
+        let result = convert_to_shadowrocket_config(yaml).unwrap();
+        let config: serde_yaml::Value = serde_yaml::from_str(&result).unwrap();
+        assert_eq!(config["proxies"].as_sequence().unwrap().len(), 1);
+        assert!(result.contains("🇭🇰 香港 · 自动切换"));
+        assert!(!result.contains("📊 流量信息"));
+    }
 
     #[test]
     fn test_format_converters_multi_platform() {

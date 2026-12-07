@@ -1,7 +1,7 @@
 use crate::api::auth_handlers::AppState;
 use crate::api::config_handlers::{load_user_config, record_access_log};
 use crate::engine::aggregator::aggregate_clash_yaml;
-use crate::engine::format_converter::{convert_to_base64, convert_to_singbox_json, convert_to_surge_list, detect_client_target};
+use crate::engine::format_converter::{convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json, convert_to_surge_list, detect_client_target};
 use axum::{
     extract::{Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -164,6 +164,8 @@ pub async fn unified_sub_handler(
             "singbox"
         } else if path.contains("surge") {
             "surge"
+        } else if path.contains("shadowrocket") {
+            "shadowrocket"
         } else if path.contains("base64") || path.contains("sub.txt") || path.contains("nodes.txt") {
             "base64"
         } else if path.contains("clash") {
@@ -204,6 +206,23 @@ pub async fn unified_sub_handler(
                         .body(axum::body::Body::from(list_str))
                         .unwrap()
                 }
+                "shadowrocket" => {
+                    match convert_to_shadowrocket_config(&agg.yaml) {
+                        Ok(config) => Response::builder()
+                            .status(StatusCode::OK)
+                            .header(header::CONTENT_TYPE, "text/yaml; charset=utf-8")
+                            .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-shadowrocket.yaml\"", username))
+                            .header("profile-update-interval", "24")
+                            .header("profile-title", format!("SubHub Shadowrocket ({})", username))
+                            .header("profile-web-page-url", "https://github.com/wm1634208243/sub-hub")
+                            .body(axum::body::Body::from(config))
+                            .unwrap(),
+                        Err(error) => {
+                            tracing::error!("Failed to generate Shadowrocket config: {}", error);
+                            (StatusCode::INTERNAL_SERVER_ERROR, "生成小火箭配置失败").into_response()
+                        }
+                    }
+                }
                 "base64" => {
                     let b64_str = convert_to_base64(&agg.proxies);
                     Response::builder()
@@ -242,6 +261,7 @@ pub async fn unified_sub_handler(
                 "singbox" => "📦 Sing-Box 原生 JSON",
                 "surge" => "⚡ Surge 策略列表",
                 "base64" => "🔗 Base64 单节点列表",
+                "shadowrocket" => "🚀 Shadowrocket 配置订阅",
                 _ => "🌟 Clash YAML 订阅",
             };
 
