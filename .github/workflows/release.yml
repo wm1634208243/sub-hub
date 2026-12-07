@@ -98,6 +98,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+
+      - name: Verify release notes exist
+        run: test -s ".github/release-notes/${GITHUB_REF_NAME}.md"
+
       - name: Download all platform binaries
         uses: actions/download-artifact@v4
         with:
@@ -108,6 +114,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
-          generate_release_notes: true
+          body_path: .github/release-notes/${{ github.ref_name }}.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -347,17 +347,16 @@ pub async fn aggregate_clash_yaml(
         }
     }
 
-    let mut region_groups: Vec<(String, String, Vec<String>)> = Vec::new(); // (autoName, fallbackName, nodeNames)
+    let mut region_auto_groups: Vec<(String, Vec<String>)> = Vec::new();
     for reg in REGION_FLAGS {
-        let matched: Vec<String> = all_node_names
+        let matched: Vec<String> = manual_node_names
             .iter()
-            .filter(|name| node_region_map.get(*name).map_or(false, |c| c == reg.code))
+            .filter(|name| node_region_map.get(*name).map_or(false, |code| code == reg.code))
             .cloned()
             .collect();
         if !matched.is_empty() {
-            let auto_name = format!("{} {}自动", reg.flag, reg.name);
-            let fallback_name = format!("{} {}故障转移", reg.flag, reg.name);
-            region_groups.push((auto_name, fallback_name, matched));
+            let auto_name = format!("{} {} · 自动切换", reg.flag, reg.name);
+            region_auto_groups.push((auto_name, matched));
         }
     }
 
@@ -433,6 +432,9 @@ pub async fn aggregate_clash_yaml(
     for (auto_name, _) in &sub_auto_groups {
         master_selector_proxies.push(auto_name.clone());
     }
+    for (auto_name, _) in &region_auto_groups {
+        master_selector_proxies.push(auto_name.clone());
+    }
     if !manual_node_names.is_empty() {
         master_selector_proxies.push(manual_selector_name.to_string());
     }
@@ -472,6 +474,19 @@ pub async fn aggregate_clash_yaml(
         }));
     }
 
+    // 按地区展示自动测速组，同时提供给主选择器和场景策略组使用。
+    for (auto_name, nodes) in &region_auto_groups {
+        proxy_groups.push(serde_json::json!({
+            "name": auto_name,
+            "type": "url-test",
+            "url": "http://cp.cloudflare.com/generate_204",
+            "interval": 300,
+            "tolerance": 50,
+            "lazy": true,
+            "proxies": nodes
+        }));
+    }
+
     // 独立展示手动选线大类，同时保留它作为主选择器的可选模式。
     if !manual_node_names.is_empty() {
         proxy_groups.push(serde_json::json!({
@@ -488,6 +503,9 @@ pub async fn aggregate_clash_yaml(
     for (auto_name, _) in &sub_auto_groups {
         scenario_proxies.push(auto_name.clone());
     }
+    for (auto_name, _) in &region_auto_groups {
+        scenario_proxies.push(auto_name.clone());
+    }
     scenario_proxies.push("DIRECT".to_string());
     scenario_proxies.retain(|s| !s.trim().is_empty());
     scenario_proxies.dedup();
@@ -497,6 +515,9 @@ pub async fn aggregate_clash_yaml(
     direct_first_proxies.push(main_proxy_group.to_string());
     direct_first_proxies.push(auto_selector_name.to_string());
     for (auto_name, _) in &sub_auto_groups {
+        direct_first_proxies.push(auto_name.clone());
+    }
+    for (auto_name, _) in &region_auto_groups {
         direct_first_proxies.push(auto_name.clone());
     }
     direct_first_proxies.retain(|s| !s.trim().is_empty());
@@ -1209,7 +1230,7 @@ mod tests {
     async fn exact_duplicates_are_kept_once_and_remain_in_each_subscription_group() {
         use crate::models::SubscriptionItem;
 
-        let link_a = "vless://5935302c-3d1c-4063-9b90-8b66fbb6d71d@154.36.179.51:443?type=tcp&security=reality&pbk=JNB0fv4NYiJr4etyNEu7S7b_hGdhxbPJz2yo0ALhaTw&fp=chrome&sni=www.cloudflare.com&sid=ee1a1954#Node-A";
+        let link_a = "vless://5935302c-3d1c-4063-9b90-8b66fbb6d71d@154.36.179.51:443?type=tcp&security=reality&pbk=JNB0fv4NYiJr4etyNEu7S7b_hGdhxbPJz2yo0ALhaTw&fp=chrome&sni=www.cloudflare.com&sid=ee1a1954#HK-Node-A";
         let link_b = link_a.replace("Node-A", "Node-B");
         let mut config = UserConfig {
             deduplicate_nodes: true,
@@ -1264,6 +1285,14 @@ mod tests {
         let master_candidates = master["proxies"].as_sequence().unwrap();
         assert!(!master_candidates.iter().any(|candidate| candidate.as_str() == node_names.first().copied()));
         assert!(master_candidates.iter().any(|candidate| candidate == "🎯 手动选择 · 固定线路"));
+        let region_group_name = "🇭🇰 香港 · 自动切换";
+        assert!(master_candidates.iter().any(|candidate| candidate == region_group_name));
+
+        let region_group = groups.iter().find(|group| group["name"] == region_group_name).unwrap();
+        assert_eq!(region_group["type"].as_str(), Some("url-test"));
+        assert!(region_group.get("hidden").is_none(), "region auto-selection should be a visible standalone group");
+        assert_eq!(region_group["proxies"].as_sequence().unwrap().len(), 1);
+        assert_eq!(region_group["proxies"][0].as_str(), node_names.first().copied());
 
         let manual_selector = groups.iter().find(|group| group["name"] == "🎯 手动选择 · 固定线路").unwrap();
         assert_eq!(manual_selector["type"].as_str(), Some("select"));
