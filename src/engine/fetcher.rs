@@ -166,9 +166,20 @@ impl SubscriptionFetcher {
     pub async fn clear_cache(&self, url: Option<&str>) {
         let mut map = self.cache.write().await;
         if let Some(u) = url {
-            map.remove(u);
+            map.remove(u.trim());
         } else {
             map.clear();
+        }
+    }
+
+    /// Drop cache entries for specific subscription URLs. Other users' sources stay cached.
+    pub async fn clear_cache_urls(&self, urls: &[&str]) {
+        let mut map = self.cache.write().await;
+        for url in urls {
+            let key = url.trim();
+            if !key.is_empty() {
+                map.remove(key);
+            }
         }
     }
 
@@ -507,6 +518,29 @@ mod tests {
         assert_eq!(fresh.nodes[0].name, "[other] cached-node");
         assert_eq!(stale.prefix, "new-prefix");
         assert_eq!(stale.refresh_error.as_deref(), Some("upstream failed"));
+    }
+
+    #[tokio::test]
+    async fn clear_cache_urls_keeps_other_subscription_sources() {
+        let fetcher = SubscriptionFetcher::new();
+        for url in ["https://a.example/sub", "https://b.example/sub"] {
+            fetcher.cache.write().await.insert(url.to_string(), CacheEntry {
+                result: FetchResult {
+                    url: url.into(),
+                    prefix: String::new(),
+                    nodes: Vec::new(),
+                    user_info: None,
+                    source_type: "test".into(),
+                    updated_at: String::new(),
+                    refresh_error: None,
+                },
+                cached_at: Instant::now(),
+            });
+        }
+        fetcher.clear_cache_urls(&["https://a.example/sub"]).await;
+        let map = fetcher.cache.read().await;
+        assert!(!map.contains_key("https://a.example/sub"));
+        assert!(map.contains_key("https://b.example/sub"));
     }
 
     #[tokio::test]

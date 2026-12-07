@@ -1,14 +1,16 @@
 use axum::{
     extract::Request,
-    http::{HeaderMap, HeaderValue},
+    http::{header, HeaderMap, HeaderValue, Method},
     middleware::Next,
     response::Response,
 };
 use lazy_static::lazy_static;
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 lazy_static! {
     // Pre-computed bcrypt hash of "dummy_timing_protection_secret_salt" to equalize execution time on invalid usernames
@@ -83,6 +85,45 @@ impl RateLimiter {
         None
     }
 
+    /// Count a request inside a window and lock the key once `max_attempts` is exceeded.
+    pub async fn hit(
+        &self,
+        key: &str,
+        max_attempts: u32,
+        window: Duration,
+        lock_duration: Duration,
+    ) -> Result<(), Duration> {
+        let mut map = self.entries.write().await;
+        let now = Instant::now();
+        let entry = map.entry(key.to_string()).or_insert(RateEntry {
+            attempts: 0,
+            window_start: now,
+            locked_until: None,
+        });
+
+        if let Some(locked_until) = entry.locked_until {
+            if now < locked_until {
+                return Err(locked_until - now);
+            }
+            entry.locked_until = None;
+            entry.attempts = 0;
+            entry.window_start = now;
+        }
+
+        if now.duration_since(entry.window_start) > window {
+            entry.attempts = 0;
+            entry.window_start = now;
+        }
+
+        entry.attempts += 1;
+        if entry.attempts > max_attempts {
+            entry.locked_until = Some(now + lock_duration);
+            entry.attempts = max_attempts;
+            return Err(lock_duration);
+        }
+        Ok(())
+    }
+
     /// Clear failed attempts upon successful authentication
     pub async fn record_success(&self, key: &str) {
         let mut map = self.entries.write().await;
@@ -124,13 +165,14 @@ pub fn validate_username(username: &str) -> Result<(), &'static str> {
     if uname.contains('/') || uname.contains('\\') || uname.contains("..") || uname.contains('\0') {
         return Err("用户名包含非法路径字符");
     }
-    if !uname.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '@' || c == '.') {
+    if !uname
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '@' || c == '.')
+    {
         return Err("用户名仅支持字母、数字、下划线与中划线");
     }
     Ok(())
 }
-
-use std::net::IpAddr;
 
 pub fn is_private_or_loopback_ip(ip: &IpAddr) -> bool {
     match ip {
@@ -165,7 +207,11 @@ pub fn is_private_or_loopback_ip(ip: &IpAddr) -> bool {
 
 pub fn is_ssrf_forbidden_host(host: &str) -> bool {
     let h = host.trim().to_lowercase();
-    if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h.ends_with(".internal") {
+    if h == "localhost"
+        || h.ends_with(".localhost")
+        || h.ends_with(".local")
+        || h.ends_with(".internal")
+    {
         return true;
     }
     // Remove brackets for IPv6
@@ -196,10 +242,15 @@ pub fn validate_subscription_url(url: &str) -> Result<(), &'static str> {
         }
         return Ok(());
     }
-    if u.starts_with("vless://") || u.starts_with("vmess://")
-        || u.starts_with("trojan://") || u.starts_with("ss://")
-        || u.starts_with("hysteria2://") || u.starts_with("hy2://")
-        || u.starts_with("tuic://") || u.starts_with("socks5://") {
+    if u.starts_with("vless://")
+        || u.starts_with("vmess://")
+        || u.starts_with("trojan://")
+        || u.starts_with("ss://")
+        || u.starts_with("hysteria2://")
+        || u.starts_with("hy2://")
+        || u.starts_with("tuic://")
+        || u.starts_with("socks5://")
+    {
         if u.len() > 65536 {
             return Err("订阅链接长度超出安全限制");
         }
@@ -215,26 +266,373 @@ pub fn validate_subscription_url(url: &str) -> Result<(), &'static str> {
     Err("请输入有效的 HTTP/HTTPS 订阅链接或单节点链接 (vless://, vmess://, trojan://, ss:// 等)")
 }
 
-// ── Client IP & UA Extractor ──────────────────────────────────────────────────
+// ── Client IP ─────────────────────────────────────────────────────────────────
+//
+// Proxy headers are ignored unless SUBHUB_TRUST_PROXY is enabled AND the TCP
+// peer belongs to SUBHUB_TRUSTED_PROXIES. The default is off, so a client
+// cannot bypass login or token rate limits by forging X-Forwarded-For.
 
-pub fn extract_client_ip(headers: &HeaderMap) -> String {
-    let candidates = [
-        "cf-connecting-ip",
-        "true-client-ip",
-        "x-real-ip",
-        "x-forwarded-for",
-    ];
+#[derive(Clone, Debug)]
+enum CidrKind {
+    V4 { network: u32, prefix: u8 },
+    V6 { network: u128, prefix: u8 },
+}
 
-    for name in &candidates {
-        if let Some(val) = headers.get(*name).and_then(|v| v.to_str().ok()) {
-            let first_ip = val.split(',').next().unwrap_or(val).trim();
-            if !first_ip.is_empty() && first_ip.len() <= 64 {
-                return first_ip.to_string();
+#[derive(Clone, Debug)]
+pub struct Cidr {
+    kind: CidrKind,
+}
+
+impl Cidr {
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        match (&self.kind, ip) {
+            (CidrKind::V4 { network, prefix }, IpAddr::V4(ipv4)) => {
+                let mask = ipv4_mask(*prefix);
+                (u32::from(ipv4) & mask) == *network
+            }
+            (CidrKind::V6 { network, prefix }, IpAddr::V6(ipv6)) => {
+                let mask = ipv6_mask(*prefix);
+                (u128::from(ipv6) & mask) == *network
+            }
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Display for Cidr {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind {
+            CidrKind::V4 { network, prefix } => {
+                write!(formatter, "{}/{}", Ipv4Addr::from(network), prefix)
+            }
+            CidrKind::V6 { network, prefix } => {
+                write!(formatter, "{}/{}", IpAddr::V6(network.into()), prefix)
             }
         }
     }
+}
 
-    "127.0.0.1".to_string()
+fn ipv4_mask(prefix: u8) -> u32 {
+    if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    }
+}
+
+fn ipv6_mask(prefix: u8) -> u128 {
+    if prefix == 0 {
+        0
+    } else {
+        u128::MAX << (128 - prefix)
+    }
+}
+
+pub fn parse_cidr(raw: &str) -> Option<Cidr> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let (addr_str, prefix) = match raw.split_once('/') {
+        Some((addr, prefix)) => {
+            let prefix = prefix.parse::<u8>().ok()?;
+            (addr, Some(prefix))
+        }
+        None => (raw, None),
+    };
+    match addr_str.parse::<IpAddr>().ok()? {
+        IpAddr::V4(ipv4) => {
+            let prefix = prefix.unwrap_or(32);
+            if prefix > 32 {
+                return None;
+            }
+            let mask = ipv4_mask(prefix);
+            Some(Cidr {
+                kind: CidrKind::V4 {
+                    network: u32::from(ipv4) & mask,
+                    prefix,
+                },
+            })
+        }
+        IpAddr::V6(ipv6) => {
+            let prefix = prefix.unwrap_or(128);
+            if prefix > 128 {
+                return None;
+            }
+            let mask = ipv6_mask(prefix);
+            Some(Cidr {
+                kind: CidrKind::V6 {
+                    network: u128::from(ipv6) & mask,
+                    prefix,
+                },
+            })
+        }
+    }
+}
+
+pub fn parse_trust_proxy_flag(value: Option<&str>) -> bool {
+    matches!(
+        value
+            .map(|item| item.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("1") | Some("true") | Some("yes") | Some("on")
+    )
+}
+
+pub fn parse_trusted_proxy_list(raw: &str) -> Vec<Cidr> {
+    raw.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .filter_map(parse_cidr)
+        .collect()
+}
+
+fn loopback_proxies() -> Vec<Cidr> {
+    vec![
+        parse_cidr("127.0.0.0/8").expect("loopback v4"),
+        parse_cidr("::1/128").expect("loopback v6"),
+    ]
+}
+
+#[derive(Clone, Debug)]
+pub struct ClientIpPolicy {
+    pub trust_proxy: bool,
+    pub trusted: Vec<Cidr>,
+}
+
+impl ClientIpPolicy {
+    pub fn deny_proxies() -> Self {
+        Self {
+            trust_proxy: false,
+            trusted: Vec::new(),
+        }
+    }
+
+    pub fn from_env() -> Self {
+        let trust_proxy =
+            parse_trust_proxy_flag(std::env::var("SUBHUB_TRUST_PROXY").ok().as_deref());
+        let trusted = if trust_proxy {
+            match std::env::var("SUBHUB_TRUSTED_PROXIES") {
+                Ok(raw) if !raw.trim().is_empty() => {
+                    let parsed = parse_trusted_proxy_list(&raw);
+                    if parsed.is_empty() {
+                        tracing::warn!("SUBHUB_TRUSTED_PROXIES 无法解析，回退为仅信任本机回环地址");
+                        loopback_proxies()
+                    } else {
+                        parsed
+                    }
+                }
+                _ => loopback_proxies(),
+            }
+        } else {
+            Vec::new()
+        };
+        Self {
+            trust_proxy,
+            trusted,
+        }
+    }
+
+    pub fn ip_is_trusted(&self, ip: IpAddr) -> bool {
+        self.trusted.iter().any(|cidr| cidr.contains(ip))
+    }
+
+    pub fn summary(&self) -> String {
+        if !self.trust_proxy {
+            return "off".to_string();
+        }
+        if self.trusted.is_empty() {
+            return "on (no trusted peers)".to_string();
+        }
+        self.trusted
+            .iter()
+            .map(|cidr| cidr.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+fn parse_ip_token(raw: &str) -> Option<IpAddr> {
+    let token = raw.trim().trim_matches('"').trim();
+    if token.is_empty() || token.len() > 128 {
+        return None;
+    }
+    if let Ok(ip) = token.parse::<IpAddr>() {
+        return Some(ip);
+    }
+    if let Ok(addr) = token.parse::<SocketAddr>() {
+        return Some(addr.ip());
+    }
+    token
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
+        .ok()
+}
+
+fn client_from_forwarded_for(value: &str, policy: &ClientIpPolicy) -> Option<IpAddr> {
+    let ips: Vec<IpAddr> = value.split(',').filter_map(parse_ip_token).collect();
+    for ip in ips.iter().rev() {
+        if !policy.ip_is_trusted(*ip) {
+            return Some(*ip);
+        }
+    }
+    None
+}
+
+fn single_header_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
+    for name in ["cf-connecting-ip", "true-client-ip", "x-real-ip"] {
+        if let Some(value) = headers.get(name).and_then(|header| header.to_str().ok()) {
+            let first = value.split(',').next().unwrap_or(value);
+            if let Some(ip) = parse_ip_token(first) {
+                return Some(ip);
+            }
+        }
+    }
+    None
+}
+
+/// Resolve the client address used for rate limits and audit logs.
+///
+/// `peer` is the TCP connection address. Forwarding headers are consulted only
+/// when the policy is enabled and that peer is inside a trusted proxy range.
+pub fn extract_client_ip(
+    peer: Option<IpAddr>,
+    headers: &HeaderMap,
+    policy: &ClientIpPolicy,
+) -> String {
+    let peer_is_trusted = peer.map(|ip| policy.ip_is_trusted(ip)).unwrap_or(false);
+    if policy.trust_proxy && peer_is_trusted {
+        if let Some(forwarded) = headers
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Some(ip) = client_from_forwarded_for(forwarded, policy) {
+                return ip.to_string();
+            }
+        } else if let Some(ip) = single_header_client_ip(headers) {
+            return ip.to_string();
+        }
+    }
+    match peer {
+        Some(ip) => ip.to_string(),
+        None => "unknown".to_string(),
+    }
+}
+
+pub fn parse_cors_origins(raw: Option<&str>) -> Vec<String> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    raw.split(',')
+        .filter_map(|item| normalize_http_origin(item.trim()))
+        .collect()
+}
+
+pub fn normalize_http_origin(raw: &str) -> Option<String> {
+    if raw.is_empty() {
+        return None;
+    }
+    let url = url::Url::parse(raw).ok()?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let host = url.host_str()?;
+    match url.port() {
+        Some(port) => Some(format!("{}://{}:{}", url.scheme(), host, port)),
+        None => Some(format!("{}://{}", url.scheme(), host)),
+    }
+}
+
+fn split_host_header(host_header: &str) -> Option<(&str, Option<u16>)> {
+    let host_header = host_header.trim();
+    if let Some(rest) = host_header.strip_prefix('[') {
+        let (name, port) = rest.split_once(']')?;
+        if name.is_empty() {
+            return None;
+        }
+        let port = match port.strip_prefix(':') {
+            Some(value) if !value.is_empty() => Some(value.parse().ok()?),
+            Some(_) => return None,
+            None if port.is_empty() => None,
+            None => return None,
+        };
+        return Some((name, port));
+    }
+    if let Some((name, port)) = host_header.rsplit_once(':') {
+        if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) && !name.contains(':') {
+            return Some((name, Some(port.parse().ok()?)));
+        }
+    }
+    if host_header.is_empty() {
+        None
+    } else {
+        Some((host_header, None))
+    }
+}
+
+pub fn origin_matches_request_host(origin: &str, host_header: &str) -> bool {
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return false;
+    }
+    let Some(origin_host) = url.host_str() else {
+        return false;
+    };
+    let Some((host_name, host_port)) = split_host_header(host_header) else {
+        return false;
+    };
+    if !host_name.eq_ignore_ascii_case(origin_host) {
+        return false;
+    }
+    let origin_port = url.port_or_known_default();
+    match (origin_port, host_port) {
+        (Some(left), Some(right)) => left == right,
+        (Some(port), None) => matches!(port, 80 | 443),
+        _ => false,
+    }
+}
+
+pub fn origin_is_allowed(
+    origin: &str,
+    host_header: Option<&str>,
+    extra_origins: &[String],
+) -> bool {
+    if origin.is_empty() || origin == "null" {
+        return false;
+    }
+    let Some(normalized) = normalize_http_origin(origin) else {
+        return false;
+    };
+    if extra_origins
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(&normalized))
+    {
+        return true;
+    }
+    host_header
+        .map(|host| origin_matches_request_host(origin, host))
+        .unwrap_or(false)
+}
+
+pub fn build_panel_cors(extra_origins: Vec<String>) -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(move |origin, parts| {
+            let host = parts
+                .headers
+                .get(header::HOST)
+                .and_then(|value| value.to_str().ok());
+            origin
+                .to_str()
+                .map(|value| origin_is_allowed(value, host, &extra_origins))
+                .unwrap_or(false)
+        }))
+        .allow_methods([Method::GET, Method::POST, Method::DELETE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
+        .max_age(Duration::from_secs(600))
 }
 
 // ── Security Headers Middleware ───────────────────────────────────────────────
@@ -247,10 +645,7 @@ pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
         "x-content-type-options",
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(
-        "x-frame-options",
-        HeaderValue::from_static("SAMEORIGIN"),
-    );
+    headers.insert("x-frame-options", HeaderValue::from_static("SAMEORIGIN"));
     headers.insert(
         "x-xss-protection",
         HeaderValue::from_static("1; mode=block"),
@@ -301,5 +696,140 @@ mod tests {
 
         assert!(validate_subscription_url("https://example.com/api/sub?token=123").is_ok());
     }
-}
 
+    fn headers_with(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(
+                axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        headers
+    }
+
+    #[test]
+    fn untrusted_peer_ignores_forwarded_headers() {
+        let policy = ClientIpPolicy::deny_proxies();
+        let headers = headers_with(&[
+            ("x-forwarded-for", "1.2.3.4"),
+            ("cf-connecting-ip", "8.8.8.8"),
+            ("x-real-ip", "9.9.9.9"),
+        ]);
+        let peer = "203.0.113.10".parse().unwrap();
+        assert_eq!(
+            extract_client_ip(Some(peer), &headers, &policy),
+            "203.0.113.10"
+        );
+        assert_eq!(extract_client_ip(None, &headers, &policy), "unknown");
+    }
+
+    #[test]
+    fn trusted_proxy_uses_rightmost_untrusted_forwarded_hop() {
+        let mut policy = ClientIpPolicy::deny_proxies();
+        policy.trust_proxy = true;
+        policy.trusted = parse_trusted_proxy_list("127.0.0.0/8, 10.0.0.0/8");
+        let headers = headers_with(&[("x-forwarded-for", "1.2.3.4, 203.0.113.8")]);
+        let peer = "127.0.0.1".parse().unwrap();
+        assert_eq!(
+            extract_client_ip(Some(peer), &headers, &policy),
+            "203.0.113.8"
+        );
+
+        let untrusted_peer = "198.51.100.4".parse().unwrap();
+        assert_eq!(
+            extract_client_ip(Some(untrusted_peer), &headers, &policy),
+            "198.51.100.4"
+        );
+    }
+
+    #[test]
+    fn trusted_proxy_without_forwarded_for_can_use_real_ip() {
+        let mut policy = ClientIpPolicy::deny_proxies();
+        policy.trust_proxy = true;
+        policy.trusted = parse_trusted_proxy_list("10.0.0.8");
+        let headers = headers_with(&[("x-real-ip", "203.0.113.50")]);
+        let peer = "10.0.0.8".parse().unwrap();
+        assert_eq!(
+            extract_client_ip(Some(peer), &headers, &policy),
+            "203.0.113.50"
+        );
+    }
+
+    #[test]
+    fn forwarded_for_present_does_not_fall_through_to_spoofable_single_headers() {
+        let mut policy = ClientIpPolicy::deny_proxies();
+        policy.trust_proxy = true;
+        policy.trusted = parse_trusted_proxy_list("127.0.0.1");
+        let headers = headers_with(&[
+            ("x-forwarded-for", "not-an-ip"),
+            ("cf-connecting-ip", "1.2.3.4"),
+        ]);
+        let peer = "127.0.0.1".parse().unwrap();
+        assert_eq!(
+            extract_client_ip(Some(peer), &headers, &policy),
+            "127.0.0.1"
+        );
+    }
+
+    #[test]
+    fn trust_proxy_flag_defaults_off() {
+        assert!(!parse_trust_proxy_flag(None));
+        assert!(!parse_trust_proxy_flag(Some("false")));
+        assert!(parse_trust_proxy_flag(Some("true")));
+        assert!(parse_trust_proxy_flag(Some("1")));
+    }
+
+    #[test]
+    fn cidr_matches_only_its_range() {
+        let cidr = parse_cidr("192.168.0.0/16").unwrap();
+        assert!(cidr.contains("192.168.1.20".parse().unwrap()));
+        assert!(!cidr.contains("10.0.0.1".parse().unwrap()));
+        assert!(parse_cidr("127.0.0.1")
+            .unwrap()
+            .contains("127.0.0.1".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_hit_locks_after_the_allowed_window() {
+        let limiter = RateLimiter::new();
+        for _ in 0..3 {
+            assert!(limiter
+                .hit(
+                    "convert",
+                    3,
+                    Duration::from_secs(60),
+                    Duration::from_secs(30)
+                )
+                .await
+                .is_ok());
+        }
+        assert!(limiter
+            .hit(
+                "convert",
+                3,
+                Duration::from_secs(60),
+                Duration::from_secs(30)
+            )
+            .await
+            .is_err());
+    }
+
+    #[test]
+    fn cors_allows_same_host_and_configured_origins_only() {
+        let extra = parse_cors_origins(Some("https://panel.example.com, javascript:alert(1)"));
+        assert_eq!(extra, vec!["https://panel.example.com".to_string()]);
+        assert!(origin_is_allowed("https://panel.example.com", None, &extra));
+        assert!(origin_is_allowed(
+            "http://203.0.113.5:3000",
+            Some("203.0.113.5:3000"),
+            &extra
+        ));
+        assert!(!origin_is_allowed(
+            "https://evil.example",
+            Some("203.0.113.5:3000"),
+            &extra
+        ));
+        assert!(!origin_is_allowed("null", Some("203.0.113.5:3000"), &extra));
+    }
+}

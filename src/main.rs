@@ -6,21 +6,24 @@ pub mod security;
 mod static_files;
 
 use api::auth_handlers::{
-    admin_get_system_settings_handler, admin_reset_user_config_handler, admin_save_system_settings_handler,
-    change_password_handler, create_user_handler, delete_user_handler, list_users_handler, login_handler,
-    logout_handler, me_handler, public_system_settings_handler, recover_password_change, register_handler, reset_password_handler,
-    user_role_handler, user_status_handler, AppState,
+    admin_get_system_settings_handler, admin_reset_user_config_handler,
+    admin_save_system_settings_handler, change_password_handler, create_user_handler,
+    delete_user_handler, list_users_handler, login_handler, logout_handler, me_handler,
+    public_system_settings_handler, recover_password_change, register_handler,
+    reset_password_handler, user_role_handler, user_status_handler, AppState,
 };
 use api::config_handlers::{
     admin_backup_export_handler, admin_backup_restore_handler, admin_batch_delete_backups_handler,
-    admin_clear_all_backups_handler, admin_create_backup_archive_handler, admin_delete_backup_archive_handler,
-    admin_download_backup_archive_handler, admin_get_backups_handler, admin_restore_backup_archive_handler,
+    admin_clear_all_backups_handler, admin_create_backup_archive_handler,
+    admin_delete_backup_archive_handler, admin_download_backup_archive_handler,
+    admin_get_backups_handler, admin_restore_backup_archive_handler,
     admin_save_backup_settings_handler, clear_access_logs_handler, compile_transient_handler,
-    get_access_logs_handler, get_config_handler, get_config_history_handler, inspect_nodes_handler, nodes_health_handler,
-    restore_config_history_handler, validate_config_handler,
-    preview_config_handler, preview_rename_handler, purge_config_handler, refresh_subscriptions_handler, subscription_refresh_status_handler, run_subscription_auto_refresh_scheduler,
-    regenerate_token_handler, save_config_handler, serve_rules_js_handler, set_token_expiry_handler,
-    test_subscription_handler,
+    get_access_logs_handler, get_config_handler, get_config_history_handler, inspect_nodes_handler,
+    nodes_health_handler, preview_config_handler, preview_rename_handler, purge_config_handler,
+    refresh_subscriptions_handler, regenerate_token_handler, restore_config_history_handler,
+    run_subscription_auto_refresh_scheduler, save_config_handler, serve_rules_js_handler,
+    set_token_expiry_handler, subscription_refresh_status_handler, test_subscription_handler,
+    validate_config_handler,
 };
 use api::convert_handlers::{universal_convert_handler, universal_convert_preview_handler};
 use api::sub_handlers::unified_sub_handler;
@@ -41,7 +44,6 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -105,11 +107,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if initial_users.is_empty() {
         let initial_password = std::env::var("SUBHUB_ADMIN_PASSWORD").unwrap_or_else(|_| {
             use rand::Rng;
-            let s: String = (0..12).map(|_| {
-                const CHARSET: &[u8] = b"abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-                let idx = rand::thread_rng().gen_range(0..CHARSET.len());
-                CHARSET[idx] as char
-            }).collect();
+            let s: String = (0..12)
+                .map(|_| {
+                    const CHARSET: &[u8] =
+                        b"abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+                    let idx = rand::thread_rng().gen_range(0..CHARSET.len());
+                    CHARSET[idx] as char
+                })
+                .collect();
             s
         });
 
@@ -133,6 +138,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = tokio::fs::write(&users_file, serde_json::to_string_pretty(&initial_users)?).await;
     }
 
+    let client_ip = security::ClientIpPolicy::from_env();
+    if client_ip.trust_proxy {
+        tracing::info!(
+            "客户端 IP 将信任代理头，可信代理网段: {}",
+            client_ip.summary()
+        );
+    } else {
+        tracing::info!("客户端 IP 使用 TCP 连接对端地址。设置 SUBHUB_TRUST_PROXY=1 与 SUBHUB_TRUSTED_PROXIES 后才读取代理头。");
+    }
+
     let rate_limiter = security::RateLimiter::new();
 
     // Spawn background task to periodically clean up expired rate limiter entries
@@ -152,13 +167,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         fetcher: Arc::new(SubscriptionFetcher::new()),
         rate_limiter,
         subscription_refresh_status: Arc::new(RwLock::new(HashMap::new())),
+        client_ip,
     };
     tokio::spawn(run_subscription_auto_refresh_scheduler(state.clone()));
 
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+    let settings = models::load_system_settings(&args.config_dir).await;
+    let mut cors_origins =
+        security::parse_cors_origins(std::env::var("SUBHUB_CORS_ORIGINS").ok().as_deref());
+    if let Some(origin) = security::normalize_http_origin(&settings.custom_domain) {
+        if !cors_origins
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case(&origin))
+        {
+            cors_origins.push(origin);
+        }
+    }
+    let cors = security::build_panel_cors(cors_origins);
 
     let app = Router::new()
         // Auth APIs
@@ -173,24 +197,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/change-password", post(change_password_handler))
         .route("/api/auth/change-password", post(change_password_handler))
         // Admin User Management APIs
-        .route("/api/admin/users", get(list_users_handler).post(create_user_handler))
+        .route(
+            "/api/admin/users",
+            get(list_users_handler).post(create_user_handler),
+        )
         .route("/api/admin/users/:username", delete(delete_user_handler))
-        .route("/api/admin/users/:username/status", post(user_status_handler))
+        .route(
+            "/api/admin/users/:username/status",
+            post(user_status_handler),
+        )
         .route("/api/admin/users/:username/role", post(user_role_handler))
-        .route("/api/admin/users/:username/reset-password", post(reset_password_handler))
-        .route("/api/admin/users/:username/reset-config", post(admin_reset_user_config_handler))
+        .route(
+            "/api/admin/users/:username/reset-password",
+            post(reset_password_handler),
+        )
+        .route(
+            "/api/admin/users/:username/reset-config",
+            post(admin_reset_user_config_handler),
+        )
         // Config & Token APIs
-        .route("/api/config", get(get_config_handler).post(save_config_handler))
+        .route(
+            "/api/config",
+            get(get_config_handler).post(save_config_handler),
+        )
         .route("/api/config/validate", post(validate_config_handler))
         .route("/api/config/history", get(get_config_history_handler))
-        .route("/api/config/history/restore", post(restore_config_history_handler))
+        .route(
+            "/api/config/history/restore",
+            post(restore_config_history_handler),
+        )
         .route("/api/config/purge", delete(purge_config_handler))
         .route("/api/regenerate-token", post(regenerate_token_handler))
         .route("/api/set-token-expiry", post(set_token_expiry_handler))
         // Subscription Management APIs
         .route("/api/subscriptions/:id/nodes", get(inspect_nodes_handler))
-        .route("/api/subscriptions/refresh", post(refresh_subscriptions_handler))
-        .route("/api/subscriptions/refresh-status", post(subscription_refresh_status_handler))
+        .route(
+            "/api/subscriptions/refresh",
+            post(refresh_subscriptions_handler),
+        )
+        .route(
+            "/api/subscriptions/refresh-status",
+            post(subscription_refresh_status_handler),
+        )
         .route("/api/subscriptions/test", post(test_subscription_handler))
         // Nodes Rename & Health APIs
         .route("/api/nodes/preview-rename", post(preview_rename_handler))
@@ -214,12 +262,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Universal Subscription Converter APIs
         .route("/api/convert", get(universal_convert_handler))
         .route("/api/subconverter", get(universal_convert_handler))
-        .route("/api/convert/preview", post(universal_convert_preview_handler))
+        .route(
+            "/api/convert/preview",
+            post(universal_convert_preview_handler),
+        )
         // JavaScript Override Script & Transient Compilation APIs
         .route("/api/rules.js", get(serve_rules_js_handler))
         .route("/api/js", get(serve_rules_js_handler))
         .route("/api/rules", get(serve_rules_js_handler))
-        .route("/api/public/compile-transient", post(compile_transient_handler))
+        .route(
+            "/api/public/compile-transient",
+            post(compile_transient_handler),
+        )
         .route("/api/preview", post(preview_config_handler))
         // System Settings & Versions & Backup APIs
         .route("/api/health", get(service_health_handler))
@@ -227,25 +281,66 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/system/versions", get(get_versions_handler))
         .route("/api/system/update", post(system_update_handler))
         .route("/api/admin/backup/export", get(admin_backup_export_handler))
-        .route("/api/admin/backup/restore", post(admin_backup_restore_handler))
+        .route(
+            "/api/admin/backup/restore",
+            post(admin_backup_restore_handler),
+        )
         .route("/api/admin/backups", get(admin_get_backups_handler))
-        .route("/api/admin/backup/settings", post(admin_save_backup_settings_handler))
-        .route("/api/admin/backup/create", post(admin_create_backup_archive_handler))
-        .route("/api/admin/backup/restore-file", post(admin_restore_backup_archive_handler))
-        .route("/api/admin/backups/batch-delete", post(admin_batch_delete_backups_handler))
-        .route("/api/admin/backups/clear-all", post(admin_clear_all_backups_handler))
-        .route("/api/admin/backups/:filename", delete(admin_delete_backup_archive_handler))
-        .route("/api/admin/backups/download/:filename", get(admin_download_backup_archive_handler))
-        .route("/api/admin/system/settings", get(admin_get_system_settings_handler).post(admin_save_system_settings_handler))
-        .route("/api/system/public-settings", get(public_system_settings_handler))
+        .route(
+            "/api/admin/backup/settings",
+            post(admin_save_backup_settings_handler),
+        )
+        .route(
+            "/api/admin/backup/create",
+            post(admin_create_backup_archive_handler),
+        )
+        .route(
+            "/api/admin/backup/restore-file",
+            post(admin_restore_backup_archive_handler),
+        )
+        .route(
+            "/api/admin/backups/batch-delete",
+            post(admin_batch_delete_backups_handler),
+        )
+        .route(
+            "/api/admin/backups/clear-all",
+            post(admin_clear_all_backups_handler),
+        )
+        .route(
+            "/api/admin/backups/:filename",
+            delete(admin_delete_backup_archive_handler),
+        )
+        .route(
+            "/api/admin/backups/download/:filename",
+            get(admin_download_backup_archive_handler),
+        )
+        .route(
+            "/api/admin/system/settings",
+            get(admin_get_system_settings_handler).post(admin_save_system_settings_handler),
+        )
+        .route(
+            "/api/system/public-settings",
+            get(public_system_settings_handler),
+        )
         .route("/api/admin/system/domain/test", post(domain_test_handler))
-        .route("/api/admin/system/ssl/custom-cert", post(ssl_provision_handler))
-        .route("/api/admin/system/ssl/generate-self-signed", post(ssl_provision_handler))
-        .route("/api/admin/system/ssl/provision", post(ssl_provision_handler))
+        .route(
+            "/api/admin/system/ssl/custom-cert",
+            post(ssl_provision_handler),
+        )
+        .route(
+            "/api/admin/system/ssl/generate-self-signed",
+            post(ssl_provision_handler),
+        )
+        .route(
+            "/api/admin/system/ssl/provision",
+            post(ssl_provision_handler),
+        )
         .route("/api/system/settings", get(get_system_settings_handler))
         // Static Files fallback
         .fallback(static_files::static_handler)
-        .layer(axum::middleware::from_fn(security::security_headers_middleware))
+        .layer(axum::middleware::from_fn(
+            security::security_headers_middleware,
+        ))
         .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
@@ -256,13 +351,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let addr = SocketAddr::from(([0, 0, 0, 0], args.port));
     println!("====================================================");
-    println!("🦀 SubHub v{} (Rust Native Engine) 已启动", env!("CARGO_PKG_VERSION"));
+    println!(
+        "🦀 SubHub v{} (Rust Native Engine) 已启动",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("🌐 Web 管理端: http://localhost:{}", args.port);
-    println!("👤 默认账号: admin / admin");
+    println!("👤 管理员用户名: admin（仅在首次启动且还没有用户时创建）");
+    println!("🔑 初始密码: 见上方首次启动日志中的随机密码，或环境变量 SUBHUB_ADMIN_PASSWORD");
+    println!("   已有用户数据时不会重置密码，请登录后立即修改。");
     println!("====================================================");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
 
     Ok(())
 }

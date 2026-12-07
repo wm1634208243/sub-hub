@@ -327,7 +327,7 @@
         </div>
 
         <!-- 登录 / 注册 切换选项卡 -->
-        <div class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
+        <div v-if="systemSettings.allowRegistration !== false" class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
           <button 
             type="button" 
             @click="switchAuthMode('login')" 
@@ -347,7 +347,7 @@
         </div>
 
         <!-- 登录表单 -->
-        <form v-if="authMode === 'login'" @submit.prevent="login" class="space-y-4">
+        <form v-if="authMode === 'login' || systemSettings.allowRegistration === false" @submit.prevent="login" class="space-y-4">
           <div>
             <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">用户名</label>
             <input 
@@ -391,7 +391,7 @@
         </form>
 
         <!-- 注册表单 -->
-        <form v-else @submit.prevent="register" class="space-y-4">
+        <form v-else-if="systemSettings.allowRegistration !== false" @submit.prevent="register" class="space-y-4">
           <div>
             <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置用户名</label>
             <input 
@@ -4518,6 +4518,13 @@
 
             <!-- 输入表单、DNS 探测与直链预览 (Full Width Main Stack) -->
             <div class="space-y-4">
+              <label class="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3">
+                <span class="text-xs text-slate-300">
+                  <span class="font-semibold text-white">允许公开注册</span>
+                  <span class="block text-[11px] text-slate-500 mt-0.5">关闭后，新用户不能自行注册。已有账号不受影响。</span>
+                </span>
+                <input type="checkbox" :checked="systemSettings.allowRegistration !== false" @change="saveAllowRegistration($event.target.checked)" class="h-4 w-4 accent-cyan-400 cursor-pointer" />
+              </label>
               <div class="space-y-1.5">
                 <label class="text-xs text-slate-300 font-semibold flex items-center justify-between">
                   <span>🌍 公开访问域名 (Public Domain / URL Origin)</span>
@@ -6947,6 +6954,7 @@ function main(config, profileName) {
         const systemSettings = ref({
           customDomain: '',
           enableHttpsRedirect: false,
+          allowRegistration: true,
           updatedAt: null
         });
         const domainInput = ref('');
@@ -7491,6 +7499,8 @@ function main(config, profileName) {
           const origin = publicOrigin.value || window.location.origin;
           const params = new URLSearchParams();
           params.set('url', converterForm.value.url.trim());
+          const subToken = config.value && config.value.subscriptionToken;
+          if (subToken && subToken !== 'local_offline_token') params.set('token', subToken);
           if (converterForm.value.target) params.set('target', converterForm.value.target);
           if (!converterForm.value.emoji) params.set('emoji', 'false');
           if (!converterForm.value.udp) params.set('udp', 'false');
@@ -8996,6 +9006,28 @@ function main(config, profileName) {
         };
 
         // 系统全局设置与自定义域名绑定方法
+        const saveAllowRegistration = async (allow) => {
+          try {
+            const res = await fetch('/api/admin/system/settings', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token.value}`
+              },
+              body: JSON.stringify({ allowRegistration: !!allow })
+            });
+            const data = await res.json();
+            if (res.ok && data.settings) {
+              systemSettings.value = data.settings;
+              showToast(allow ? '已允许公开注册' : '已关闭公开注册');
+            } else {
+              showToast(data.error || '保存注册开关失败', 'error');
+            }
+          } catch (e) {
+            showToast('网络错误，保存注册开关失败', 'error');
+          }
+        };
+
         const loadSystemSettings = async () => {
           try {
             const url = currentUser.value?.role === 'admin' ? '/api/admin/system/settings' : '/api/system/public-settings';
@@ -9004,6 +9036,9 @@ function main(config, profileName) {
             if (res.ok) {
               const data = await res.json();
               systemSettings.value = data;
+              if (data.allowRegistration === false) {
+                authMode.value = 'login';
+              }
               if (data.customDomain) {
                 domainInput.value = data.customDomain.replace(/^https?:\/\//i, '');
               }
@@ -9543,6 +9578,7 @@ function main(config, profileName) {
         });
 
         onMounted(async () => {
+          loadSystemSettings();
           // 1. 若本地为免登录访客模式，优先加载本地离线配置
           if (savedIsGuest) {
             await loadConfig();
@@ -9774,6 +9810,7 @@ function main(config, profileName) {
           saveSystemDomainSettings,
           clearSystemDomain,
           loadSystemSettings,
+          saveAllowRegistration,
           showSslModal,
           sslEngine,
           sslPort,

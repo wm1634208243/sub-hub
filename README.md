@@ -40,7 +40,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/wm1634208243/sub-hub/main/in
 > - `bash install.sh logs`：实时追踪运行日志
 
 > 🌐 **默认面板地址**：`http://你的服务器IP:3000`  
-> 👤 **初始管理员账号**：`admin` / **初始密码**：`admin` *(登录后请立即在后台修改)*
+> 👤 **管理员用户名**：`admin`（只在首次启动、且还没有任何用户时创建）  
+> 🔑 **初始密码**：首次启动日志里的随机密码，或启动前设置的环境变量 `SUBHUB_ADMIN_PASSWORD`。登录后请立即修改。程序不会使用固定的默认口令。  
+> 🛡️ **反向代理**：登录和 Token 限流默认使用 TCP 连接地址，并忽略 `X-Forwarded-For`、`CF-Connecting-IP`。面板前面有 Nginx、Caddy 或 Cloudflare 时，设置 `SUBHUB_TRUST_PROXY=1`，再用 `SUBHUB_TRUSTED_PROXIES` 写明代理网段（例如 `127.0.0.0/8`）。跨域来源默认只接受与当前 Host 相同的面板；拆分部署的前端用 `SUBHUB_CORS_ORIGINS` 追加。
 
 ---
 
