@@ -223,6 +223,11 @@ ExecStart=$BIN_PATH --port $PORT --config-dir $INSTALL_DIR/config
 Restart=always
 RestartSec=3
 LimitNOFILE=65535
+# 首次初始化前可指定管理员密码。留空时程序会生成随机密码并写入日志。
+# Environment=SUBHUB_ADMIN_PASSWORD=
+# 仅当反代位于下面的网段时才采信 X-Forwarded-For / CF-Connecting-IP。
+# Environment=SUBHUB_TRUST_PROXY=1
+# Environment=SUBHUB_TRUSTED_PROXIES=127.0.0.0/8,::1/128
 
 [Install]
 WantedBy=multi-user.target
@@ -246,8 +251,10 @@ EOF
     echo -e "${GREEN}🎉 SubHub 已成功部署并已开机自启！${NC}"
     echo -e "🚀 运行方式: ${BOLD}Rust 原生单文件进程${NC} (常驻内存仅 ~5MB，微秒级极速响应)"
     echo -e "🌐 Web 管理端: ${BOLD}http://${IP}:${PORT}${NC}"
-    echo -e "👤 默认初始账号: ${BOLD}admin${NC}"
-    echo -e "🔑 默认初始密码: ${BOLD}admin${NC} (请首次登录后立即修改)"
+    echo -e "👤 管理员用户名: ${BOLD}admin${NC}（仅首次初始化且还没有用户时创建）"
+    echo -e "🔑 初始密码: 首次启动时随机生成，写入服务日志，请立即登录后修改"
+    echo -e "   查看命令: ${BOLD}journalctl -u subhub -n 80 --no-pager | grep '随机强密码'${NC}"
+    echo -e "   也可在首次启动前设置环境变量 ${BOLD}SUBHUB_ADMIN_PASSWORD${NC}"
     echo -e "📁 配置与数据目录: ${INSTALL_DIR}/config"
     echo -e "⚙️ 服务管理命令: ${BOLD}systemctl {start|stop|restart|status} subhub${NC}"
     echo -e "${GREEN}================================================================${NC}"
@@ -283,6 +290,8 @@ ExecStart=$BIN_PATH --port 3000 --config-dir $INSTALL_DIR/config
 Restart=always
 RestartSec=3
 LimitNOFILE=65535
+# Environment=SUBHUB_TRUST_PROXY=1
+# Environment=SUBHUB_TRUSTED_PROXIES=127.0.0.0/8,::1/128
 
 [Install]
 WantedBy=multi-user.target
