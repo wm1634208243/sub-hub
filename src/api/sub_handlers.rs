@@ -3,10 +3,11 @@ use crate::api::config_handlers::{load_user_config, record_access_log};
 use crate::engine::aggregator::aggregate_clash_yaml;
 use crate::engine::format_converter::{convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json, convert_to_surge_list, detect_client_target};
 use axum::{
-    extract::{Query, State},
+    extract::{ConnectInfo, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
+use std::net::SocketAddr;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -19,12 +20,13 @@ pub struct SubQuery {
 
 pub async fn unified_sub_handler(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     uri: axum::http::Uri,
     headers: HeaderMap,
     Query(query): Query<SubQuery>,
 ) -> Response {
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let ip = crate::security::extract_client_ip(&headers);
+    let ip = crate::security::extract_client_ip(Some(addr.ip()), &headers, &state.client_ip);
     let ip_token_key = format!("sub_bad_token_ip:{}", ip);
 
     // 1. Anti Token Brute-Force Rate Limiter Check
@@ -176,7 +178,8 @@ pub async fn unified_sub_handler(
     });
 
     if query.force.unwrap_or(false) || query.refresh.unwrap_or(false) {
-        state.fetcher.clear_cache(None).await;
+        let urls: Vec<&str> = cfg.subscriptions.iter().map(|item| item.url.as_str()).collect();
+        state.fetcher.clear_cache_urls(&urls).await;
     }
 
     match aggregate_clash_yaml(&cfg, &state.fetcher).await {

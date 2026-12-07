@@ -3,12 +3,14 @@ use crate::engine::compiler::compile_config_to_js;
 use crate::engine::crypto::decrypt_user_config_bundle;
 use crate::engine::renamer::format_node_name;
 use crate::models::{User, UserConfig};
+use axum::extract::ConnectInfo;
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
     response::{Json, Response},
 };
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use std::path::Path as FilePath;
 use std::collections::{HashMap, HashSet};
 
@@ -119,6 +121,7 @@ pub async fn get_config_handler(
 
 pub async fn save_config_handler(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(mut payload): Json<UserConfig>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
@@ -139,13 +142,9 @@ pub async fn save_config_handler(
     save_user_config_to_disk(&state.config_dir, &uname, &payload).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let ip = headers.get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(',').next().unwrap_or(s).trim())
-        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()))
-        .unwrap_or("127.0.0.1");
+    let ip = crate::security::extract_client_ip(Some(addr.ip()), &headers, &state.client_ip);
 
-    record_access_log(&state.config_dir, &uname, ip, ua, "⚙️ 配置保存发布", 200, "保存并即刻热重载分流规则").await;
+    record_access_log(&state.config_dir, &uname, &ip, ua, "⚙️ 配置保存发布", 200, "保存并即刻热重载分流规则").await;
 
     // Clear fetcher cache for any modified sub URLs
     for sub in &payload.subscriptions {
@@ -208,7 +207,9 @@ pub async fn restore_config_history_handler(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
     save_user_config_to_disk(&state.config_dir, &uname, &restored).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
-    state.fetcher.clear_cache(None).await;
+    let mut urls: Vec<&str> = current.subscriptions.iter().map(|item| item.url.as_str()).collect();
+    urls.extend(restored.subscriptions.iter().map(|item| item.url.as_str()));
+    state.fetcher.clear_cache_urls(&urls).await;
     let mut updated_entries: Vec<serde_json::Value> = tokio::fs::read_to_string(&file)
         .await
         .ok()
@@ -352,6 +353,7 @@ pub async fn purge_config_handler(
 
 pub async fn regenerate_token_handler(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
@@ -365,13 +367,9 @@ pub async fn regenerate_token_handler(
     save_user_config_to_disk(&state.config_dir, &uname, &cfg).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
 
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let ip = headers.get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(',').next().unwrap_or(s).trim())
-        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()))
-        .unwrap_or("127.0.0.1");
+    let ip = crate::security::extract_client_ip(Some(addr.ip()), &headers, &state.client_ip);
 
-    record_access_log(&state.config_dir, &uname, ip, ua, "🔄 重置直链 Token", 200, "重新生成专属订阅 Token").await;
+    record_access_log(&state.config_dir, &uname, &ip, ua, "🔄 重置直链 Token", 200, "重新生成专属订阅 Token").await;
 
     Ok(Json(serde_json::json!({ "success": true, "token": new_token })))
 }

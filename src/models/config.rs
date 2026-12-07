@@ -30,8 +30,12 @@ pub struct SubscriptionItem {
     pub updated_at: Option<String>,
 }
 
-fn default_true() -> bool { true }
-fn default_60() -> u32 { 60 }
+fn default_true() -> bool {
+    true
+}
+fn default_60() -> u32 {
+    60
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomRenameRule {
@@ -160,9 +164,15 @@ pub struct SystemSettings {
     pub runtime: String,
 }
 
-fn default_server_port() -> u16 { 3000 }
-fn default_allow_registration() -> bool { true }
-fn default_runtime() -> String { "Rust (Tokio + Axum) High Performance Single Binary Engine".into() }
+fn default_server_port() -> u16 {
+    3000
+}
+fn default_allow_registration() -> bool {
+    true
+}
+fn default_runtime() -> String {
+    "Rust (Tokio + Axum) High Performance Single Binary Engine".into()
+}
 
 impl Default for SystemSettings {
     fn default() -> Self {
@@ -176,18 +186,171 @@ impl Default for SystemSettings {
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemSettingsPatch {
+    pub server_port: Option<u16>,
+    pub allow_registration: Option<bool>,
+    pub custom_domain: Option<String>,
+    pub enable_https_redirect: Option<bool>,
+    pub runtime: Option<String>,
+}
+
+pub fn registration_is_open(settings: &SystemSettings, existing_users: usize) -> bool {
+    settings.allow_registration || existing_users == 0
+}
+
+pub fn normalize_custom_domain(raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    if raw.len() > 253 || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("自定义域名格式无效".into());
+    }
+    let with_scheme = if raw.starts_with("http://") || raw.starts_with("https://") {
+        raw.to_string()
+    } else {
+        format!("https://{raw}")
+    };
+    let url = url::Url::parse(&with_scheme).map_err(|_| "自定义域名格式无效".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("自定义域名仅支持 http 或 https".into());
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("自定义域名不能包含账号、查询参数或片段".into());
+    }
+    if url.path() != "/" && !url.path().is_empty() {
+        return Err("自定义域名不能包含路径".into());
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| "自定义域名缺少主机名".to_string())?;
+    match url.port() {
+        Some(port) => Ok(format!("{}://{}:{}", url.scheme(), host, port)),
+        None => Ok(format!("{}://{}", url.scheme(), host)),
+    }
+}
+
+pub fn apply_system_settings_patch(
+    current: &mut SystemSettings,
+    patch: SystemSettingsPatch,
+) -> Result<(), String> {
+    if let Some(port) = patch.server_port {
+        if port == 0 {
+            return Err("服务端口必须在 1 到 65535 之间".into());
+        }
+        current.server_port = port;
+    }
+    if let Some(allow) = patch.allow_registration {
+        current.allow_registration = allow;
+    }
+    if let Some(domain) = patch.custom_domain {
+        current.custom_domain = normalize_custom_domain(&domain)?;
+    }
+    if let Some(enabled) = patch.enable_https_redirect {
+        current.enable_https_redirect = enabled;
+    }
+    if let Some(runtime) = patch.runtime {
+        let runtime = runtime.trim();
+        if runtime.is_empty() || runtime.len() > 120 || runtime.chars().any(|c| c.is_control()) {
+            return Err("运行时描述无效".into());
+        }
+        current.runtime = runtime.to_string();
+    }
+    Ok(())
+}
+
+pub async fn load_system_settings(config_dir: &str) -> SystemSettings {
+    let path = std::path::Path::new(config_dir).join("system_settings.json");
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => match serde_json::from_slice::<SystemSettings>(&bytes) {
+            Ok(settings) => settings,
+            Err(error) => {
+                tracing::warn!("系统设置文件无法解析，使用默认值: {}", error);
+                SystemSettings::default()
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => SystemSettings::default(),
+        Err(error) => {
+            tracing::warn!("读取系统设置失败，使用默认值: {}", error);
+            SystemSettings::default()
+        }
+    }
+}
+
+pub async fn save_system_settings(
+    config_dir: &str,
+    settings: &SystemSettings,
+) -> Result<(), String> {
+    let path = std::path::Path::new(config_dir).join("system_settings.json");
+    let bytes =
+        serde_json::to_vec_pretty(settings).map_err(|e| format!("序列化系统设置失败: {}", e))?;
+    atomic_write_settings(&path, &bytes)
+        .await
+        .map_err(|e| format!("写入系统设置失败: {}", e))
+}
+
+async fn atomic_write_settings(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "配置文件缺少父目录")
+    })?;
+    tokio::fs::create_dir_all(parent).await?;
+    let filename = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("system_settings.json");
+    let temp_path = parent.join(format!(".{}.{}.tmp", filename, rand::random::<u64>()));
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        options.mode(0o600);
+    }
+    let mut temp = options.open(&temp_path).await?;
+    let write_result = async {
+        temp.write_all(bytes).await?;
+        temp.sync_all().await?;
+        drop(temp);
+        tokio::fs::rename(&temp_path, path).await
+    }
+    .await;
+    if write_result.is_err() {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+    }
+    write_result
+}
+
 pub fn default_token() -> String {
     use rand::Rng;
     let bytes: [u8; 16] = rand::thread_rng().gen();
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
-fn default_gui() -> String { "gui".to_string() }
-fn default_direct() -> String { "DIRECT".to_string() }
-fn default_all() -> String { "all".to_string() }
-fn default_platforms() -> Vec<String> {
-    vec!["macos".into(), "windows".into(), "ios".into(), "android".into()]
+fn default_gui() -> String {
+    "gui".to_string()
 }
-fn default_2000() -> u32 { 2000 }
+fn default_direct() -> String {
+    "DIRECT".to_string()
+}
+fn default_all() -> String {
+    "all".to_string()
+}
+fn default_platforms() -> Vec<String> {
+    vec![
+        "macos".into(),
+        "windows".into(),
+        "ios".into(),
+        "android".into(),
+    ]
+}
+fn default_2000() -> u32 {
+    2000
+}
 fn default_regions() -> Vec<String> {
     vec!["HK".into(), "JP".into(), "SG".into(), "US".into()]
 }
@@ -195,7 +358,10 @@ fn default_nameservers() -> Vec<String> {
     vec!["223.5.5.5".into(), "119.29.29.29".into()]
 }
 fn default_fallback_dns() -> Vec<String> {
-    vec!["https://1.1.1.1/dns-query".into(), "https://8.8.8.8/dns-query".into()]
+    vec![
+        "https://1.1.1.1/dns-query".into(),
+        "https://8.8.8.8/dns-query".into(),
+    ]
 }
 
 impl Default for UserConfig {
@@ -250,5 +416,61 @@ impl Default for UserConfig {
             fake_ip_filter: vec![],
             custom_script: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn patch_keeps_unspecified_registration_flag() {
+        let mut settings = SystemSettings {
+            allow_registration: false,
+            server_port: 8080,
+            ..SystemSettings::default()
+        };
+        apply_system_settings_patch(
+            &mut settings,
+            SystemSettingsPatch {
+                custom_domain: Some("https://panel.example.com/".into()),
+                enable_https_redirect: Some(true),
+                ..SystemSettingsPatch::default()
+            },
+        )
+        .unwrap();
+        assert!(!settings.allow_registration);
+        assert_eq!(settings.server_port, 8080);
+        assert_eq!(settings.custom_domain, "https://panel.example.com");
+        assert!(settings.enable_https_redirect);
+        assert!(!registration_is_open(&settings, 2));
+        assert!(registration_is_open(&settings, 0));
+    }
+
+    #[test]
+    fn custom_domain_rejects_paths_and_non_http_schemes() {
+        assert!(normalize_custom_domain("javascript:alert(1)").is_err());
+        assert!(normalize_custom_domain("https://panel.example.com/admin").is_err());
+        assert_eq!(
+            normalize_custom_domain("panel.example.com:8443").unwrap(),
+            "https://panel.example.com:8443"
+        );
+        assert_eq!(normalize_custom_domain("").unwrap(), "");
+    }
+
+    #[tokio::test]
+    async fn settings_round_trip_uses_the_same_file() {
+        let dir = std::env::temp_dir().join(format!("subhub_settings_{}", rand::random::<u64>()));
+        let config_dir = dir.to_str().unwrap();
+        let settings = SystemSettings {
+            allow_registration: false,
+            custom_domain: "https://panel.example.com".into(),
+            ..SystemSettings::default()
+        };
+        save_system_settings(config_dir, &settings).await.unwrap();
+        let loaded = load_system_settings(config_dir).await;
+        assert!(!loaded.allow_registration);
+        assert_eq!(loaded.custom_domain, "https://panel.example.com");
+        let _ = tokio::fs::remove_dir_all(dir).await;
     }
 }
