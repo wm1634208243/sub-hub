@@ -418,13 +418,14 @@ pub async fn aggregate_clash_yaml(
     }
 
     // 3.2 🚀 节点选择 (Master Selector - 置顶展示)
+    let manual_selector_name = "🎯 手动选择";
     let mut master_selector_proxies = Vec::new();
     master_selector_proxies.push("⚡ 自动优选".to_string());
     for (auto_name, _) in &sub_auto_groups {
         master_selector_proxies.push(auto_name.clone());
     }
-    for name in &all_node_names {
-        master_selector_proxies.push(name.clone());
+    if !all_node_names.is_empty() {
+        master_selector_proxies.push(manual_selector_name.to_string());
     }
     master_selector_proxies.push("DIRECT".to_string());
     master_selector_proxies.retain(|s| !s.trim().is_empty());
@@ -462,15 +463,22 @@ pub async fn aggregate_clash_yaml(
         }));
     }
 
+    // 单独收纳原始节点，避免与主选择器中的自动优选组在同一层重复展示。
+    if !all_node_names.is_empty() {
+        proxy_groups.push(serde_json::json!({
+            "name": manual_selector_name,
+            "type": "select",
+            "hidden": true,
+            "proxies": all_node_names
+        }));
+    }
+
     // 3.5 Scenario Groups Proxies List
     let mut scenario_proxies = Vec::new();
     scenario_proxies.push(main_proxy_group.to_string());
     scenario_proxies.push("⚡ 自动优选".to_string());
     for (auto_name, _) in &sub_auto_groups {
         scenario_proxies.push(auto_name.clone());
-    }
-    for name in &all_node_names {
-        scenario_proxies.push(name.clone());
     }
     scenario_proxies.push("DIRECT".to_string());
     scenario_proxies.retain(|s| !s.trim().is_empty());
@@ -482,9 +490,6 @@ pub async fn aggregate_clash_yaml(
     direct_first_proxies.push("⚡ 自动优选".to_string());
     for (auto_name, _) in &sub_auto_groups {
         direct_first_proxies.push(auto_name.clone());
-    }
-    for name in &all_node_names {
-        direct_first_proxies.push(name.clone());
     }
     direct_first_proxies.retain(|s| !s.trim().is_empty());
     direct_first_proxies.dedup();
@@ -1241,6 +1246,19 @@ mod tests {
             let group = groups.iter().find(|group| group["name"] == source_name).unwrap();
             assert_eq!(group["proxies"].as_sequence().unwrap().len(), 1);
             assert_eq!(group["proxies"][0].as_str(), node_names.first().copied());
+        }
+        let master = groups.iter().find(|group| group["name"] == "🚀 节点选择").unwrap();
+        let master_candidates = master["proxies"].as_sequence().unwrap();
+        assert!(!master_candidates.iter().any(|candidate| candidate.as_str() == node_names.first().copied()));
+        assert!(master_candidates.iter().any(|candidate| candidate == "🎯 手动选择"));
+
+        let manual_selector = groups.iter().find(|group| group["name"] == "🎯 手动选择").unwrap();
+        assert_eq!(manual_selector["proxies"][0].as_str(), node_names.first().copied());
+
+        for group_name in ["🤖 AI 专线", "🎬 国际流媒体", "📲 Telegram", "🎮 游戏平台", "🍎 Apple / 微软"] {
+            if let Some(group) = groups.iter().find(|group| group["name"] == group_name) {
+                assert!(!group["proxies"].as_sequence().unwrap().iter().any(|candidate| candidate.as_str() == node_names.first().copied()));
+            }
         }
     }
 

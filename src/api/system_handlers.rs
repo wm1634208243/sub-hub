@@ -71,6 +71,18 @@ pub async fn get_versions_handler(
     // 1. Seed with known built-in versions
     let builtins = vec![
         serde_json::json!({
+            "version": "2.6.6",
+            "tag": "v2.6.6",
+            "name": "SubHub v2.6.6 · 节点选择列表去重",
+            "publishedAt": "2026-12-07T00:00:00.000Z",
+            "highlights": [
+                "🧹 顶层节点选择不再同时平铺自动优选组与其包含的单节点",
+                "🎯 新增手动选择子组，仍可进入并固定选择具体线路",
+                "📋 场景策略组避免重复平铺节点，保留自动优选和手动选择入口"
+            ],
+            "changelogZh": "### 🚀 SubHub v2.6.6 发布\n- **节点选择列表整理**：顶层节点选择不再同时平铺自动优选组及其包含的原始节点，减少客户端的重复观感。\n- **保留手动选线能力**：新增「🎯 手动选择」子组，进入后可直接选择具体节点；AI、流媒体等场景策略组也不再重复平铺所有线路。"
+        }),
+        serde_json::json!({
             "version": "2.6.5",
             "tag": "v2.6.5",
             "name": "SubHub v2.6.5 · 订阅去重与状态可观测性",
