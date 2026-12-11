@@ -2284,7 +2284,7 @@
             </div>
           </div>
 
-          <!-- 🎯 场景化专属分流策略组 (NEW!) -->
+          <!-- 🎯 场景化专属分流策略组 + 独立候选池 -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
             <div class="flex items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
               <div class="flex items-center gap-3.5">
@@ -2293,13 +2293,12 @@
                 </div>
                 <div>
                   <h3 class="text-sm font-bold text-white leading-normal">场景化专属分流策略组 (AI / 流媒体 / Telegram / 游戏等)</h3>
-                  <p class="text-xs text-slate-400 mt-0.5 leading-normal">为常用应用场景生成独立策略组，支持在客户端内对不同业务单独指定节点或自动优选</p>
+                  <p class="text-xs text-slate-400 mt-0.5 leading-normal">可按场景开启独立候选节点池（地区 / 关键词），把解锁线钉到 Netflix、低延迟钉到 TG</p>
                 </div>
               </div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              <!-- 1. AI 专线 -->
               <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
                 <div>
                   <div class="text-xs font-semibold text-white flex items-center gap-1.5">
@@ -2311,7 +2310,6 @@
                 <input type="checkbox" v-model="config.enableAiGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
               </div>
 
-              <!-- 2. 国际流媒体 -->
               <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
                 <div>
                   <div class="text-xs font-semibold text-white flex items-center gap-1.5">
@@ -2323,7 +2321,6 @@
                 <input type="checkbox" v-model="config.enableMediaGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
               </div>
 
-              <!-- 3. Telegram -->
               <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
                 <div>
                   <div class="text-xs font-semibold text-white flex items-center gap-1.5">
@@ -2335,7 +2332,6 @@
                 <input type="checkbox" v-model="config.enableTelegramGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
               </div>
 
-              <!-- 4. 游戏平台 -->
               <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
                 <div>
                   <div class="text-xs font-semibold text-white flex items-center gap-1.5">
@@ -2347,7 +2343,6 @@
                 <input type="checkbox" v-model="config.enableGameGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
               </div>
 
-              <!-- 5. Apple / 微软 -->
               <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
                 <div>
                   <div class="text-xs font-semibold text-white flex items-center gap-1.5">
@@ -2359,7 +2354,6 @@
                 <input type="checkbox" v-model="config.enableAppleGroup" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
               </div>
 
-              <!-- 6. 广告与隐私拦截 -->
               <div class="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
                 <div>
                   <div class="text-xs font-semibold text-white flex items-center gap-1.5">
@@ -2369,6 +2363,76 @@
                   <div class="text-[10px] text-slate-400 mt-0.5">GEOSITE category-ads-all，约 20 万条，不内联进配置</div>
                 </div>
                 <input type="checkbox" v-model="config.enableAdBlock" @change="markDirty" class="w-4 h-4 accent-cyan-500 rounded cursor-pointer">
+              </div>
+            </div>
+
+            <!-- 场景独立候选池 -->
+            <div class="pt-3 border-t border-slate-800/80 space-y-3">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-white">场景独立候选节点池</div>
+                  <p class="text-[11px] text-slate-500 mt-0.5">默认共用全局优选列表；开启后为该场景生成专属 url-test，并按地区/关键词筛节点</p>
+                </div>
+              </div>
+
+              <div class="space-y-3">
+                <div v-for="scene in scenarioPoolScenes" :key="scene.key"
+                  v-show="config[scene.enableKey]"
+                  class="bg-slate-950/80 rounded-xl border border-slate-800 p-3.5 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="text-xs font-semibold text-white flex items-center gap-2">
+                      <span>{{ scene.label }}</span>
+                      <span v-if="ensureScenarioPool(scene.poolKey).enabled" class="text-[10px] bg-violet-500/15 text-violet-300 border border-violet-500/25 px-1.5 py-0.5 rounded">独立池已启用</span>
+                    </div>
+                    <label class="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                      <input type="checkbox" class="w-3.5 h-3.5 accent-violet-500 rounded"
+                        :checked="ensureScenarioPool(scene.poolKey).enabled"
+                        @change="toggleScenarioPool(scene.poolKey, $event.target.checked)">
+                      使用独立候选池
+                    </label>
+                  </div>
+
+                  <div v-if="ensureScenarioPool(scene.poolKey).enabled" class="space-y-3">
+                    <div>
+                      <div class="flex items-center justify-between text-[11px] mb-1.5">
+                        <span class="text-slate-400">限定地区（可多选，留空不限）</span>
+                        <button type="button" class="text-violet-400 hover:text-violet-300 cursor-pointer" @click="setScenarioPoolRegions(scene.poolKey, ['HK','JP','SG','US'])">常用四国</button>
+                      </div>
+                      <div class="flex flex-wrap gap-1.5">
+                        <button
+                          v-for="reg in availableAutoTestRegions"
+                          :key="scene.key + '-' + reg.code"
+                          type="button"
+                          @click="toggleScenarioPoolRegion(scene.poolKey, reg.code)"
+                          :class="isScenarioPoolRegionSelected(scene.poolKey, reg.code) ? 'bg-violet-500/20 border-violet-500/40 text-violet-200' : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-300'"
+                          class="text-[11px] px-2.5 py-1 rounded-lg border transition-all cursor-pointer"
+                        >{{ reg.flag }} {{ reg.code }}</button>
+                      </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">包含关键词</label>
+                        <input
+                          :value="ensureScenarioPool(scene.poolKey).includeKeywords || ''"
+                          @input="updateScenarioPoolField(scene.poolKey, 'includeKeywords', $event.target.value)"
+                          type="text"
+                          :placeholder="scene.includePlaceholder"
+                          class="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-violet-500"
+                        />
+                      </div>
+                      <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">排除关键词</label>
+                        <input
+                          :value="ensureScenarioPool(scene.poolKey).excludeKeywords || ''"
+                          @input="updateScenarioPoolField(scene.poolKey, 'excludeKeywords', $event.target.value)"
+                          type="text"
+                          :placeholder="scene.excludePlaceholder"
+                          class="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-violet-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -2487,6 +2551,64 @@
                 @change="markDirty"
               />
             </div>
+          </div>
+
+          <!-- 规则命中预览 + 自定义 vs GEOSITE 冲突提示 -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
+            <div class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-800">
+              <div>
+                <h3 class="text-sm font-bold text-white">规则命中预览 / 冲突提示</h3>
+                <p class="text-xs text-slate-400 mt-0.5">输入域名、进程名或 IP，查看将命中的规则与策略组；自定义代理规则与场景 GEOSITE 冲突时给出提示</p>
+              </div>
+              <button type="button" @click="refreshRulePreview" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-xl border border-slate-700 cursor-pointer">
+                {{ rulePreviewLoading ? '分析中…' : '重新分析' }}
+              </button>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input
+                v-model="rulePreviewQuery"
+                @keydown.enter.prevent="refreshRulePreview"
+                type="text"
+                placeholder="例如 netflix.com / WeChat / 149.154.167.50"
+                class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-500"
+              />
+              <button type="button" @click="refreshRulePreview" class="text-xs bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 px-4 py-2 rounded-xl cursor-pointer shrink-0">
+                预览命中
+              </button>
+            </div>
+
+            <div v-if="rulePreviewHit" class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-2">
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="text-slate-400">输入类型</span>
+                <span class="font-mono text-slate-200">{{ rulePreviewHit.inputKind }}</span>
+                <span v-if="rulePreviewHit.approximate" class="text-[10px] bg-amber-500/10 text-amber-300 border border-amber-500/20 px-1.5 py-0.5 rounded">近似 GEOSITE</span>
+              </div>
+              <div class="text-xs">
+                <span class="text-slate-400">命中规则</span>
+                <div class="mt-1 font-mono text-[11px] text-cyan-300 break-all">{{ rulePreviewHit.matchedRule || '（无）' }}</div>
+              </div>
+              <div class="text-xs flex flex-wrap gap-3">
+                <div><span class="text-slate-400">策略</span> <span class="text-white font-medium">{{ rulePreviewHit.policy || '-' }}</span></div>
+                <div v-if="rulePreviewHit.ruleIndex != null"><span class="text-slate-400">序号</span> <span class="text-slate-200 font-mono">#{{ rulePreviewHit.ruleIndex }}</span></div>
+              </div>
+              <p v-if="rulePreviewHit.note" class="text-[11px] text-slate-500">{{ rulePreviewHit.note }}</p>
+            </div>
+
+            <div v-if="ruleConflictHints.length" class="space-y-2">
+              <div class="text-xs font-semibold text-white">自定义规则 vs GEOSITE / 场景组</div>
+              <div v-for="(hint, idx) in ruleConflictHints" :key="'conflict-' + idx"
+                class="rounded-xl border px-3 py-2.5 text-[11px] leading-relaxed"
+                :class="{
+                  'border-rose-500/30 bg-rose-500/5 text-rose-200': hint.severity === 'error',
+                  'border-amber-500/30 bg-amber-500/5 text-amber-100': hint.severity === 'warn',
+                  'border-slate-700 bg-slate-950/60 text-slate-300': hint.severity === 'info'
+                }">
+                <div class="font-medium">{{ hint.message }}</div>
+                <div class="mt-1 font-mono text-[10px] opacity-80 break-all">被抢先：{{ hint.shadowedBy }}</div>
+              </div>
+            </div>
+            <p v-else class="text-[11px] text-slate-500">当前未发现自定义规则与内置 GEOSITE 样例的明显冲突。</p>
           </div>
 
           <!-- ==================================================== -->
@@ -6761,6 +6883,93 @@ function main(config, profileName) {
           { code: 'AU', name: '澳大利亚', flag: '🇦🇺' }
         ];
 
+        const emptyScenarioPool = () => ({ enabled: false, regions: [], includeKeywords: '', excludeKeywords: '' });
+        const scenarioPoolScenes = [
+          { key: 'ai', poolKey: 'scenarioAiPool', enableKey: 'enableAiGroup', label: '🤖 AI 专线', includePlaceholder: '如: GPT|OpenAI|Claude', excludePlaceholder: '如: 2x|家宽' },
+          { key: 'media', poolKey: 'scenarioMediaPool', enableKey: 'enableMediaGroup', label: '🎬 国际流媒体', includePlaceholder: '如: NF|Netflix|解锁|Disney', excludePlaceholder: '如: 3x|慢速' },
+          { key: 'telegram', poolKey: 'scenarioTelegramPool', enableKey: 'enableTelegramGroup', label: '📲 Telegram', includePlaceholder: '如: IEPL|专线|低延迟', excludePlaceholder: '如: 流媒体|Emby' },
+          { key: 'game', poolKey: 'scenarioGamePool', enableKey: 'enableGameGroup', label: '🎮 游戏平台', includePlaceholder: '如: 游戏|Game|UDP', excludePlaceholder: '如: 下载|大流量' }
+        ];
+
+        const ensureScenarioPool = (poolKey) => {
+          if (!config.value[poolKey] || typeof config.value[poolKey] !== 'object') {
+            config.value[poolKey] = emptyScenarioPool();
+          }
+          const pool = config.value[poolKey];
+          if (!Array.isArray(pool.regions)) pool.regions = [];
+          if (pool.includeKeywords == null) pool.includeKeywords = '';
+          if (pool.excludeKeywords == null) pool.excludeKeywords = '';
+          if (typeof pool.enabled !== 'boolean') pool.enabled = false;
+          return pool;
+        };
+
+        const toggleScenarioPool = (poolKey, enabled) => {
+          const pool = ensureScenarioPool(poolKey);
+          pool.enabled = !!enabled;
+          markDirty();
+          scheduleRulePreviewRefresh();
+        };
+
+        const isScenarioPoolRegionSelected = (poolKey, code) => {
+          return ensureScenarioPool(poolKey).regions.includes(code);
+        };
+
+        const toggleScenarioPoolRegion = (poolKey, code) => {
+          const pool = ensureScenarioPool(poolKey);
+          const idx = pool.regions.indexOf(code);
+          if (idx >= 0) pool.regions.splice(idx, 1);
+          else pool.regions.push(code);
+          markDirty();
+        };
+
+        const setScenarioPoolRegions = (poolKey, codes) => {
+          ensureScenarioPool(poolKey).regions = [...codes];
+          markDirty();
+        };
+
+        const updateScenarioPoolField = (poolKey, field, value) => {
+          ensureScenarioPool(poolKey)[field] = value;
+          markDirty();
+        };
+
+        const rulePreviewQuery = ref('netflix.com');
+        const rulePreviewHit = ref(null);
+        const ruleConflictHints = ref([]);
+        const rulePreviewLoading = ref(false);
+        let rulePreviewTimer = null;
+
+        const scheduleRulePreviewRefresh = () => {
+          if (rulePreviewTimer) clearTimeout(rulePreviewTimer);
+          rulePreviewTimer = setTimeout(() => { refreshRulePreview(); }, 450);
+        };
+
+        const refreshRulePreview = async () => {
+          rulePreviewLoading.value = true;
+          try {
+            const res = await fetch('/api/rules/preview', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                query: rulePreviewQuery.value || '',
+                config: config.value
+              })
+            });
+            if (!res.ok) throw new Error('preview failed');
+            const data = await res.json();
+            rulePreviewHit.value = data.hit || null;
+            ruleConflictHints.value = data.conflicts || [];
+          } catch (e) {
+            rulePreviewHit.value = {
+              inputKind: 'domain',
+              matchedRule: null,
+              policy: null,
+              note: '规则预览暂时不可用（请确认服务已启动）'
+            };
+          } finally {
+            rulePreviewLoading.value = false;
+          }
+        };
+
         const isRegionSelectedForAutoTest = (code) => {
           if (!config.value || !config.value.autoTestRegions) return ['HK', 'JP', 'SG', 'US'].includes(code);
           return config.value.autoTestRegions.includes(code);
@@ -7059,6 +7268,10 @@ function main(config, profileName) {
           enableTelegramGroup: true,
           enableGameGroup: true,
           enableAppleGroup: true,
+          scenarioAiPool: { enabled: false, regions: [], includeKeywords: '', excludeKeywords: '' },
+          scenarioMediaPool: { enabled: false, regions: [], includeKeywords: '', excludeKeywords: '' },
+          scenarioTelegramPool: { enabled: false, regions: [], includeKeywords: '', excludeKeywords: '' },
+          scenarioGamePool: { enabled: false, regions: [], includeKeywords: '', excludeKeywords: '' },
           enableAdBlock: true,
           enableFinalGroup: true,
           enableLoyalsoldier: true,
@@ -7259,7 +7472,10 @@ function main(config, profileName) {
           return name;
         });
 
-        const markDirty = () => { isDirty.value = true; };
+        const markDirty = () => {
+          isDirty.value = true;
+          scheduleRulePreviewRefresh();
+        };
 
         const toast = ref({ show: false, message: '', type: 'success' });
         const showToast = (message, type = 'success') => {
@@ -8087,13 +8303,19 @@ function main(config, profileName) {
               customScript: '',
               targetPlatforms: ['macos', 'windows', 'ios', 'android'],
               enableAutoPlatformDetect: true,
+              scenarioAiPool: emptyScenarioPool(),
+              scenarioMediaPool: emptyScenarioPool(),
+              scenarioTelegramPool: emptyScenarioPool(),
+              scenarioGamePool: emptyScenarioPool(),
               ...parsed,
               subscriptions: parsed.subscriptions || [],
               targetPlatforms: parsed.targetPlatforms || ['macos', 'windows', 'ios', 'android']
             };
+            ['scenarioAiPool', 'scenarioMediaPool', 'scenarioTelegramPool', 'scenarioGamePool'].forEach(ensureScenarioPool);
             isLoggedIn.value = true;
             isDirty.value = false;
             await updateEditorContent();
+            scheduleRulePreviewRefresh();
             return;
           }
 
@@ -8132,10 +8354,15 @@ function main(config, profileName) {
                 customScript: '',
                 targetPlatforms: ['macos', 'windows', 'ios', 'android'],
                 enableAutoPlatformDetect: true,
+                scenarioAiPool: emptyScenarioPool(),
+                scenarioMediaPool: emptyScenarioPool(),
+                scenarioTelegramPool: emptyScenarioPool(),
+                scenarioGamePool: emptyScenarioPool(),
                 ...data,
                 subscriptions: data.subscriptions || [],
                 targetPlatforms: data.targetPlatforms || ['macos', 'windows', 'ios', 'android']
               };
+              ['scenarioAiPool', 'scenarioMediaPool', 'scenarioTelegramPool', 'scenarioGamePool'].forEach(ensureScenarioPool);
               isLoggedIn.value = true;
               isDirty.value = false;
               if (config.value.tokenExpiresAt) {
@@ -8144,6 +8371,7 @@ function main(config, profileName) {
                 tokenExpiryInput.value = '';
               }
               await updateEditorContent();
+              scheduleRulePreviewRefresh();
             } else if (res.status === 401 || res.status === 403) {
               logout();
             }
@@ -9814,6 +10042,18 @@ function main(config, profileName) {
           testSubLink,
           testSingleSub,
           availableAutoTestRegions,
+          scenarioPoolScenes,
+          ensureScenarioPool,
+          toggleScenarioPool,
+          isScenarioPoolRegionSelected,
+          toggleScenarioPoolRegion,
+          setScenarioPoolRegions,
+          updateScenarioPoolField,
+          rulePreviewQuery,
+          rulePreviewHit,
+          ruleConflictHints,
+          rulePreviewLoading,
+          refreshRulePreview,
           isRegionSelectedForAutoTest,
           toggleRegionInAutoTest,
           selectCommonRegions,

@@ -2,6 +2,7 @@ use crate::api::auth_handlers::{save_user_config_to_disk, save_users_to_disk, Ap
 use crate::engine::compiler::compile_config_to_js;
 use crate::engine::crypto::decrypt_user_config_bundle;
 use crate::engine::renamer::format_node_name;
+use crate::engine::ruleset::{detect_custom_rule_conflicts, preview_rule_hit};
 use crate::models::{User, UserConfig};
 use axum::extract::ConnectInfo;
 use axum::{
@@ -497,13 +498,21 @@ pub async fn validate_config_handler(
         .iter()
         .filter(|s| s.enabled && !s.url.trim().is_empty())
         .count();
-    let warnings = if enabled_subscriptions == 0 {
-        vec!["没有启用的订阅源；生成结果将不包含上游节点。"]
+    let mut warnings = if enabled_subscriptions == 0 {
+        vec!["没有启用的订阅源；生成结果将不包含上游节点。".to_string()]
     } else if proxy_total == 0 {
-        vec!["启用的订阅源未提供有效节点，请检查订阅地址及刷新状态。"]
+        vec!["启用的订阅源未提供有效节点，请检查订阅地址及刷新状态。".to_string()]
     } else {
-        Vec::<&str>::new()
+        Vec::<String>::new()
     };
+    let rule_conflicts = detect_custom_rule_conflicts(&candidate);
+    for hint in rule_conflicts
+        .iter()
+        .filter(|hint| hint.severity == "error" || hint.severity == "warn")
+        .take(5)
+    {
+        warnings.push(hint.message.clone());
+    }
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -516,8 +525,32 @@ pub async fn validate_config_handler(
             "rules": rule_count
         },
         "warnings": warnings,
+        "ruleConflicts": rule_conflicts,
         "duplicateAudit": duplicate_audit
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RulesPreviewPayload {
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub config: Option<UserConfig>,
+}
+
+/// POST /api/rules/preview — rule-hit sandbox + custom vs GEOSITE conflict hints.
+pub async fn rules_preview_handler(
+    Json(payload): Json<RulesPreviewPayload>,
+) -> Json<serde_json::Value> {
+    let config = payload.config.unwrap_or_default();
+    let hit = preview_rule_hit(&config, &payload.query);
+    let conflicts = detect_custom_rule_conflicts(&config);
+    Json(serde_json::json!({
+        "success": true,
+        "hit": hit,
+        "conflicts": conflicts
+    }))
 }
 
 pub async fn purge_config_handler(

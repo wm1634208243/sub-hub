@@ -21,9 +21,9 @@ use api::config_handlers::{
     get_access_logs_handler, get_config_handler, get_config_history_handler, inspect_nodes_handler,
     nodes_health_handler, preview_config_handler, preview_rename_handler, purge_config_handler,
     refresh_subscriptions_handler, regenerate_token_handler, restore_config_history_handler,
-    run_subscription_auto_refresh_scheduler, save_config_handler, serve_rules_js_handler,
-    set_token_expiry_handler, subscription_refresh_status_handler, test_subscription_handler,
-    validate_config_handler,
+    rules_preview_handler, run_subscription_auto_refresh_scheduler, save_config_handler,
+    serve_rules_js_handler, set_token_expiry_handler, subscription_refresh_status_handler,
+    test_subscription_handler, validate_config_handler,
 };
 use api::convert_handlers::{universal_convert_handler, universal_convert_preview_handler};
 use api::sub_handlers::unified_sub_handler;
@@ -243,6 +243,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Nodes Rename & Health APIs
         .route("/api/nodes/preview-rename", post(preview_rename_handler))
         .route("/api/nodes/health", post(nodes_health_handler))
+        // Rule hit sandbox + custom vs GEOSITE conflict hints
+        .route("/api/rules/preview", post(rules_preview_handler))
         // Access Logs APIs
         .route("/api/access-log", get(get_access_logs_handler))
         .route("/api/access-log/clear", post(clear_access_logs_handler))

@@ -1,7 +1,7 @@
 use crate::engine::fetcher::{proxy_fingerprint, SubscriptionFetcher};
 use crate::engine::renamer::{detect_node_primary_region, format_node_name, REGION_FLAGS};
 use crate::engine::ruleset::{allow_process_rules_for_platforms, build_rules, RuleBuildOptions};
-use crate::models::{ProxyNode, UserConfig};
+use crate::models::{ProxyNode, ScenarioPoolConfig, UserConfig};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 
@@ -626,7 +626,7 @@ pub async fn aggregate_clash_yaml(
         }));
     }
 
-    // 3.5 Scenario Groups Proxies List
+    // 3.5 Shared scenario proxy list (used when a scene pool is not customized).
     let mut scenario_proxies = Vec::new();
     scenario_proxies.push(main_proxy_group.to_string());
     scenario_proxies.push(auto_selector_name.to_string());
@@ -653,20 +653,58 @@ pub async fn aggregate_clash_yaml(
     direct_first_proxies.retain(|s| !s.trim().is_empty());
     direct_first_proxies.dedup();
 
-    // 3.4 Scenario groups
+    let selectable_node_names: Vec<String> = manual_node_names.clone();
+
+    // 3.4 Scenario groups — optional independent candidate pools per scene.
     if config.enable_ai_group {
-        proxy_groups.push(serde_json::json!({ "name": "🤖 AI 专线", "type": "select", "proxies": scenario_proxies }));
+        push_scenario_group(
+            &mut proxy_groups,
+            "🤖 AI 专线",
+            "⚡ AI · 自动优选",
+            &config.scenario_ai_pool,
+            &scenario_proxies,
+            main_proxy_group,
+            &selectable_node_names,
+            &node_region_map,
+        );
     }
     if config.enable_media_group {
-        proxy_groups.push(serde_json::json!({ "name": "🎬 国际流媒体", "type": "select", "proxies": scenario_proxies }));
+        push_scenario_group(
+            &mut proxy_groups,
+            "🎬 国际流媒体",
+            "⚡ 流媒体 · 自动优选",
+            &config.scenario_media_pool,
+            &scenario_proxies,
+            main_proxy_group,
+            &selectable_node_names,
+            &node_region_map,
+        );
     }
     if config.enable_telegram_group {
-        proxy_groups.push(serde_json::json!({ "name": "📲 Telegram", "type": "select", "proxies": scenario_proxies }));
+        push_scenario_group(
+            &mut proxy_groups,
+            "📲 Telegram",
+            "⚡ Telegram · 自动优选",
+            &config.scenario_telegram_pool,
+            &scenario_proxies,
+            main_proxy_group,
+            &selectable_node_names,
+            &node_region_map,
+        );
     }
     if config.enable_game_group {
         // International storefronts default to the proxy. Steam download CDNs are
         // carved out as DIRECT rules so updates do not use the proxy.
-        proxy_groups.push(serde_json::json!({ "name": "🎮 游戏平台", "type": "select", "proxies": scenario_proxies }));
+        push_scenario_group(
+            &mut proxy_groups,
+            "🎮 游戏平台",
+            "⚡ 游戏 · 自动优选",
+            &config.scenario_game_pool,
+            &scenario_proxies,
+            main_proxy_group,
+            &selectable_node_names,
+            &node_region_map,
+        );
     }
     if config.enable_apple_group {
         proxy_groups.push(serde_json::json!({ "name": "🍎 Apple / 微软", "type": "select", "proxies": direct_first_proxies }));
@@ -1049,6 +1087,116 @@ fn push_unique_group_node(nodes: &mut Vec<String>, name: &str) {
     }
 }
 
+/// Filter node names for a scene-specific candidate pool.
+pub fn filter_scenario_pool_nodes(
+    node_names: &[String],
+    region_map: &HashMap<String, String>,
+    pool: &ScenarioPoolConfig,
+) -> Vec<String> {
+    let mut candidates: Vec<String> = node_names
+        .iter()
+        .filter(|name| {
+            let n = name.as_str();
+            !n.starts_with('📊')
+                && !n.starts_with('📅')
+                && !n.starts_with('⏰')
+                && !n.starts_with('📦')
+        })
+        .cloned()
+        .collect();
+
+    if !pool.regions.is_empty() {
+        let allowed: HashSet<String> = pool
+            .regions
+            .iter()
+            .map(|region| region.trim().to_uppercase())
+            .filter(|region| !region.is_empty())
+            .collect();
+        if !allowed.is_empty() {
+            candidates.retain(|name| {
+                region_map
+                    .get(name)
+                    .map_or(false, |code| allowed.contains(code))
+            });
+        }
+    }
+
+    if let Some(include) = &pool.include_keywords {
+        let include = include.trim();
+        if !include.is_empty() {
+            if let Ok(re) = Regex::new(&format!("(?i){include}")) {
+                candidates.retain(|name| re.is_match(name));
+            }
+        }
+    }
+
+    if let Some(exclude) = &pool.exclude_keywords {
+        let exclude = exclude.trim();
+        if !exclude.is_empty() {
+            if let Ok(re) = Regex::new(&format!("(?i){exclude}")) {
+                candidates.retain(|name| !re.is_match(name));
+            }
+        }
+    }
+
+    candidates
+}
+
+fn push_scenario_group(
+    proxy_groups: &mut Vec<serde_json::Value>,
+    select_name: &str,
+    auto_name: &str,
+    pool: &ScenarioPoolConfig,
+    shared_proxies: &[String],
+    main_proxy_group: &str,
+    node_names: &[String],
+    region_map: &HashMap<String, String>,
+) {
+    if !pool.enabled {
+        proxy_groups.push(serde_json::json!({
+            "name": select_name,
+            "type": "select",
+            "proxies": shared_proxies
+        }));
+        return;
+    }
+
+    let filtered = filter_scenario_pool_nodes(node_names, region_map, pool);
+    if filtered.is_empty() {
+        // Keep the scene usable even if filters matched nothing.
+        proxy_groups.push(serde_json::json!({
+            "name": select_name,
+            "type": "select",
+            "proxies": shared_proxies
+        }));
+        return;
+    }
+
+    proxy_groups.push(serde_json::json!({
+        "name": auto_name,
+        "type": "url-test",
+        "url": "http://cp.cloudflare.com/generate_204",
+        "interval": 300,
+        "tolerance": 50,
+        "lazy": true,
+        "proxies": filtered
+    }));
+
+    let mut proxies = Vec::new();
+    proxies.push(main_proxy_group.to_string());
+    proxies.push(auto_name.to_string());
+    proxies.push("DIRECT".to_string());
+    for name in &filtered {
+        push_unique_group_node(&mut proxies, name);
+    }
+
+    proxy_groups.push(serde_json::json!({
+        "name": select_name,
+        "type": "select",
+        "proxies": proxies
+    }));
+}
+
 #[allow(dead_code)]
 pub fn format_bytes_human(bytes: u64) -> String {
     if bytes == 0 {
@@ -1259,6 +1407,32 @@ mod tests {
         assert_eq!(
             proxy_rank_key(Some(true), None),
             proxy_rank_key(Some(true), None)
+        );
+    }
+
+    #[test]
+    fn scenario_pool_filters_by_region_and_keywords() {
+        let names = vec![
+            "🇭🇰 香港 Netflix".into(),
+            "🇺🇸 美国 GPT".into(),
+            "🇯🇵 日本 普通".into(),
+            "📊 流量".into(),
+        ];
+        let mut regions = HashMap::new();
+        regions.insert("🇭🇰 香港 Netflix".into(), "HK".into());
+        regions.insert("🇺🇸 美国 GPT".into(), "US".into());
+        regions.insert("🇯🇵 日本 普通".into(), "JP".into());
+
+        let pool = ScenarioPoolConfig {
+            enabled: true,
+            regions: vec!["HK".into(), "US".into()],
+            include_keywords: Some("Netflix|GPT".into()),
+            exclude_keywords: None,
+        };
+        let filtered = filter_scenario_pool_nodes(&names, &regions, &pool);
+        assert_eq!(
+            filtered,
+            vec!["🇭🇰 香港 Netflix".to_string(), "🇺🇸 美国 GPT".to_string()]
         );
     }
 
