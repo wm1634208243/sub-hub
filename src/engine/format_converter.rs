@@ -1,8 +1,44 @@
+use crate::engine::renamer::{detect_node_primary_region, REGION_FLAGS};
 use crate::models::ProxyNode;
 use base64::Engine;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use std::collections::HashSet;
-use url::Url;
+
+fn is_virtual_info_node(proxy: &ProxyNode) -> bool {
+    proxy.name.starts_with('📊')
+        || proxy.name.starts_with('📅')
+        || proxy.name.starts_with('⏰')
+        || proxy.server == "127.0.0.1"
+        || proxy.server == "198.18.0.1"
+}
+
+/// Region url-test groups aligned with Clash aggregator naming (`🇭🇰 香港 · 自动切换`).
+fn collect_region_auto_groups(proxies: &[ProxyNode]) -> Vec<(String, Vec<String>)> {
+    let mut groups = Vec::new();
+    for reg in REGION_FLAGS {
+        let matched: Vec<String> = proxies
+            .iter()
+            .filter(|p| !is_virtual_info_node(p))
+            .filter(|p| {
+                detect_node_primary_region(&p.name, &p.server, p.default_region.as_deref())
+                    .map_or(false, |info| info.code == reg.code)
+            })
+            .map(|p| p.name.clone())
+            .collect();
+        if !matched.is_empty() {
+            groups.push((format!("{} {} · 自动切换", reg.flag, reg.name), matched));
+        }
+    }
+    groups
+}
+
+fn real_proxy_names(proxies: &[ProxyNode]) -> Vec<String> {
+    proxies
+        .iter()
+        .filter(|p| !is_virtual_info_node(p))
+        .map(|p| p.name.clone())
+        .collect()
+}
 
 pub fn build_clash_yaml_from_nodes(
     nodes: &[ProxyNode],
@@ -390,23 +426,70 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
         config["rules"] = serde_yaml::Value::Sequence(rewritten);
     }
 
-    serde_yaml::to_string(&config)
-        .map_err(|error| format!("Shadowrocket 配置序列化失败: {}", error))
+    let yaml = serde_yaml::to_string(&config)
+        .map_err(|error| format!("Shadowrocket 配置序列化失败: {}", error))?;
+    Ok(format!("{SHADOWROCKET_HEADER_COMMENT}\n{yaml}"))
 }
 
 const SHADOWROCKET_SURGE_BASE: &str =
     "https://testingcf.jsdelivr.net/gh/Loyalsoldier/surge-rules@release";
 
+const SHADOWROCKET_HEADER_COMMENT: &str = "\
+# SubHub Shadowrocket 配置说明
+# ------------------------------------------------------------
+# 1. 大类分流依赖远程 RULE-SET（Loyalsoldier surge-rules @ testingcf.jsdelivr.net）。
+# 2. 墙内/离线导致 RULE-SET 拉取失败时，远程规则不会生效；下方已附带关键域名
+#    DOMAIN-SUFFIX 降级规则，保证国内直连与常用场景仍可用。
+# 3. 完整分流请优先保证能访问 testingcf.jsdelivr.net，或改用 Clash / Sing-Box 直链。
+# 4. 强制格式：订阅 URL 追加 &target=shadowrocket（勿仅依赖 UA 误判）。
+# ------------------------------------------------------------";
+
+/// Classical DOMAIN-SUFFIX fallbacks used when remote RULE-SET cannot be fetched.
+const SHADOWROCKET_CN_FALLBACK_DOMAINS: &[&str] = &[
+    "baidu.com",
+    "qq.com",
+    "weixin.qq.com",
+    "taobao.com",
+    "tmall.com",
+    "aliyun.com",
+    "163.com",
+    "bilibili.com",
+    "hdslb.com",
+    "jd.com",
+    "zhihu.com",
+    "douyin.com",
+];
+
 /// Shadowrocket does not match GEOSITE. Keep classical rules, and turn the large
 /// compiled categories into remote RULE-SET files instead of inlining them.
+fn push_unique_rule(rule: String, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    if seen.insert(rule.clone()) {
+        out.push(rule);
+    }
+}
+
+fn inject_shadowrocket_cn_fallbacks(
+    out: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+    injected: &mut bool,
+) {
+    if *injected {
+        return;
+    }
+    for domain in SHADOWROCKET_CN_FALLBACK_DOMAINS {
+        push_unique_rule(
+            format!("DOMAIN-SUFFIX,{domain},DIRECT"),
+            out,
+            seen,
+        );
+    }
+    *injected = true;
+}
+
 fn rewrite_rules_for_shadowrocket(rules: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    let mut push = |rule: String, out: &mut Vec<String>| {
-        if seen.insert(rule.clone()) {
-            out.push(rule);
-        }
-    };
+    let mut injected_cn_fallback = false;
 
     for rule in rules {
         if let Some(rest) = rule.strip_prefix("GEOSITE,") {
@@ -415,67 +498,146 @@ fn rewrite_rules_for_shadowrocket(rules: &[String]) -> Vec<String> {
             let policy = parts.next().unwrap_or("DIRECT");
             match code {
                 "category-ads-all" => {
-                    push(
+                    push_unique_rule(
                         format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/reject.txt,REJECT"),
                         &mut out,
+                        &mut seen,
                     );
                 }
                 "private" => {
-                    push(
+                    push_unique_rule(
                         format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/private.txt,DIRECT"),
                         &mut out,
+                        &mut seen,
                     );
                 }
                 "cn" => {
-                    push(
+                    push_unique_rule(
                         format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/direct.txt,{policy}"),
                         &mut out,
+                        &mut seen,
                     );
                 }
                 "geolocation-!cn" | "gfw" => {
-                    push(
+                    push_unique_rule(
                         format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/proxy.txt,{policy}"),
                         &mut out,
+                        &mut seen,
                     );
                 }
                 "tld-!cn" => {
-                    push(
+                    push_unique_rule(
                         format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/tld-not-cn.txt,{policy}"),
                         &mut out,
+                        &mut seen,
                     );
                 }
                 "category-ai-!cn" | "openai" | "anthropic" => {
                     for domain in ["openai.com", "chatgpt.com", "anthropic.com", "claude.ai"] {
-                        push(format!("DOMAIN-SUFFIX,{domain},{policy}"), &mut out);
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen,
+                        );
                     }
                 }
-                "youtube" => push(format!("DOMAIN-SUFFIX,youtube.com,{policy}"), &mut out),
-                "netflix" => push(format!("DOMAIN-SUFFIX,netflix.com,{policy}"), &mut out),
-                "disney" => push(format!("DOMAIN-SUFFIX,disneyplus.com,{policy}"), &mut out),
-                "spotify" => push(format!("DOMAIN-SUFFIX,spotify.com,{policy}"), &mut out),
-                "hbo" => push(format!("DOMAIN-SUFFIX,hbo.com,{policy}"), &mut out),
-                "tiktok" => push(format!("DOMAIN-SUFFIX,tiktok.com,{policy}"), &mut out),
+                "youtube" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,youtube.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
+                "netflix" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,netflix.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
+                "disney" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,disneyplus.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
+                "spotify" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,spotify.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
+                "hbo" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,hbo.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
+                "tiktok" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,tiktok.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
                 "telegram" => {
-                    push(format!("DOMAIN-SUFFIX,telegram.org,{policy}"), &mut out);
-                    push(format!("DOMAIN-SUFFIX,t.me,{policy}"), &mut out);
+                    push_unique_rule(
+                        format!("DOMAIN-SUFFIX,telegram.org,{policy}"),
+                        &mut out,
+                        &mut seen,
+                    );
+                    push_unique_rule(
+                        format!("DOMAIN-SUFFIX,t.me,{policy}"),
+                        &mut out,
+                        &mut seen,
+                    );
                 }
-                "github" => push(format!("DOMAIN-SUFFIX,github.com,{policy}"), &mut out),
-                "gitlab" => push(format!("DOMAIN-SUFFIX,gitlab.com,{policy}"), &mut out),
-                "steam" => push(format!("DOMAIN-SUFFIX,steampowered.com,{policy}"), &mut out),
-                "epicgames" => push(format!("DOMAIN-SUFFIX,epicgames.com,{policy}"), &mut out),
+                "github" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,github.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
+                "gitlab" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,gitlab.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
+                "steam" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,steampowered.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
+                "epicgames" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,epicgames.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
                 "apple" => {
-                    push(format!("DOMAIN-SUFFIX,apple.com,{policy}"), &mut out);
-                    push(format!("DOMAIN-SUFFIX,icloud.com,{policy}"), &mut out);
+                    push_unique_rule(
+                        format!("DOMAIN-SUFFIX,apple.com,{policy}"),
+                        &mut out,
+                        &mut seen,
+                    );
+                    push_unique_rule(
+                        format!("DOMAIN-SUFFIX,icloud.com,{policy}"),
+                        &mut out,
+                        &mut seen,
+                    );
                 }
-                "microsoft" => push(format!("DOMAIN-SUFFIX,microsoft.com,{policy}"), &mut out),
+                "microsoft" => push_unique_rule(
+                    format!("DOMAIN-SUFFIX,microsoft.com,{policy}"),
+                    &mut out,
+                    &mut seen,
+                ),
                 _ => {}
             }
         } else if rule.starts_with("AND,") {
             // Shadowrocket's Clash import does not implement this matcher.
         } else {
-            push(rule.clone(), &mut out);
+            // Classical CN domain fallbacks before GEOIP/MATCH so DIRECT still
+            // works when remote RULE-SET fetch fails.
+            if rule.starts_with("GEOIP,") || rule.starts_with("MATCH,") {
+                inject_shadowrocket_cn_fallbacks(
+                    &mut out,
+                    &mut seen,
+                    &mut injected_cn_fallback,
+                );
+            }
+            push_unique_rule(rule.clone(), &mut out, &mut seen);
         }
     }
+    inject_shadowrocket_cn_fallbacks(&mut out, &mut seen, &mut injected_cn_fallback);
     out
 }
 
@@ -614,7 +776,8 @@ pub fn convert_to_surge_list(proxies: &[ProxyNode]) -> String {
 
 pub fn convert_to_surge_conf(proxies: &[ProxyNode]) -> String {
     let mut lines = Vec::new();
-    lines.push("# Generated by SubHub Universal SubConverter".into());
+    lines.push("# Generated by SubHub — Surge full config (Clash-parity groups + rules)".into());
+    lines.push("# Force format: append &target=surge to the subscription URL".into());
     lines.push("[General]".into());
     lines.push("loglevel = notify".into());
     lines.push("dns-server = 223.5.5.5, 119.29.29.29".into());
@@ -624,24 +787,99 @@ pub fn convert_to_surge_conf(proxies: &[ProxyNode]) -> String {
     );
     lines.push("".into());
     lines.push("[Proxy]".into());
-    lines.push(convert_to_surge_list(proxies));
-    lines.push("".into());
-    lines.push("[Proxy Group]".into());
-    let proxy_names: Vec<String> = proxies.iter().map(|p| p.name.clone()).collect();
-    if !proxy_names.is_empty() {
-        lines.push(format!(
-            "🚀 节点选择 = select, ⚡ 自动优选, DIRECT, {}",
-            proxy_names.join(", ")
-        ));
-        lines.push(format!("⚡ 自动优选 = url-test, {}, url=http://www.gstatic.com/generate_204, interval=300, tolerance=50", proxy_names.join(", ")));
+    let proxy_list = convert_to_surge_list(proxies);
+    if proxy_list.is_empty() {
+        lines.push("# (no compatible proxies)".into());
     } else {
-        lines.push("🚀 节点选择 = select, DIRECT".into());
+        lines.push(proxy_list);
     }
     lines.push("".into());
+    lines.push("[Proxy Group]".into());
+
+    let proxy_names = real_proxy_names(proxies);
+    let region_groups = collect_region_auto_groups(proxies);
+    let auto_members = if proxy_names.is_empty() {
+        "DIRECT".to_string()
+    } else {
+        proxy_names.join(", ")
+    };
+
+    let mut master_options = vec!["⚡ 自动优选".to_string()];
+    for (name, _) in &region_groups {
+        master_options.push(name.clone());
+    }
+    master_options.push("DIRECT".into());
+    master_options.extend(proxy_names.iter().cloned());
+    master_options.dedup();
+
+    lines.push(format!(
+        "🚀 节点选择 = select, {}",
+        master_options.join(", ")
+    ));
+    lines.push(format!(
+        "⚡ 自动优选 = url-test, {}, url=http://www.gstatic.com/generate_204, interval=300, tolerance=50",
+        auto_members
+    ));
+    for (name, members) in &region_groups {
+        lines.push(format!(
+            "{} = url-test, {}, url=http://www.gstatic.com/generate_204, interval=300, tolerance=50",
+            name,
+            members.join(", ")
+        ));
+    }
+
+    let scenario_opts = {
+        let mut opts = vec![
+            "🚀 节点选择".to_string(),
+            "⚡ 自动优选".to_string(),
+        ];
+        for (name, _) in &region_groups {
+            opts.push(name.clone());
+        }
+        opts.push("DIRECT".into());
+        opts.join(", ")
+    };
+    lines.push(format!("🤖 AI 专线 = select, {scenario_opts}"));
+    lines.push(format!("🎬 国际流媒体 = select, {scenario_opts}"));
+    lines.push(format!("📲 Telegram = select, {scenario_opts}"));
+    lines.push("🐟 漏网之鱼 = select, 🚀 节点选择, DIRECT".into());
+
+    lines.push("".into());
     lines.push("[Rule]".into());
+    // Scenario domains (classical, always available)
+    for domain in ["openai.com", "chatgpt.com", "anthropic.com", "claude.ai"] {
+        lines.push(format!("DOMAIN-SUFFIX,{domain},🤖 AI 专线"));
+    }
+    for domain in [
+        "youtube.com",
+        "googlevideo.com",
+        "netflix.com",
+        "disneyplus.com",
+        "spotify.com",
+    ] {
+        lines.push(format!("DOMAIN-SUFFIX,{domain},🎬 国际流媒体"));
+    }
+    lines.push("DOMAIN-SUFFIX,telegram.org,📲 Telegram".into());
+    lines.push("DOMAIN-SUFFIX,t.me,📲 Telegram".into());
+    lines.push("DOMAIN-SUFFIX,github.com,🚀 节点选择".into());
+    lines.push("DOMAIN-SUFFIX,wmxhub.com,DIRECT".into());
+    // Remote RULE-SET aligned with Clash GEOSITE categories (jsDelivr/testingcf)
+    lines.push(format!(
+        "RULE-SET,{SHADOWROCKET_SURGE_BASE}/reject.txt,REJECT"
+    ));
+    lines.push(format!(
+        "RULE-SET,{SHADOWROCKET_SURGE_BASE}/private.txt,DIRECT"
+    ));
+    lines.push(format!(
+        "RULE-SET,{SHADOWROCKET_SURGE_BASE}/direct.txt,DIRECT"
+    ));
+    lines.push(format!(
+        "RULE-SET,{SHADOWROCKET_SURGE_BASE}/proxy.txt,🚀 节点选择"
+    ));
+    // Classical fallbacks if RULE-SET cannot be fetched
     lines.push("DOMAIN-SUFFIX,cn,DIRECT".into());
     lines.push("GEOIP,CN,DIRECT".into());
-    lines.push("FINAL,🚀 节点选择".into());
+    lines.push("FINAL,🐟 漏网之鱼".into());
     lines.join("\n")
 }
 
@@ -1008,17 +1246,32 @@ pub fn convert_to_singbox_json(proxies: &[ProxyNode]) -> String {
         }
 
         node_tags.push(p.name.clone());
-        if !p.name.starts_with("📊") && !p.name.starts_with("⏰") && p.server != "127.0.0.1" {
+        if !is_virtual_info_node(p) {
             auto_test_tags.push(p.name.clone());
         }
         outbounds.push(serde_json::Value::Object(map));
     }
 
-    // Selector outbound
+    let region_groups = collect_region_auto_groups(proxies);
+
+    // Master selector: auto + region url-test + nodes + direct (Clash-parity)
     let mut selector_outbounds = vec!["⚡ 自动优选".to_string()];
-    selector_outbounds.extend(node_tags);
+    for (name, _) in &region_groups {
+        selector_outbounds.push(name.clone());
+    }
+    selector_outbounds.extend(node_tags.iter().cloned());
     selector_outbounds.push("direct".to_string());
     selector_outbounds.dedup();
+
+    let mut scenario_outbounds = vec![
+        "🚀 节点选择".to_string(),
+        "⚡ 自动优选".to_string(),
+    ];
+    for (name, _) in &region_groups {
+        scenario_outbounds.push(name.clone());
+    }
+    scenario_outbounds.push("direct".to_string());
+    scenario_outbounds.dedup();
 
     let mut final_outbounds = vec![
         serde_json::json!({
@@ -1036,6 +1289,31 @@ pub fn convert_to_singbox_json(proxies: &[ProxyNode]) -> String {
             "tolerance": 50
         }),
     ];
+
+    for (name, members) in &region_groups {
+        final_outbounds.push(serde_json::json!({
+            "type": "urltest",
+            "tag": name,
+            "outbounds": members,
+            "url": "http://www.gstatic.com/generate_204",
+            "interval": "300s",
+            "tolerance": 50
+        }));
+    }
+
+    // Scenario selectors matching Clash converter / aggregator
+    for (tag, outs) in [
+        ("🤖 AI 专线", scenario_outbounds.clone()),
+        ("🎬 国际流媒体", scenario_outbounds.clone()),
+        ("📲 Telegram", scenario_outbounds.clone()),
+        ("🐟 漏网之鱼", vec!["🚀 节点选择".to_string(), "direct".to_string()]),
+    ] {
+        final_outbounds.push(serde_json::json!({
+            "type": "selector",
+            "tag": tag,
+            "outbounds": outs
+        }));
+    }
 
     final_outbounds.extend(outbounds);
     final_outbounds.push(serde_json::json!({ "type": "direct", "tag": "direct" }));
@@ -1062,16 +1340,100 @@ pub fn convert_to_singbox_json(proxies: &[ProxyNode]) -> String {
                 { "protocol": "dns", "outbound": "dns-out" },
                 { "domain_suffix": ["wmxhub.com"], "outbound": "direct" },
                 { "geosite": "category-ads-all", "outbound": "block" },
+                { "geosite": "category-ai-!cn", "outbound": "🤖 AI 专线" },
+                { "domain_suffix": ["openai.com", "chatgpt.com", "anthropic.com", "claude.ai"], "outbound": "🤖 AI 专线" },
+                { "geosite": "youtube", "outbound": "🎬 国际流媒体" },
+                { "geosite": "netflix", "outbound": "🎬 国际流媒体" },
+                { "geosite": "disney", "outbound": "🎬 国际流媒体" },
+                { "geosite": "spotify", "outbound": "🎬 国际流媒体" },
+                { "domain_suffix": ["youtube.com", "netflix.com", "disneyplus.com", "spotify.com"], "outbound": "🎬 国际流媒体" },
+                { "geosite": "telegram", "outbound": "📲 Telegram" },
+                { "domain_suffix": ["telegram.org", "t.me"], "outbound": "📲 Telegram" },
+                { "geosite": "github", "outbound": "🚀 节点选择" },
+                { "geosite": "private", "outbound": "direct" },
                 { "geosite": "cn", "outbound": "direct" },
+                { "geosite": "geolocation-!cn", "outbound": "🚀 节点选择" },
                 { "geoip": "cn", "outbound": "direct" },
                 { "geoip": "private", "outbound": "direct" }
             ],
             "auto_detect_interface": true,
-            "final": "🚀 节点选择"
+            "final": "🐟 漏网之鱼"
         }
     });
 
     serde_json::to_string_pretty(&config).unwrap_or_default()
+}
+
+/// Human-readable label for a resolved subscription target format.
+pub fn describe_client_target(target: &str) -> &'static str {
+    match target.to_lowercase().as_str() {
+        "singbox" | "sing-box" | "sfa" | "sfi" | "sfm" => {
+            "Sing-Box JSON（场景分流 + 地区 url-test）"
+        }
+        "surge" | "surge-conf" => "Surge 完整配置（策略组 + 规则）",
+        "surge-list" => "Surge Proxy List（仅节点列表 / policy-path）",
+        "shadowrocket" => "Shadowrocket YAML（远程 RULE-SET + 降级提示）",
+        "base64" => "Base64 节点列表",
+        "quanx" | "quantumult" | "quantumultx" => "Quantumult X",
+        "loon" => "Loon",
+        "clash" | "mihomo" | "clash.meta" => "Clash / Mihomo YAML",
+        _ => "Clash / Mihomo YAML（默认）",
+    }
+}
+
+/// Resolve delivery format from explicit query, path, or User-Agent sniff.
+/// Returns `(target, source)` where source is `query` | `path` | `ua`.
+pub fn resolve_client_target(
+    path: &str,
+    query_target: Option<&str>,
+    ua: &str,
+) -> (&'static str, &'static str) {
+    if let Some(raw) = query_target.map(str::trim).filter(|s| !s.is_empty()) {
+        let normalized = normalize_target_name(raw);
+        return (normalized, "query");
+    }
+
+    let path_l = path.to_lowercase();
+    if path_l.contains("singbox") || path_l.contains("sing-box") || path_l.contains("sb.json") {
+        return ("singbox", "path");
+    }
+    if path_l.contains("surge.list") {
+        return ("surge-list", "path");
+    }
+    if path_l.contains("surge.conf") || path_l.ends_with("/surge") || path_l.contains("/surge?") {
+        return ("surge", "path");
+    }
+    if path_l.contains("surge") {
+        // /api/surge defaults to full conf; .list is handled above
+        return ("surge", "path");
+    }
+    if path_l.contains("shadowrocket") {
+        return ("shadowrocket", "path");
+    }
+    if path_l.contains("base64") || path_l.contains("sub.txt") || path_l.contains("nodes.txt") {
+        return ("base64", "path");
+    }
+    if path_l.contains("clash") {
+        return ("clash", "path");
+    }
+
+    (detect_client_target(ua), "ua")
+}
+
+fn normalize_target_name(raw: &str) -> &'static str {
+    match raw.to_lowercase().as_str() {
+        "singbox" | "sing-box" | "sfa" | "sfi" | "sfm" => "singbox",
+        "surge" | "surge-conf" => "surge",
+        "surge-list" | "surgelist" => "surge-list",
+        "shadowrocket" => "shadowrocket",
+        "base64" | "raw" | "nodes" | "links" => "base64",
+        "quanx" | "quantumult" | "quantumultx" | "quantumult_x" => "quanx",
+        "loon" => "loon",
+        "clash" | "mihomo" | "clash.meta" => "clash",
+        other if other.contains("sing") => "singbox",
+        other if other.contains("surge") => "surge",
+        _ => "clash",
+    }
 }
 
 pub fn detect_client_target(ua: &str) -> &'static str {
@@ -1126,6 +1488,7 @@ rules: [MATCH, 🚀 节点选择]
 "#;
 
         let result = convert_to_shadowrocket_config(yaml).unwrap();
+        assert!(result.contains("远程 RULE-SET"));
         let config: serde_yaml::Value = serde_yaml::from_str(&result).unwrap();
         assert_eq!(config["proxies"].as_sequence().unwrap().len(), 1);
         assert!(result.contains("🇭🇰 香港 · 自动切换"));
@@ -1148,6 +1511,8 @@ rules:
   - MATCH,🐟 漏网之鱼
 "#;
         let result = convert_to_shadowrocket_config(yaml).unwrap();
+        assert!(result.contains("墙内/离线导致 RULE-SET"));
+        assert!(result.contains("&target=shadowrocket"));
         assert!(!result.contains("GEOSITE"));
         assert!(!result.contains("AND,"));
         assert!(result.contains("surge-rules@release/reject.txt"));
@@ -1155,12 +1520,35 @@ rules:
         assert!(result.contains("surge-rules@release/proxy.txt"));
         assert!(result.contains("surge-rules@release/tld-not-cn.txt"));
         assert!(result.contains("DOMAIN-SUFFIX,v2ex.com,DIRECT"));
+        assert!(result.contains("DOMAIN-SUFFIX,baidu.com,DIRECT"));
         assert!(result.contains("GEOIP,CN,DIRECT,no-resolve"));
         assert!(result.contains("MATCH,🐟 漏网之鱼"));
         let direct = result.find("direct.txt").unwrap();
         let proxy = result.find("proxy.txt").unwrap();
+        let fallback = result.find("DOMAIN-SUFFIX,baidu.com,DIRECT").unwrap();
         let geoip = result.find("GEOIP,CN").unwrap();
-        assert!(direct < proxy && proxy < geoip);
+        assert!(direct < proxy && proxy < fallback && fallback < geoip);
+    }
+
+    #[test]
+    fn resolve_client_target_prefers_query_over_ua() {
+        assert_eq!(
+            resolve_client_target("/api/sub", Some("singbox"), "Surge/5.0"),
+            ("singbox", "query")
+        );
+        assert_eq!(
+            resolve_client_target("/api/surge.list", None, "Clash"),
+            ("surge-list", "path")
+        );
+        assert_eq!(
+            resolve_client_target("/api/surge", None, "Clash"),
+            ("surge", "path")
+        );
+        assert_eq!(
+            resolve_client_target("/api/sub", None, "SFA/1.8.0"),
+            ("singbox", "ua")
+        );
+        assert!(describe_client_target("surge").contains("完整配置"));
     }
 
     #[test]
@@ -1183,13 +1571,20 @@ rules:
 
         let list = vec![node];
 
-        // 1. Sing-box JSON test
+        // 1. Sing-box JSON test (Clash-parity scenario + route)
         let sb_json = convert_to_singbox_json(&list);
         assert!(sb_json.contains("\"type\": \"vless\""));
         assert!(sb_json.contains("\"server_name\": \"example.com\""));
         assert!(sb_json.contains("\"public_key\": \"pbk123\""));
         assert!(sb_json.contains("\"tag\": \"🚀 节点选择\""));
         assert!(sb_json.contains("\"tag\": \"⚡ 自动优选\""));
+        assert!(sb_json.contains("\"tag\": \"🤖 AI 专线\""));
+        assert!(sb_json.contains("\"tag\": \"🎬 国际流媒体\""));
+        assert!(sb_json.contains("\"tag\": \"📲 Telegram\""));
+        assert!(sb_json.contains("\"tag\": \"🐟 漏网之鱼\""));
+        assert!(sb_json.contains("category-ai-!cn"));
+        assert!(sb_json.contains("geolocation-!cn"));
+        assert!(sb_json.contains("\"final\": \"🐟 漏网之鱼\""));
 
         // 2. Base64 test
         let b64 = convert_to_base64(&list);
@@ -1232,10 +1627,14 @@ rules:
         assert!(proxies_yaml.starts_with("proxies:"));
         assert!(proxies_yaml.contains("US-Node"));
 
-        // 6. Surge conf test
+        // 6. Surge conf test (full conf with scenario groups + RULE-SET)
         let surge_conf = convert_to_surge_conf(&list);
         assert!(surge_conf.contains("[Proxy]"));
         assert!(surge_conf.contains("US-Node = vless, 1.2.3.4, 443"));
+        assert!(surge_conf.contains("🤖 AI 专线 = select"));
+        assert!(surge_conf.contains("🎬 国际流媒体 = select"));
+        assert!(surge_conf.contains("RULE-SET,"));
+        assert!(surge_conf.contains("FINAL,🐟 漏网之鱼"));
 
         // 7. Loon conf test
         let loon_conf = convert_to_loon_conf(&list);
