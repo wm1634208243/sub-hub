@@ -35,7 +35,11 @@ fn build_name(raw_name: &str, prefix: &str) -> String {
         .collect();
     let name = clean.trim();
     if name.is_empty() {
-        if prefix.is_empty() { "Node".to_string() } else { format!("[{}] Node", prefix) }
+        if prefix.is_empty() {
+            "Node".to_string()
+        } else {
+            format!("[{}] Node", prefix)
+        }
     } else if prefix.is_empty() {
         name.to_string()
     } else {
@@ -48,7 +52,10 @@ fn parse_vless(link: &str, prefix: &str) -> Option<ProxyNode> {
     let uuid = url.username().to_string();
     let server = url.host_str()?.to_string();
     let port = url.port().unwrap_or(443);
-    let tag = url.fragment().map(|f| percent_decode_str(f).decode_utf8_lossy().to_string()).unwrap_or_default();
+    let tag = url
+        .fragment()
+        .map(|f| percent_decode_str(f).decode_utf8_lossy().to_string())
+        .unwrap_or_default();
     let name = build_name(&tag, prefix);
 
     let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
@@ -89,7 +96,10 @@ fn parse_vless(link: &str, prefix: &str) -> Option<ProxyNode> {
     if network == "grpc" {
         let mut map = serde_json::Map::new();
         if let Some(service_name) = query.get("serviceName") {
-            map.insert("grpc-service-name".into(), serde_json::Value::String(service_name.clone()));
+            map.insert(
+                "grpc-service-name".into(),
+                serde_json::Value::String(service_name.clone()),
+            );
         }
         grpc_opts = Some(serde_json::Value::Object(map));
     }
@@ -111,7 +121,9 @@ fn parse_vless(link: &str, prefix: &str) -> Option<ProxyNode> {
         udp: Some(true),
         servername: sni.clone(),
         sni,
-        alpn: query.get("alpn").map(|a| a.split(',').map(|s| s.trim().to_string()).collect()),
+        alpn: query
+            .get("alpn")
+            .map(|a| a.split(',').map(|s| s.trim().to_string()).collect()),
         skip_cert_verify: query.get("allowInsecure").map(|v| v == "1"),
         client_fingerprint: fp,
         ws_opts,
@@ -125,20 +137,40 @@ fn parse_vless(link: &str, prefix: &str) -> Option<ProxyNode> {
 
 fn parse_vmess(link: &str, prefix: &str) -> Option<ProxyNode> {
     let b64_str = link.strip_prefix("vmess://")?;
-    let decoded = base64::engine::general_purpose::STANDARD.decode(b64_str.trim()).ok()?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(b64_str.trim())
+        .ok()?;
     let json_val: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
 
     let server = json_val.get("add")?.as_str()?.to_string();
     let port = json_val.get("port")?.as_u64()? as u16;
     let uuid = json_val.get("id")?.as_str()?.to_string();
     let alter_id = json_val.get("aid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-    let raw_name = json_val.get("ps").and_then(|v| v.as_str()).unwrap_or("VMess");
+    let raw_name = json_val
+        .get("ps")
+        .and_then(|v| v.as_str())
+        .unwrap_or("VMess");
     let name = build_name(raw_name, prefix);
 
-    let net = json_val.get("net").and_then(|v| v.as_str()).unwrap_or("tcp").to_string();
-    let tls = json_val.get("tls").and_then(|v| v.as_str()).map(|t| t == "tls").unwrap_or(false);
-    let cipher = json_val.get("scy").and_then(|v| v.as_str()).unwrap_or("auto").to_string();
-    let sni = json_val.get("sni").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let net = json_val
+        .get("net")
+        .and_then(|v| v.as_str())
+        .unwrap_or("tcp")
+        .to_string();
+    let tls = json_val
+        .get("tls")
+        .and_then(|v| v.as_str())
+        .map(|t| t == "tls")
+        .unwrap_or(false);
+    let cipher = json_val
+        .get("scy")
+        .and_then(|v| v.as_str())
+        .unwrap_or("auto")
+        .to_string();
+    let sni = json_val
+        .get("sni")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
 
     let mut ws_opts = None;
     if net == "ws" {
@@ -178,7 +210,10 @@ fn parse_trojan(link: &str, prefix: &str) -> Option<ProxyNode> {
     let password = url.password().unwrap_or(url.username()).to_string();
     let server = url.host_str()?.to_string();
     let port = url.port().unwrap_or(443);
-    let tag = url.fragment().map(|f| percent_decode_str(f).decode_utf8_lossy().to_string()).unwrap_or_default();
+    let tag = url
+        .fragment()
+        .map(|f| percent_decode_str(f).decode_utf8_lossy().to_string())
+        .unwrap_or_default();
     let name = build_name(&tag, prefix);
 
     let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
@@ -195,7 +230,9 @@ fn parse_trojan(link: &str, prefix: &str) -> Option<ProxyNode> {
         udp: Some(true),
         servername: sni.clone(),
         sni,
-        alpn: query.get("alpn").map(|a| a.split(',').map(|s| s.trim().to_string()).collect()),
+        alpn: query
+            .get("alpn")
+            .map(|a| a.split(',').map(|s| s.trim().to_string()).collect()),
         skip_cert_verify: query.get("allowInsecure").map(|v| v == "1"),
         raw_name: Some(tag),
         ..Default::default()
@@ -219,7 +256,12 @@ fn parse_shadowsocks(link: &str, prefix: &str) -> Option<ProxyNode> {
             .unwrap_or_else(|| user_info.to_string());
         let (c, p) = decoded_user.split_once(':')?;
         let (s, port_str) = host_port.split_once(':')?;
-        (c.to_string(), p.to_string(), s.to_string(), port_str.parse::<u16>().ok()?)
+        (
+            c.to_string(),
+            p.to_string(),
+            s.to_string(),
+            port_str.parse::<u16>().ok()?,
+        )
     } else {
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(main_part)
@@ -228,7 +270,12 @@ fn parse_shadowsocks(link: &str, prefix: &str) -> Option<ProxyNode> {
         let (user_info, host_port) = decoded.split_once('@')?;
         let (c, p) = user_info.split_once(':')?;
         let (s, port_str) = host_port.split_once(':')?;
-        (c.to_string(), p.to_string(), s.to_string(), port_str.parse::<u16>().ok()?)
+        (
+            c.to_string(),
+            p.to_string(),
+            s.to_string(),
+            port_str.parse::<u16>().ok()?,
+        )
     };
 
     Some(ProxyNode {
@@ -245,12 +292,17 @@ fn parse_shadowsocks(link: &str, prefix: &str) -> Option<ProxyNode> {
 }
 
 fn parse_hysteria2(link: &str, prefix: &str) -> Option<ProxyNode> {
-    let clean = link.strip_prefix("hysteria2://").or_else(|| link.strip_prefix("hy2://"))?;
+    let clean = link
+        .strip_prefix("hysteria2://")
+        .or_else(|| link.strip_prefix("hy2://"))?;
     let url = Url::parse(&format!("hysteria2://{}", clean)).ok()?;
     let auth = url.username().to_string();
     let server = url.host_str()?.to_string();
     let port = url.port().unwrap_or(443);
-    let tag = url.fragment().map(|f| percent_decode_str(f).decode_utf8_lossy().to_string()).unwrap_or_default();
+    let tag = url
+        .fragment()
+        .map(|f| percent_decode_str(f).decode_utf8_lossy().to_string())
+        .unwrap_or_default();
     let name = build_name(&tag, prefix);
 
     let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
@@ -267,7 +319,9 @@ fn parse_hysteria2(link: &str, prefix: &str) -> Option<ProxyNode> {
         udp: Some(true),
         servername: sni.clone(),
         sni,
-        alpn: query.get("alpn").map(|a| a.split(',').map(|s| s.trim().to_string()).collect()),
+        alpn: query
+            .get("alpn")
+            .map(|a| a.split(',').map(|s| s.trim().to_string()).collect()),
         skip_cert_verify: insecure,
         auth: Some(auth),
         insecure,
@@ -282,7 +336,10 @@ fn parse_tuic(link: &str, prefix: &str) -> Option<ProxyNode> {
     let password = url.password().unwrap_or_default().to_string();
     let server = url.host_str()?.to_string();
     let port = url.port().unwrap_or(443);
-    let tag = url.fragment().map(|f| percent_decode_str(f).decode_utf8_lossy().to_string()).unwrap_or_default();
+    let tag = url
+        .fragment()
+        .map(|f| percent_decode_str(f).decode_utf8_lossy().to_string())
+        .unwrap_or_default();
     let name = build_name(&tag, prefix);
 
     let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
@@ -299,7 +356,9 @@ fn parse_tuic(link: &str, prefix: &str) -> Option<ProxyNode> {
         udp: Some(true),
         servername: sni.clone(),
         sni,
-        alpn: query.get("alpn").map(|a| a.split(',').map(|s| s.trim().to_string()).collect()),
+        alpn: query
+            .get("alpn")
+            .map(|a| a.split(',').map(|s| s.trim().to_string()).collect()),
         skip_cert_verify: query.get("allow_insecure").map(|v| v == "1"),
         raw_name: Some(tag),
         ..Default::default()
@@ -314,9 +373,18 @@ pub fn parse_singbox_outbounds(val: &serde_json::Value, prefix: &str) -> Vec<Pro
 
     let mut nodes = Vec::new();
     for ob in outbounds {
-        let ob_type = ob.get("type").and_then(|v| v.as_str()).unwrap_or_default().to_lowercase();
+        let ob_type = ob
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_lowercase();
         // Skip routing, non-proxy outbounds
-        if ob_type == "direct" || ob_type == "block" || ob_type == "dns" || ob_type == "selector" || ob_type == "urltest" {
+        if ob_type == "direct"
+            || ob_type == "block"
+            || ob_type == "dns"
+            || ob_type == "selector"
+            || ob_type == "urltest"
+        {
             continue;
         }
 
@@ -325,13 +393,20 @@ pub fn parse_singbox_outbounds(val: &serde_json::Value, prefix: &str) -> Vec<Pro
             Some(s) if !s.is_empty() => s.to_string(),
             _ => continue,
         };
-        let port = ob.get("server_port").and_then(|v| v.as_u64()).unwrap_or(443) as u16;
+        let port = ob
+            .get("server_port")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(443) as u16;
 
         let name = build_name(tag, prefix);
 
         let mut node = ProxyNode {
             name,
-            node_type: if ob_type == "shadowsocks" { "ss".into() } else { ob_type.clone() },
+            node_type: if ob_type == "shadowsocks" {
+                "ss".into()
+            } else {
+                ob_type.clone()
+            },
             server,
             port,
             raw_name: Some(tag.to_string()),
@@ -363,17 +438,26 @@ pub fn parse_singbox_outbounds(val: &serde_json::Value, prefix: &str) -> Vec<Pro
             if let Some(reality) = tls.get("reality").and_then(|v| v.as_object()) {
                 let mut ropts = serde_json::Map::new();
                 if let Some(pbk) = reality.get("public_key").and_then(|v| v.as_str()) {
-                    ropts.insert("public-key".into(), serde_json::Value::String(pbk.to_string()));
+                    ropts.insert(
+                        "public-key".into(),
+                        serde_json::Value::String(pbk.to_string()),
+                    );
                 }
                 if let Some(sid) = reality.get("short_id").and_then(|v| v.as_str()) {
-                    ropts.insert("short-id".into(), serde_json::Value::String(sid.to_string()));
+                    ropts.insert(
+                        "short-id".into(),
+                        serde_json::Value::String(sid.to_string()),
+                    );
                 }
                 node.reality_opts = Some(serde_json::Value::Object(ropts));
             }
         }
 
         if let Some(transport) = ob.get("transport").and_then(|v| v.as_object()) {
-            let t_type = transport.get("type").and_then(|v| v.as_str()).unwrap_or("tcp");
+            let t_type = transport
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("tcp");
             node.network = Some(t_type.to_string());
             if t_type == "ws" {
                 let mut ws_opts = serde_json::Map::new();
@@ -387,7 +471,10 @@ pub fn parse_singbox_outbounds(val: &serde_json::Value, prefix: &str) -> Vec<Pro
             } else if t_type == "grpc" {
                 let mut grpc_opts = serde_json::Map::new();
                 if let Some(sn) = transport.get("service_name").and_then(|v| v.as_str()) {
-                    grpc_opts.insert("grpc-service-name".into(), serde_json::Value::String(sn.to_string()));
+                    grpc_opts.insert(
+                        "grpc-service-name".into(),
+                        serde_json::Value::String(sn.to_string()),
+                    );
                 }
                 node.grpc_opts = Some(serde_json::Value::Object(grpc_opts));
             }
@@ -442,7 +529,10 @@ mod tests {
         assert_eq!(nodes[0].node_type, "vless");
         assert_eq!(nodes[0].server, "us.example.com");
         assert_eq!(nodes[0].port, 443);
-        assert_eq!(nodes[0].uuid, Some("a8790b0e-f00e-436f-b1e0-4a81050e50f3".into()));
+        assert_eq!(
+            nodes[0].uuid,
+            Some("a8790b0e-f00e-436f-b1e0-4a81050e50f3".into())
+        );
 
         assert_eq!(nodes[1].name, "HK-SS");
         assert_eq!(nodes[1].node_type, "ss");
@@ -450,5 +540,3 @@ mod tests {
         assert_eq!(nodes[1].cipher, Some("aes-256-gcm".into()));
     }
 }
-
-

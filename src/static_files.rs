@@ -21,7 +21,10 @@ pub async fn static_handler(uri: axum::http::Uri) -> Response {
         let mime = mime_guess::from_path(&path).first_or_octet_stream();
         return Response::builder()
             .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).unwrap())
+            .header(
+                header::CONTENT_TYPE,
+                HeaderValue::from_str(mime.as_ref()).unwrap(),
+            )
             .body(Body::from(file.data))
             .unwrap();
     }
@@ -33,7 +36,10 @@ pub async fn static_handler(uri: axum::http::Uri) -> Response {
             let mime = mime_guess::from_path(&path).first_or_octet_stream();
             return Response::builder()
                 .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).unwrap())
+                .header(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_str(mime.as_ref()).unwrap(),
+                )
                 .body(Body::from(bytes))
                 .unwrap();
         }
@@ -41,7 +47,10 @@ pub async fn static_handler(uri: axum::http::Uri) -> Response {
     if let Some(index) = EmbeddedAssets::get("index.html") {
         Response::builder()
             .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
+            .header(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            )
             .body(Body::from(index.data))
             .unwrap()
     } else {

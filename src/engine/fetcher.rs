@@ -3,11 +3,11 @@ use crate::engine::renamer::is_announcement_node;
 use crate::models::ProxyNode;
 use base64::Engine;
 use reqwest::Client;
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::net::{IpAddr, SocketAddr};
-use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
 #[derive(Debug, Clone)]
@@ -24,7 +24,9 @@ pub struct FetchResult {
 impl FetchResult {
     fn with_prefix(mut self, prefix: &str) -> Self {
         if !prefix.is_empty() {
-            for node in &mut self.nodes { node.name = format!("[{}] {}", prefix, node.name); }
+            for node in &mut self.nodes {
+                node.name = format!("[{}] {}", prefix, node.name);
+            }
         }
         self.prefix = prefix.to_owned();
         self
@@ -60,21 +62,31 @@ const MAX_REDIRECTS: usize = 10;
 
 /// 解析并校验订阅主机的所有地址，供 HTTP 客户端固定连接目标以防 DNS 重绑定。
 async fn resolve_public_addresses(url: &url::Url) -> Result<Vec<SocketAddr>, String> {
-    let host = url.host_str().ok_or_else(|| "订阅链接缺少主机名".to_string())?;
-    let port = url.port_or_known_default().ok_or_else(|| "订阅链接端口无效".to_string())?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| "订阅链接缺少主机名".to_string())?;
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| "订阅链接端口无效".to_string())?;
     let addresses = if let Ok(ip) = host.parse::<IpAddr>() {
         vec![SocketAddr::new(ip, port)]
     } else {
-        tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host((host, port)))
-            .await
-            .map_err(|_| "解析订阅服务器域名超时".to_string())?
-            .map_err(|_| "无法解析订阅服务器域名".to_string())?
-            .collect::<Vec<_>>()
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::net::lookup_host((host, port)),
+        )
+        .await
+        .map_err(|_| "解析订阅服务器域名超时".to_string())?
+        .map_err(|_| "无法解析订阅服务器域名".to_string())?
+        .collect::<Vec<_>>()
     };
     if addresses.is_empty() {
         return Err("订阅服务器域名没有可用地址".into());
     }
-    if addresses.iter().any(|address| crate::security::is_private_or_loopback_ip(&address.ip())) {
+    if addresses
+        .iter()
+        .any(|address| crate::security::is_private_or_loopback_ip(&address.ip()))
+    {
         return Err("订阅服务器解析到禁止访问的本地、内网或保留地址".into());
     }
     Ok(addresses)
@@ -82,11 +94,14 @@ async fn resolve_public_addresses(url: &url::Url) -> Result<Vec<SocketAddr>, Str
 
 /// 每一跳重新解析、校验并固定 DNS 结果，避免重定向及 DNS 重绑定绕过 SSRF 检查。
 async fn fetch_with_safe_redirects(initial_url: &str) -> Result<reqwest::Response, String> {
-    let mut current = url::Url::parse(initial_url).map_err(|_| "订阅链接 URL 格式无效".to_string())?;
+    let mut current =
+        url::Url::parse(initial_url).map_err(|_| "订阅链接 URL 格式无效".to_string())?;
     for redirect_count in 0..=MAX_REDIRECTS {
         crate::security::validate_subscription_url(current.as_str()).map_err(str::to_string)?;
         let addresses = resolve_public_addresses(&current).await?;
-        let host = current.host_str().ok_or_else(|| "订阅链接缺少主机名".to_string())?;
+        let host = current
+            .host_str()
+            .ok_or_else(|| "订阅链接缺少主机名".to_string())?;
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .resolve_to_addrs(host, &addresses)
@@ -96,7 +111,10 @@ async fn fetch_with_safe_redirects(initial_url: &str) -> Result<reqwest::Respons
             .user_agent("ClashMeta/v1.18.0 (Clash.Meta; Mihomo; SubHub)")
             .build()
             .map_err(|e| format!("创建上游 HTTP 客户端失败: {}", e))?;
-        let response = client.get(current.clone()).send().await
+        let response = client
+            .get(current.clone())
+            .send()
+            .await
             .map_err(|e| format!("连接上游订阅超时或网络错误: {}", e))?;
         if !response.status().is_redirection() {
             return Ok(response);
@@ -104,10 +122,14 @@ async fn fetch_with_safe_redirects(initial_url: &str) -> Result<reqwest::Respons
         if redirect_count == MAX_REDIRECTS {
             return Err("上游订阅重定向次数超出限制".into());
         }
-        let location = response.headers().get(reqwest::header::LOCATION)
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
             .and_then(|value| value.to_str().ok())
             .ok_or_else(|| "上游重定向缺少有效 Location".to_string())?;
-        let next = current.join(location).map_err(|_| "上游重定向 URL 无效".to_string())?;
+        let next = current
+            .join(location)
+            .map_err(|_| "上游重定向 URL 无效".to_string())?;
         if current.scheme() == "https" && next.scheme() != "https" {
             return Err("拒绝从 HTTPS 订阅降级重定向到非 HTTPS 地址".into());
         }
@@ -125,40 +147,66 @@ impl SubscriptionFetcher {
     }
 
     /// 只从第二个有效样本开始参与排名；同一轮的重复节点不充当历史样本。
-    pub async fn update_latency_scores(&self, proxies: &[ProxyNode], results: &[super::aggregator::ProbeResult]) -> Vec<Option<u64>> {
-        let samples = results.iter().filter(|r| r.alive).map(|r| (r.proxy_index, r.latency));
+    pub async fn update_latency_scores(
+        &self,
+        proxies: &[ProxyNode],
+        results: &[super::aggregator::ProbeResult],
+    ) -> Vec<Option<u64>> {
+        let samples = results
+            .iter()
+            .filter(|r| r.alive)
+            .map(|r| (r.proxy_index, r.latency));
         self.record_samples(proxies, samples).await
     }
 
-    async fn record_samples(&self, proxies: &[ProxyNode], samples: impl Iterator<Item = (usize, u64)>) -> Vec<Option<u64>> {
+    async fn record_samples(
+        &self,
+        proxies: &[ProxyNode],
+        samples: impl Iterator<Item = (usize, u64)>,
+    ) -> Vec<Option<u64>> {
         let mut ranks = vec![None; proxies.len()];
         let mut groups = HashMap::<_, Vec<_>>::new();
         for (index, sample) in samples {
             if let Some(node) = proxies.get(index) {
-                groups.entry(proxy_fingerprint(node)).or_default().push((index, sample));
+                groups
+                    .entry(proxy_fingerprint(node))
+                    .or_default()
+                    .push((index, sample));
             }
         }
         let mut history = self.latency_scores.write().await;
         let now = Instant::now();
-        history.retain(|_, score| now.duration_since(score.last_seen) < Duration::from_secs(7 * 86400));
+        history.retain(|_, score| {
+            now.duration_since(score.last_seen) < Duration::from_secs(7 * 86400)
+        });
         for (key, group) in groups {
             let sample = group.iter().map(|(_, ms)| ms).sum::<u64>() / group.len() as u64;
             let score = match history.get(&key) {
                 Some(old) => {
                     let smoothed = (old.ewma_ms * 3 + sample + 2) / 4;
-                    for (index, _) in group { ranks[index] = Some(smoothed); }
+                    for (index, _) in group {
+                        ranks[index] = Some(smoothed);
+                    }
                     smoothed
                 }
                 None => sample,
             };
-            history.insert(key, LatencyScore { ewma_ms: score, last_seen: now });
+            history.insert(
+                key,
+                LatencyScore {
+                    ewma_ms: score,
+                    last_seen: now,
+                },
+            );
         }
         const MAX_HISTORY: usize = 20_000;
         if history.len() > MAX_HISTORY {
             let mut ages: Vec<_> = history.iter().map(|(k, v)| (*k, v.last_seen)).collect();
             let excess = ages.len() - MAX_HISTORY;
             ages.select_nth_unstable_by_key(excess, |(_, seen)| *seen);
-            for (key, _) in &ages[..excess] { history.remove(key); }
+            for (key, _) in &ages[..excess] {
+                history.remove(key);
+            }
         }
         ranks
     }
@@ -183,7 +231,12 @@ impl SubscriptionFetcher {
         }
     }
 
-    pub async fn fetch(&self, sub_url: &str, prefix: &str, force_refresh: bool) -> Result<FetchResult, String> {
+    pub async fn fetch(
+        &self,
+        sub_url: &str,
+        prefix: &str,
+        force_refresh: bool,
+    ) -> Result<FetchResult, String> {
         let url = sub_url.trim();
         if let Err(msg) = crate::security::validate_subscription_url(url) {
             return Err(msg.to_string());
@@ -193,7 +246,9 @@ impl SubscriptionFetcher {
         if !url.starts_with("http://") && !url.starts_with("https://") {
             let nodes = parse_subscription_content(url, prefix);
             if nodes.is_empty() {
-                return Err("无法从输入的链接中解析出有效的代理节点，请检查节点链接格式是否正确".into());
+                return Err(
+                    "无法从输入的链接中解析出有效的代理节点，请检查节点链接格式是否正确".into(),
+                );
             }
             let source_type = if nodes.len() == 1 {
                 format!("自建单节点 ({})", nodes[0].node_type.to_uppercase())
@@ -244,24 +299,43 @@ impl SubscriptionFetcher {
         let max_size: usize = 10 * 1024 * 1024;
         if let Some(len) = resp.content_length() {
             if len as usize > max_size {
-                let err_msg = format!("上游响应数据超出大小限制 (最大 10MB，当前 {} MB)", len / (1024 * 1024));
+                let err_msg = format!(
+                    "上游响应数据超出大小限制 (最大 10MB，当前 {} MB)",
+                    len / (1024 * 1024)
+                );
                 return self.stale_or_error(url, prefix, err_msg).await;
             }
         }
 
         let bytes = match resp.bytes().await {
             Ok(bytes) => bytes,
-            Err(e) => return self.stale_or_error(url, prefix, format!("读取订阅响应正文失败: {}", e)).await,
+            Err(e) => {
+                return self
+                    .stale_or_error(url, prefix, format!("读取订阅响应正文失败: {}", e))
+                    .await
+            }
         };
         if bytes.len() > max_size {
-            return self.stale_or_error(url, prefix, "上游响应数据超出大小限制 (最大 10MB)".to_string()).await;
+            return self
+                .stale_or_error(
+                    url,
+                    prefix,
+                    "上游响应数据超出大小限制 (最大 10MB)".to_string(),
+                )
+                .await;
         }
 
         let body_text = String::from_utf8_lossy(&bytes).to_string();
         // Cache canonical names; the same URL can be configured with several prefixes.
         let nodes = parse_subscription_content(&body_text, "");
         if nodes.is_empty() {
-            return self.stale_or_error(url, prefix, "上游返回内容中没有解析到有效节点，已保留上次成功结果".to_string()).await;
+            return self
+                .stale_or_error(
+                    url,
+                    prefix,
+                    "上游返回内容中没有解析到有效节点，已保留上次成功结果".to_string(),
+                )
+                .await;
         }
         let source_type = detect_source_type(url, &body_text, &nodes);
 
@@ -277,10 +351,13 @@ impl SubscriptionFetcher {
 
         {
             let mut map = self.cache.write().await;
-            map.insert(url.to_string(), CacheEntry {
-                result: result.clone(),
-                cached_at: Instant::now(),
-            });
+            map.insert(
+                url.to_string(),
+                CacheEntry {
+                    result: result.clone(),
+                    cached_at: Instant::now(),
+                },
+            );
         }
 
         Ok(result.with_prefix(prefix))
@@ -330,7 +407,11 @@ pub fn parse_user_info(header: &str) -> Option<serde_json::Value> {
 
     let used = upload.saturating_add(download);
     let remaining = if total > used { total - used } else { 0 };
-    let percent_used = if total > 0 { ((used as f64 / total as f64) * 100.0).round() as u32 } else { 0 };
+    let percent_used = if total > 0 {
+        ((used as f64 / total as f64) * 100.0).round() as u32
+    } else {
+        0
+    };
 
     Some(serde_json::json!({
         "upload": upload,
@@ -350,7 +431,10 @@ pub fn parse_subscription_content(content: &str, prefix: &str) -> Vec<ProxyNode>
     }
 
     // 1. Try parse as Clash YAML
-    if trimmed.contains("proxies:") || trimmed.starts_with("port:") || trimmed.starts_with("mixed-port:") {
+    if trimmed.contains("proxies:")
+        || trimmed.starts_with("port:")
+        || trimmed.starts_with("mixed-port:")
+    {
         if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(trimmed) {
             if let Some(proxies_arr) = val.get("proxies").and_then(|p| p.as_sequence()) {
                 let mut nodes = Vec::new();
@@ -416,13 +500,27 @@ pub fn parse_subscription_content(content: &str, prefix: &str) -> Vec<ProxyNode>
 
 pub fn detect_source_type(sub_url: &str, body_text: &str, nodes: &[ProxyNode]) -> String {
     let url = sub_url.to_lowercase();
-    if url.contains(":2096") || url.contains(":2053") || url.contains(":54321") || url.contains("/sub/") || url.contains("/clash/") || url.contains("/xui") || url.contains("3x-ui") {
+    if url.contains(":2096")
+        || url.contains(":2053")
+        || url.contains(":54321")
+        || url.contains("/sub/")
+        || url.contains("/clash/")
+        || url.contains("/xui")
+        || url.contains("3x-ui")
+    {
         return "3X-UI / X-UI".into();
     }
-    if url.contains("v2board") || url.contains("/api/v1/client/subscribe") || url.contains("sspanel") || url.contains("mod_sub") {
+    if url.contains("v2board")
+        || url.contains("/api/v1/client/subscribe")
+        || url.contains("sspanel")
+        || url.contains("mod_sub")
+    {
         return "商业机场 (V2board/SSPanel)".into();
     }
-    if url.contains("github.com") || url.contains("raw.githubusercontent.com") || url.contains("gitlab.com") {
+    if url.contains("github.com")
+        || url.contains("raw.githubusercontent.com")
+        || url.contains("gitlab.com")
+    {
         return "GitHub 托管源".into();
     }
     if url.contains("sub?target=") || url.contains("subconverter") {
@@ -430,7 +528,10 @@ pub fn detect_source_type(sub_url: &str, body_text: &str, nodes: &[ProxyNode]) -
     }
 
     let trimmed = body_text.trim();
-    if trimmed.starts_with("proxies:") || trimmed.contains("proxy-groups:") || trimmed.starts_with("port:") {
+    if trimmed.starts_with("proxies:")
+        || trimmed.contains("proxy-groups:")
+        || trimmed.starts_with("port:")
+    {
         return "Clash YAML".into();
     }
 
@@ -456,9 +557,20 @@ mod tests {
     #[tokio::test]
     async fn rejects_private_and_mapped_loopback_dns_targets() {
         for address in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
-            let url = url::Url::parse(&format!("http://{}/sub", if address.contains(':') { format!("[{}]", address) } else { address.to_string() }))
-                .expect("test URL should parse");
-            assert!(resolve_public_addresses(&url).await.is_err(), "{} must be blocked", address);
+            let url = url::Url::parse(&format!(
+                "http://{}/sub",
+                if address.contains(':') {
+                    format!("[{}]", address)
+                } else {
+                    address.to_string()
+                }
+            ))
+            .expect("test URL should parse");
+            assert!(
+                resolve_public_addresses(&url).await.is_err(),
+                "{} must be blocked",
+                address
+            );
         }
     }
 
@@ -474,10 +586,17 @@ mod tests {
             ..Default::default()
         };
         let duplicates = [proxy.clone(), proxy.clone()];
-        assert_eq!(fetcher.record_samples(&duplicates, [(0, 100), (1, 100)].into_iter()).await, [None, None]);
+        assert_eq!(
+            fetcher
+                .record_samples(&duplicates, [(0, 100), (1, 100)].into_iter())
+                .await,
+            [None, None]
+        );
         let mut renamed = proxy;
         renamed.name = "Airport B · Tokyo".into();
-        let scores = fetcher.record_samples(&[renamed], [(0, 500)].into_iter()).await;
+        let scores = fetcher
+            .record_samples(&[renamed], [(0, 500)].into_iter())
+            .await;
         assert_eq!(scores, [Some(200)]);
     }
 
@@ -508,13 +627,20 @@ mod tests {
         );
 
         let stale = fetcher
-            .stale_or_error("https://example.com/sub", "new-prefix", "upstream failed".into())
+            .stale_or_error(
+                "https://example.com/sub",
+                "new-prefix",
+                "upstream failed".into(),
+            )
             .await
             .expect("cached result should be retained");
 
         assert_eq!(stale.nodes.len(), 1);
         assert_eq!(stale.nodes[0].name, "[new-prefix] cached-node");
-        let fresh = fetcher.fetch("https://example.com/sub", "other", false).await.unwrap();
+        let fresh = fetcher
+            .fetch("https://example.com/sub", "other", false)
+            .await
+            .unwrap();
         assert_eq!(fresh.nodes[0].name, "[other] cached-node");
         assert_eq!(stale.prefix, "new-prefix");
         assert_eq!(stale.refresh_error.as_deref(), Some("upstream failed"));
@@ -524,18 +650,21 @@ mod tests {
     async fn clear_cache_urls_keeps_other_subscription_sources() {
         let fetcher = SubscriptionFetcher::new();
         for url in ["https://a.example/sub", "https://b.example/sub"] {
-            fetcher.cache.write().await.insert(url.to_string(), CacheEntry {
-                result: FetchResult {
-                    url: url.into(),
-                    prefix: String::new(),
-                    nodes: Vec::new(),
-                    user_info: None,
-                    source_type: "test".into(),
-                    updated_at: String::new(),
-                    refresh_error: None,
+            fetcher.cache.write().await.insert(
+                url.to_string(),
+                CacheEntry {
+                    result: FetchResult {
+                        url: url.into(),
+                        prefix: String::new(),
+                        nodes: Vec::new(),
+                        user_info: None,
+                        source_type: "test".into(),
+                        updated_at: String::new(),
+                        refresh_error: None,
+                    },
+                    cached_at: Instant::now(),
                 },
-                cached_at: Instant::now(),
-            });
+            );
         }
         fetcher.clear_cache_urls(&["https://a.example/sub"]).await;
         let map = fetcher.cache.read().await;
@@ -547,7 +676,10 @@ mod tests {
     async fn test_fetch_direct_vless_node_link() {
         let fetcher = SubscriptionFetcher::new();
         let raw_vless = "vless://5935302c-3d1c-4063-9b90-8b66fbb6d71d@154.36.179.51:443?type=tcp&security=reality&pbk=JNB0fv4NYiJr4etyNEu7S7b_hGdhxbPJz2yo0ALhaTw&fp=chrome&sni=www.cloudflare.com&sid=ee1a1954#%E9%80%90%E7%BB%B4%E4%BA%91JP";
-        let res = fetcher.fetch(raw_vless, "", false).await.expect("Should parse vless node directly");
+        let res = fetcher
+            .fetch(raw_vless, "", false)
+            .await
+            .expect("Should parse vless node directly");
         assert_eq!(res.nodes.len(), 1);
         assert_eq!(res.nodes[0].name, "逐维云JP");
         assert_eq!(res.nodes[0].server, "154.36.179.51");
@@ -555,4 +687,3 @@ mod tests {
         assert_eq!(res.nodes[0].node_type, "vless");
     }
 }
-

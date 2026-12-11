@@ -58,16 +58,26 @@ pub async fn load_backup_settings(config_dir: &str) -> BackupSettings {
     BackupSettings::default()
 }
 
-pub async fn save_backup_settings(config_dir: &str, settings: &BackupSettings) -> Result<(), String> {
+pub async fn save_backup_settings(
+    config_dir: &str,
+    settings: &BackupSettings,
+) -> Result<(), String> {
     let file = FilePath::new(config_dir).join("backup_settings.json");
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    tokio::fs::write(&file, json).await.map_err(|e| e.to_string())?;
+    tokio::fs::write(&file, json)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 fn sanitize_backup_filename(name: &str) -> Result<String, String> {
     let clean = name.trim();
-    if clean.is_empty() || clean.contains("..") || clean.contains('/') || clean.contains('\\') || !clean.ends_with(".json") {
+    if clean.is_empty()
+        || clean.contains("..")
+        || clean.contains('/')
+        || clean.contains('\\')
+        || !clean.ends_with(".json")
+    {
         return Err("非法的文件名".into());
     }
     Ok(clean.to_string())
@@ -79,7 +89,9 @@ pub async fn create_backup_archive(
     trigger: &str,
 ) -> Result<BackupArchiveInfo, String> {
     let backups_dir = FilePath::new(config_dir).join("backups");
-    tokio::fs::create_dir_all(&backups_dir).await.map_err(|e| e.to_string())?;
+    tokio::fs::create_dir_all(&backups_dir)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let now = chrono::Utc::now();
     let time_str = now.format("%Y%m%d_%H%M%S").to_string();
@@ -91,7 +103,10 @@ pub async fn create_backup_archive(
 
     for u in users.iter() {
         let cfg = load_user_config(config_dir, &u.username, &u.password_hash).await;
-        configs.insert(u.username.clone(), serde_json::to_value(cfg).unwrap_or(serde_json::Value::Null));
+        configs.insert(
+            u.username.clone(),
+            serde_json::to_value(cfg).unwrap_or(serde_json::Value::Null),
+        );
     }
 
     let payload = serde_json::json!({
@@ -106,7 +121,9 @@ pub async fn create_backup_archive(
     let json_bytes = serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?;
     let size_bytes = json_bytes.len() as u64;
 
-    tokio::fs::write(&target_file, &json_bytes).await.map_err(|e| e.to_string())?;
+    tokio::fs::write(&target_file, &json_bytes)
+        .await
+        .map_err(|e| e.to_string())?;
 
     // Update settings
     let mut settings = load_backup_settings(config_dir).await;
@@ -116,7 +133,12 @@ pub async fn create_backup_archive(
     // Prune old backups exceeding max_retention
     prune_old_backups(config_dir, settings.max_retention).await;
 
-    tracing::info!("✅ 系统快照归档生成成功: {} ({} 字节, 触发方式: {})", filename, size_bytes, trigger);
+    tracing::info!(
+        "✅ 系统快照归档生成成功: {} ({} 字节, 触发方式: {})",
+        filename,
+        size_bytes,
+        trigger
+    );
 
     Ok(BackupArchiveInfo {
         filename,
@@ -138,19 +160,31 @@ pub async fn list_backup_archives(config_dir: &str) -> Vec<BackupArchiveInfo> {
                 let filename = entry.file_name().to_string_lossy().to_string();
                 let metadata = entry.metadata().await.ok();
                 let size_bytes = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
-                let modified = metadata.and_then(|m| m.modified().ok())
+                let modified = metadata
+                    .and_then(|m| m.modified().ok())
                     .map(|st| chrono::DateTime::<chrono::Utc>::from(st).to_rfc3339())
                     .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
-                let trigger_type = if filename.contains("_auto") { "auto" } else { "manual" }.to_string();
+                let trigger_type = if filename.contains("_auto") {
+                    "auto"
+                } else {
+                    "manual"
+                }
+                .to_string();
 
                 // Extract timestamp from filename like subhub_backup_20260830_111136_manual.json
                 let created_at = if let Some(stripped) = filename.strip_prefix("subhub_backup_") {
                     let parts: Vec<&str> = stripped.split('_').collect();
                     if parts.len() >= 2 {
                         let date_str = format!("{}_{}", parts[0], parts[1]);
-                        if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(&date_str, "%Y%m%d_%H%M%S") {
-                            chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(dt, chrono::Utc).to_rfc3339()
+                        if let Ok(dt) =
+                            chrono::NaiveDateTime::parse_from_str(&date_str, "%Y%m%d_%H%M%S")
+                        {
+                            chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(
+                                dt,
+                                chrono::Utc,
+                            )
+                            .to_rfc3339()
                         } else {
                             modified
                         }
@@ -214,14 +248,18 @@ pub async fn restore_backup_archive(
         if let Ok(new_users) = serde_json::from_value::<Vec<User>>(users_val.clone()) {
             let mut users = state.users.write().await;
             *users = new_users.clone();
-            save_users_to_disk(config_dir, &new_users).await.map_err(|e| format!("写入备份用户列表失败: {}", e))?;
+            save_users_to_disk(config_dir, &new_users)
+                .await
+                .map_err(|e| format!("写入备份用户列表失败: {}", e))?;
         }
     }
 
     if let Some(configs_val) = payload.get("configs").and_then(|v| v.as_object()) {
         for (uname, cfg_json) in configs_val {
             if let Ok(cfg) = serde_json::from_value::<UserConfig>(cfg_json.clone()) {
-                save_user_config_to_disk(config_dir, uname, &cfg).await.map_err(|e| format!("写入备份用户配置失败: {}", e))?;
+                save_user_config_to_disk(config_dir, uname, &cfg)
+                    .await
+                    .map_err(|e| format!("写入备份用户配置失败: {}", e))?;
             }
         }
     }
@@ -259,7 +297,9 @@ pub fn spawn_backup_scheduler(config_dir: String, state: AppState) {
                 None => true,
                 Some(time_str) => match chrono::DateTime::parse_from_rfc3339(time_str) {
                     Ok(last_dt) => {
-                        let elapsed = chrono::Utc::now().signed_duration_since(last_dt.with_timezone(&chrono::Utc)).num_seconds();
+                        let elapsed = chrono::Utc::now()
+                            .signed_duration_since(last_dt.with_timezone(&chrono::Utc))
+                            .num_seconds();
                         elapsed >= interval_secs
                     }
                     Err(_) => true,
@@ -267,7 +307,10 @@ pub fn spawn_backup_scheduler(config_dir: String, state: AppState) {
             };
 
             if should_run {
-                tracing::info!("🚀 触发自动定时备份 (周期: {} 小时)...", settings.interval_hours);
+                tracing::info!(
+                    "🚀 触发自动定时备份 (周期: {} 小时)...",
+                    settings.interval_hours
+                );
                 if let Err(e) = create_backup_archive(&config_dir, &state, "auto").await {
                     tracing::error!("❌ 自动定时备份执行失败: {}", e);
                 }

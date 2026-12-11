@@ -378,7 +378,11 @@ lazy_static! {
     static ref ALL_FLAGS_REGEX: Regex = Regex::new(r"[\u{1F1E6}-\u{1F1FF}]{2}").unwrap();
 }
 
-pub fn detect_node_primary_region(name: &str, server: &str, default_region: Option<&str>) -> Option<RegionInfo> {
+pub fn detect_node_primary_region(
+    name: &str,
+    server: &str,
+    default_region: Option<&str>,
+) -> Option<RegionInfo> {
     if let Some(def) = default_region {
         let code = def.trim().to_uppercase();
         if !code.is_empty() {
@@ -452,7 +456,10 @@ pub fn format_node_name(
         if let Some(reg) = region {
             // Remove existing flags and stray regional indicators first to prevent corrupted/duplicate flags
             name = ALL_FLAGS_REGEX.replace_all(&name, "").to_string();
-            name = name.chars().filter(|c| !('\u{1F1E6}'..='\u{1F1FF}').contains(c)).collect::<String>();
+            name = name
+                .chars()
+                .filter(|c| !('\u{1F1E6}'..='\u{1F1FF}').contains(c))
+                .collect::<String>();
             name = name.trim().to_string();
             name = format!("{} {}", reg.flag, name);
         }
@@ -463,23 +470,63 @@ pub fn format_node_name(
 
 pub fn is_announcement_node(name: &str, server: &str, port: u16) -> bool {
     let srv = server.trim().to_lowercase();
-    if ["127.0.0.1", "0.0.0.0", "localhost", "::1", "null", "example.com"].contains(&srv.as_str()) || port == 0 {
+    if [
+        "127.0.0.1",
+        "0.0.0.0",
+        "localhost",
+        "::1",
+        "null",
+        "example.com",
+    ]
+    .contains(&srv.as_str())
+        || port == 0
+    {
         return true;
     }
 
     let clean = name.trim();
     // Strip leading [prefix]
     let stripped = if let Some(idx) = clean.find(']') {
-        if clean.starts_with('[') { clean[idx + 1..].trim() } else { clean }
+        if clean.starts_with('[') {
+            clean[idx + 1..].trim()
+        } else {
+            clean
+        }
     } else {
         clean
     };
 
     let keywords = [
-        "剩余流量", "已用流量", "距离重置", "套餐到期", "到期时间", "官方网站", "官网地址", "最新地址",
-        "通知公告", "客服群组", "使用说明", "重要提示", "套餐重置", "账号到期", "流量剩余", "官网",
-        "发布页", "重置时间", "重置日", "公告", "通知", "维护中", "说明", "套餐", "客服", "群组",
-        "剩余", "到期", "重置", "提示",
+        "剩余流量",
+        "已用流量",
+        "距离重置",
+        "套餐到期",
+        "到期时间",
+        "官方网站",
+        "官网地址",
+        "最新地址",
+        "通知公告",
+        "客服群组",
+        "使用说明",
+        "重要提示",
+        "套餐重置",
+        "账号到期",
+        "流量剩余",
+        "官网",
+        "发布页",
+        "重置时间",
+        "重置日",
+        "公告",
+        "通知",
+        "维护中",
+        "说明",
+        "套餐",
+        "客服",
+        "群组",
+        "剩余",
+        "到期",
+        "重置",
+        "提示",
     ];
 
     for kw in keywords {
@@ -502,8 +549,21 @@ pub fn is_announcement_node(name: &str, server: &str, port: u16) -> bool {
         }
     }
 
-    let stripped_symbols = stripped.replace(&['-', '_', '–', '—', ' ', ':', '：', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '∞', '%'][..], "").to_lowercase();
-    if ["tb", "gb", "mb", "kb", "套餐", "重置", "剩余", "到期", "通知", "公告", "官网", "提示", "说明", "群组", "客服"].contains(&stripped_symbols.as_str()) {
+    let stripped_symbols = stripped
+        .replace(
+            &[
+                '-', '_', '–', '—', ' ', ':', '：', '0', '1', '2', '3', '4', '5', '6', '7', '8',
+                '9', '.', '∞', '%',
+            ][..],
+            "",
+        )
+        .to_lowercase();
+    if [
+        "tb", "gb", "mb", "kb", "套餐", "重置", "剩余", "到期", "通知", "公告", "官网", "提示",
+        "说明", "群组", "客服",
+    ]
+    .contains(&stripped_symbols.as_str())
+    {
         return true;
     }
 
@@ -528,10 +588,16 @@ mod tests {
     #[test]
     fn argentina_true_positives() {
         assert_eq!(region_code("阿根廷-01", "node.example.com"), Some("AR"));
-        assert_eq!(region_code("Argentina · Buenos Aires", "node.example.com"), Some("AR"));
+        assert_eq!(
+            region_code("Argentina · Buenos Aires", "node.example.com"),
+            Some("AR")
+        );
         assert_eq!(region_code("AR|专线", "node.example.com"), Some("AR"));
         assert_eq!(region_code("EZE-hy2", "node.example.com"), Some("AR"));
-        assert_eq!(region_code("布宜诺斯艾利斯", "node.example.com"), Some("AR"));
+        assert_eq!(
+            region_code("布宜诺斯艾利斯", "node.example.com"),
+            Some("AR")
+        );
     }
 
     #[test]
