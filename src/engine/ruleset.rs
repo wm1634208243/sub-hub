@@ -340,17 +340,32 @@ const PREVIEW_GEOSITE_SAMPLES: &[(&str, &[&str])] = &[
             "steamusercontent.com",
         ],
     ),
-    ("epicgames", &["epicgames.com", "unrealengine.com", "fortnite.com"]),
+    (
+        "epicgames",
+        &["epicgames.com", "unrealengine.com", "fortnite.com"],
+    ),
     ("ea", &["ea.com", "origin.com", "battlefield.com"]),
-    ("riot", &["riotgames.com", "leagueoflegends.com", "valorant.com"]),
-    ("blizzard", &["blizzard.com", "battle.net", "playoverwatch.com"]),
+    (
+        "riot",
+        &["riotgames.com", "leagueoflegends.com", "valorant.com"],
+    ),
+    (
+        "blizzard",
+        &["blizzard.com", "battle.net", "playoverwatch.com"],
+    ),
     (
         "playstation",
         &["playstation.com", "sonyentertainmentnetwork.com"],
     ),
     (
         "apple",
-        &["apple.com", "icloud.com", "me.com", "mzstatic.com", "cdn-apple.com"],
+        &[
+            "apple.com",
+            "icloud.com",
+            "me.com",
+            "mzstatic.com",
+            "cdn-apple.com",
+        ],
     ),
     (
         "microsoft",
@@ -366,7 +381,12 @@ const PREVIEW_GEOSITE_SAMPLES: &[(&str, &[&str])] = &[
     ),
     (
         "github",
-        &["github.com", "githubusercontent.com", "githubassets.com", "ghcr.io"],
+        &[
+            "github.com",
+            "githubusercontent.com",
+            "githubassets.com",
+            "ghcr.io",
+        ],
     ),
     ("gitlab", &["gitlab.com", "gitlab.io"]),
     (
@@ -385,7 +405,11 @@ const PREVIEW_GEOSITE_SAMPLES: &[(&str, &[&str])] = &[
     ),
     (
         "category-ads-all",
-        &["doubleclick.net", "googlesyndication.com", "adservice.google.com"],
+        &[
+            "doubleclick.net",
+            "googlesyndication.com",
+            "adservice.google.com",
+        ],
     ),
     ("private", &["localhost", "local", "lan"]),
 ];
@@ -530,9 +554,7 @@ pub fn detect_custom_rule_conflicts(config: &UserConfig) -> Vec<RuleConflictHint
                 custom_kind: "proxy_keyword".into(),
                 custom_value: keyword.to_string(),
                 shadowed_by: earlier,
-                message: format!(
-                    "自定义代理关键词 {keyword} 可能与更靠前的场景 GEOSITE 规则冲突"
-                ),
+                message: format!("自定义代理关键词 {keyword} 可能与更靠前的场景 GEOSITE 规则冲突"),
             });
         }
     }
@@ -691,7 +713,12 @@ fn match_preview_rule(
         let cidr = parts[1].trim();
         let policy = parts[2].trim().to_string();
         if input_kind == "ip" && ip_matches_cidr_prefix(raw, cidr) {
-            return Some((true, policy, true, Some("IP 预览仅做前缀/精确粗匹配".into())));
+            return Some((
+                true,
+                policy,
+                true,
+                Some("IP 预览仅做前缀/精确粗匹配".into()),
+            ));
         }
         return Some((false, String::new(), false, None));
     }
@@ -1016,7 +1043,11 @@ mod tests {
     fn rule_hit_preview_prefers_scene_geosite_over_match() {
         let hit = preview_rule_hit(&UserConfig::default(), "www.netflix.com");
         assert_eq!(hit.input_kind, "domain");
-        assert!(hit.matched_rule.as_deref().unwrap().contains("GEOSITE,netflix"));
+        assert!(hit
+            .matched_rule
+            .as_deref()
+            .unwrap()
+            .contains("GEOSITE,netflix"));
         assert_eq!(hit.policy.as_deref(), Some("🎬 国际流媒体"));
         assert!(hit.approximate);
     }
@@ -1053,7 +1084,8 @@ mod tests {
         config.proxy_domains = vec!["dup.example".into()];
         config.direct_domains = vec!["dup.example".into()];
         let hints = detect_custom_rule_conflicts(&config);
-        assert!(hints.iter().any(|hint| hint.severity == "error"
-            && hint.custom_value == "dup.example"));
+        assert!(hints
+            .iter()
+            .any(|hint| hint.severity == "error" && hint.custom_value == "dup.example"));
     }
 }
