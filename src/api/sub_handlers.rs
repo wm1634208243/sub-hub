@@ -1,6 +1,6 @@
 use crate::api::auth_handlers::AppState;
 use crate::api::config_handlers::{load_user_config, record_access_log};
-use crate::engine::aggregator::aggregate_clash_yaml;
+use crate::engine::aggregator::aggregate_clash_yaml_with_cache;
 use crate::engine::format_converter::{
     convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json,
     convert_to_surge_conf, convert_to_surge_list, describe_client_target, resolve_client_target,
@@ -239,7 +239,13 @@ pub async fn unified_sub_handler(
         state.fetcher.clear_cache_urls(&urls).await;
     }
 
-    match aggregate_clash_yaml(&cfg, &state.fetcher).await {
+    match aggregate_clash_yaml_with_cache(
+        &cfg,
+        &state.fetcher,
+        Some(std::path::Path::new(&state.config_dir)),
+    )
+    .await
+    {
         Ok(agg) => {
             let mut res = match target {
                 "singbox" => {

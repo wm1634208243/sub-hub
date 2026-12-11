@@ -1,9 +1,13 @@
 use crate::engine::fetcher::{proxy_fingerprint, SubscriptionFetcher};
-use crate::engine::renamer::{detect_node_primary_region, format_node_name, REGION_FLAGS};
+use crate::engine::geoip::resolve_server_countries;
+use crate::engine::renamer::{
+    detect_node_primary_region, format_node_name, OTHER_REGION, REGION_FLAGS,
+};
 use crate::engine::ruleset::{allow_process_rules_for_platforms, build_rules, RuleBuildOptions};
 use crate::models::{ProxyNode, ScenarioPoolConfig, UserConfig};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 fn proxy_rank_key(is_alive: Option<bool>, score_ms: Option<u64>) -> (bool, u64) {
     (is_alive == Some(false), score_ms.unwrap_or(u64::MAX))
@@ -43,6 +47,14 @@ pub async fn aggregate_clash_yaml(
     config: &UserConfig,
     fetcher: &SubscriptionFetcher,
 ) -> Result<AggregatedResult, String> {
+    aggregate_clash_yaml_with_cache(config, fetcher, None).await
+}
+
+pub async fn aggregate_clash_yaml_with_cache(
+    config: &UserConfig,
+    fetcher: &SubscriptionFetcher,
+    cache_dir: Option<&Path>,
+) -> Result<AggregatedResult, String> {
     let mut all_proxies: Vec<ProxyNode> = Vec::new();
     let mut sub_group_map: Vec<(String, Vec<String>)> = Vec::new();
 
@@ -74,6 +86,14 @@ pub async fn aggregate_clash_yaml(
         (*sub, res)
     });
     let fetched_results = futures::future::join_all(fetch_futs).await;
+
+    let geoip_servers: Vec<String> = fetched_results
+        .iter()
+        .filter_map(|(_, res)| res.as_ref().ok())
+        .flat_map(|res| res.nodes.iter().map(|n| n.server.clone()))
+        .collect();
+    let geoip_map =
+        resolve_server_countries(cache_dir, geoip_servers, config.enable_geo_ip_lookup).await;
 
     for (sub, fetched_res) in fetched_results {
         let mut sub_upload: u64 = 0;
@@ -225,6 +245,7 @@ pub async fn aggregate_clash_yaml(
                     }
                 }
 
+                let geoip_country = geoip_map.get(&node.server).map(|s| s.as_str());
                 let formatted = format_node_name(
                     &node.name,
                     &node.server,
@@ -232,6 +253,7 @@ pub async fn aggregate_clash_yaml(
                     config.enable_clean_ad_and_rate,
                     &config.custom_rename_rules,
                     sub.default_region.as_deref(),
+                    geoip_country,
                 );
 
                 let duplicate_base_name = formatted.clone();
@@ -292,6 +314,7 @@ pub async fn aggregate_clash_yaml(
                 );
 
                 node.name = formatted.clone();
+                node.default_region = sub.default_region.clone();
                 node.extra.remove("name");
                 push_unique_group_node(&mut current_sub_nodes, &formatted);
                 if config.deduplicate_nodes {
@@ -445,9 +468,17 @@ pub async fn aggregate_clash_yaml(
     // 1. Regional node grouping
     let mut node_region_map: HashMap<String, String> = HashMap::new(); // nodeName -> regionCode
     for p in &active_proxies {
-        if let Some(reg) =
-            detect_node_primary_region(&p.name, &p.server, p.default_region.as_deref())
-        {
+        let geoip_country = if config.enable_geo_ip_lookup {
+            geoip_map.get(&p.server).map(|s| s.as_str())
+        } else {
+            None
+        };
+        if let Some(reg) = detect_node_primary_region(
+            &p.name,
+            &p.server,
+            p.default_region.as_deref(),
+            geoip_country,
+        ) {
             node_region_map.insert(p.name.clone(), reg.code.to_string());
         }
     }
@@ -467,6 +498,17 @@ pub async fn aggregate_clash_yaml(
             let auto_name = format!("{} {} · 自动切换", reg.flag, reg.name);
             region_auto_groups.push((auto_name, matched));
         }
+    }
+
+    // Unrecognized / other: flagless nodes get a dedicated auto group for batch prefer.
+    let unmatched: Vec<String> = manual_node_names
+        .iter()
+        .filter(|name| !node_region_map.contains_key(*name))
+        .cloned()
+        .collect();
+    if !unmatched.is_empty() {
+        let auto_name = format!("{} {} · 自动切换", OTHER_REGION.flag, OTHER_REGION.name);
+        region_auto_groups.push((auto_name, unmatched));
     }
 
     // 2. Candidate Pool Filtering for URLTest & Fallback
@@ -1652,6 +1694,67 @@ mod tests {
                     .any(|candidate| candidate.as_str() == node_names.first().copied()));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn flagless_nodes_land_in_unrecognized_region_group() {
+        use crate::models::SubscriptionItem;
+
+        // Public IP + brand-less name with no region tokens; GeoIP off so it stays unrecognized.
+        let link = "vless://5935302c-3d1c-4063-9b90-8b66fbb6d71d@203.0.113.10:443?type=tcp&security=reality&pbk=JNB0fv4NYiJr4etyNEu7S7b_hGdhxbPJz2yo0ALhaTw&fp=chrome&sni=www.cloudflare.com&sid=ee1a1954#Premium-Edge-01";
+        let mut config = UserConfig {
+            deduplicate_nodes: true,
+            enable_auto_flags: false,
+            enable_clean_ad_and_rate: false,
+            enable_geo_ip_lookup: false,
+            ..UserConfig::default()
+        };
+        config.subscriptions = vec![SubscriptionItem {
+            id: "source-x".into(),
+            name: "Source X".into(),
+            url: link.into(),
+            prefix: None,
+            default_region: None,
+            custom_expire: None,
+            enabled: true,
+            auto_refresh_interval: 60,
+            status: None,
+            error: None,
+            nodes_count: None,
+            source_type: None,
+            user_info: None,
+            updated_at: None,
+        }];
+
+        let result = aggregate_clash_yaml(&config, &SubscriptionFetcher::new())
+            .await
+            .unwrap();
+        let yaml: serde_yaml::Value = serde_yaml::from_str(&result.yaml).unwrap();
+        let groups = yaml["proxy-groups"].as_sequence().unwrap();
+        let other = groups
+            .iter()
+            .find(|group| group["name"] == "🌐 未识别 · 自动切换")
+            .expect("unrecognized region group must exist for flagless nodes");
+        assert_eq!(other["type"].as_str(), Some("url-test"));
+        let listed = other["proxies"].as_sequence().unwrap();
+        assert!(
+            listed.iter().any(|p| {
+                p.as_str()
+                    .map(|name| name.contains("Premium-Edge-01"))
+                    .unwrap_or(false)
+            }),
+            "flagless node should be listed under 未识别, got: {:?}",
+            listed
+        );
+        let master = groups
+            .iter()
+            .find(|group| group["name"] == "🚀 节点选择")
+            .unwrap();
+        assert!(master["proxies"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate == "🌐 未识别 · 自动切换"));
     }
 
     #[tokio::test]
