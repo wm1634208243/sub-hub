@@ -227,8 +227,7 @@ pub async fn unified_sub_handler(
 
     // Determine target format from query (`target=`), path, or User-Agent sniff.
     let path = uri.path().to_lowercase();
-    let (target, target_source) =
-        resolve_client_target(&path, query.target.as_deref(), ua);
+    let (target, target_source) = resolve_client_target(&path, query.target.as_deref(), ua);
     let target_hint = describe_client_target(target);
 
     if query.force.unwrap_or(false) || query.refresh.unwrap_or(false) {

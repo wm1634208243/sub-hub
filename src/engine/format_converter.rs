@@ -477,11 +477,7 @@ fn inject_shadowrocket_cn_fallbacks(
         return;
     }
     for domain in SHADOWROCKET_CN_FALLBACK_DOMAINS {
-        push_unique_rule(
-            format!("DOMAIN-SUFFIX,{domain},DIRECT"),
-            out,
-            seen,
-        );
+        push_unique_rule(format!("DOMAIN-SUFFIX,{domain},DIRECT"), out, seen);
     }
     *injected = true;
 }
@@ -577,11 +573,7 @@ fn rewrite_rules_for_shadowrocket(rules: &[String]) -> Vec<String> {
                         &mut out,
                         &mut seen,
                     );
-                    push_unique_rule(
-                        format!("DOMAIN-SUFFIX,t.me,{policy}"),
-                        &mut out,
-                        &mut seen,
-                    );
+                    push_unique_rule(format!("DOMAIN-SUFFIX,t.me,{policy}"), &mut out, &mut seen);
                 }
                 "github" => push_unique_rule(
                     format!("DOMAIN-SUFFIX,github.com,{policy}"),
@@ -628,11 +620,7 @@ fn rewrite_rules_for_shadowrocket(rules: &[String]) -> Vec<String> {
             // Classical CN domain fallbacks before GEOIP/MATCH so DIRECT still
             // works when remote RULE-SET fetch fails.
             if rule.starts_with("GEOIP,") || rule.starts_with("MATCH,") {
-                inject_shadowrocket_cn_fallbacks(
-                    &mut out,
-                    &mut seen,
-                    &mut injected_cn_fallback,
-                );
+                inject_shadowrocket_cn_fallbacks(&mut out, &mut seen, &mut injected_cn_fallback);
             }
             push_unique_rule(rule.clone(), &mut out, &mut seen);
         }
@@ -829,10 +817,7 @@ pub fn convert_to_surge_conf(proxies: &[ProxyNode]) -> String {
     }
 
     let scenario_opts = {
-        let mut opts = vec![
-            "🚀 节点选择".to_string(),
-            "⚡ 自动优选".to_string(),
-        ];
+        let mut opts = vec!["🚀 节点选择".to_string(), "⚡ 自动优选".to_string()];
         for (name, _) in &region_groups {
             opts.push(name.clone());
         }
@@ -1263,10 +1248,7 @@ pub fn convert_to_singbox_json(proxies: &[ProxyNode]) -> String {
     selector_outbounds.push("direct".to_string());
     selector_outbounds.dedup();
 
-    let mut scenario_outbounds = vec![
-        "🚀 节点选择".to_string(),
-        "⚡ 自动优选".to_string(),
-    ];
+    let mut scenario_outbounds = vec!["🚀 节点选择".to_string(), "⚡ 自动优选".to_string()];
     for (name, _) in &region_groups {
         scenario_outbounds.push(name.clone());
     }
@@ -1306,7 +1288,10 @@ pub fn convert_to_singbox_json(proxies: &[ProxyNode]) -> String {
         ("🤖 AI 专线", scenario_outbounds.clone()),
         ("🎬 国际流媒体", scenario_outbounds.clone()),
         ("📲 Telegram", scenario_outbounds.clone()),
-        ("🐟 漏网之鱼", vec!["🚀 节点选择".to_string(), "direct".to_string()]),
+        (
+            "🐟 漏网之鱼",
+            vec!["🚀 节点选择".to_string(), "direct".to_string()],
+        ),
     ] {
         final_outbounds.push(serde_json::json!({
             "type": "selector",
