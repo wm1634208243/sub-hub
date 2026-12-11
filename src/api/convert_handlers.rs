@@ -158,7 +158,7 @@ async fn process_conversion_nodes(
 
         // Apply emoji and renaming
         if emoji {
-            node.name = format_node_name(&node.name, &node.server, true, true, &[], None);
+            node.name = format_node_name(&node.name, &node.server, true, true, &[], None, None);
         }
 
         // Apply UDP and Skip Cert Verify overrides

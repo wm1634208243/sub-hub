@@ -1506,7 +1506,7 @@
                     <span>🌐 IP/域名 GeoIP 识别</span>
                     <span class="text-[10px] bg-indigo-500/10 text-indigo-400 px-1.5 py-0.2 rounded border border-indigo-500/20">离线定位</span>
                   </div>
-                  <div class="text-xs text-slate-400 mt-1">当节点名无地区时，自动根据服务器 IP 或域名定位国家</div>
+                  <div class="text-xs text-slate-400 mt-1">当节点名无地区时，按服务器 IP/域名离线 GeoIP（country.mmdb）定位；仍无法识别的节点进入「🌐 未识别」自动组</div>
                 </div>
                 <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
                   <input type="checkbox" v-model="config.enableGeoIpLookup" @change="markDirty" class="sr-only peer">
@@ -7372,37 +7372,58 @@ function main(config, profileName) {
           }
         };
 
+        // Keep in sync with src/engine/renamer.rs REGION_FLAGS (word-boundary ISO / IATA tokens).
         const REGION_FLAGS_DICT = [
-          { flag: '🇭🇰', regex: /(香港|hong\s*kong|hkg|🇭🇰|\b(hk|hkg)\b)/i },
-          { flag: '🇹🇼', regex: /(台湾|taiwan|tpe|hsinchu|🇹🇼|\b(tw|twn)\b)/i },
-          { flag: '🇯🇵', regex: /(日本|japan|tokyo|osaka|nrt|hnd|kix|东京|大阪|🇯🇵|\b(jp|jpn)\b)/i },
-          { flag: '🇸🇬', regex: /(新加坡|singapore|sin|狮城|🇸🇬|\b(sg|sgp)\b)/i },
-          { flag: '🇺🇸', regex: /(美国|united\s*states|usa|lax|sfo|nyc|sjc|iad|ord|sea|pdx|dfw|atl|ewr|洛杉矶|圣何塞|西雅图|纽约|芝加哥|硅谷|波特兰|达拉斯|亚特兰大|🇺🇸|\b(us|usa)\b)/i },
-          { flag: '🇰🇷', regex: /(韩国|korea|sel|seoul|icn|首尔|仁川|🇰🇷|\b(kr|kor)\b)/i },
-          { flag: '🇬🇧', regex: /(英国|united\s*kingdom|uk|gb|london|lhr|伦敦|🇬🇧|\b(uk|gb|gbr)\b)/i },
-          { flag: '🇩🇪', regex: /(德国|germany|fra|frankfurt|法兰克福|柏林|🇩🇪|\b(de|deu)\b)/i },
-          { flag: '🇫🇷', regex: /(法国|france|paris|cdg|巴黎|🇫🇷|\b(fr|fra)\b)/i },
-          { flag: '🇨🇦', regex: /(加拿大|canada|toronto|vancouver|yyz|yvr|多伦多|温哥华|🇨🇦|\b(ca|can)\b)/i },
-          { flag: '🇦🇺', regex: /(澳大利亚|澳洲|australia|sydney|melbourne|syd|mel|悉尼|墨尔本|🇦🇺|\b(au|aus)\b)/i },
-          { flag: '🇷🇺', regex: /(俄罗斯|russia|moscow|svo|莫斯科|圣彼得堡|🇷🇺)/i },
-          { flag: '🇮🇳', regex: /(印度|india|delhi|mumbai|孟买|德里|🇮🇳|\b(ind)\b)/i },
-          { flag: '🇹🇭', regex: /(泰国|thailand|bangkok|bkk|曼谷|🇹🇭|\b(th|tha)\b)/i },
-          { flag: '🇻🇳', regex: /(越南|vietnam|hanoi|sgn|河内|胡志明|🇻🇳|\b(vn|vnm)\b)/i },
-          { flag: '🇲🇾', regex: /(马来西亚|malaysia|kuala|kul|吉隆坡|大马|🇲🇾|\b(mys)\b)/i },
-          { flag: '🇵🇭', regex: /(菲律宾|philippines|manila|马尼拉|🇵🇭|\b(phl)\b)/i },
-          { flag: '🇹🇷', regex: /(土耳其|turkey|istanbul|ist|伊斯坦布尔|🇹🇷|\b(tur)\b)/i },
-          { flag: '🇦🇷', regex: /(阿根廷|argentina|🇦🇷|\b(arg)\b)/i },
-          { flag: '🇧🇷', regex: /(巴西|brazil|sao\s*paulo|sao|圣保罗|🇧🇷|\b(bra)\b)/i },
-          { flag: '🇳🇱', regex: /(荷兰|netherlands|amsterdam|ams|阿姆斯特丹|🇳🇱|\b(nld)\b)/i },
-          { flag: '🇨🇭', regex: /(瑞士|switzerland|zurich|苏黎世|🇨🇭|\b(che)\b)/i },
-          { flag: '🇸🇪', regex: /(瑞典|sweden|stockholm|斯德哥尔摩|🇸🇪|\b(swe)\b)/i },
-          { flag: '🇮🇹', regex: /(意大利|italy|milan|rome|米兰|罗马|🇮🇹|\b(ita)\b)/i },
-          { flag: '🇪🇸', regex: /(西班牙|spain|madrid|barcelona|马德里|巴塞罗那|🇪🇸|\b(esp)\b)/i },
-          { flag: '🇦🇪', regex: /(阿联酋|迪拜|uae|dubai|dxb|🇦🇪|\b(are)\b)/i }
+          { code: 'HK', flag: '🇭🇰', regex: /(香港|HongKong|Hong Kong|\bHK\b|HKG|HKT|HKBN)/i },
+          { code: 'TW', flag: '🇹🇼', regex: /(台湾|臺灣|Taiwan|\bTW\b|TaiWan|TWN|Hinet)/i },
+          { code: 'JP', flag: '🇯🇵', regex: /(日本|东京|大阪|埼玉|Japan|\bJP\b|Tokyo|Osaka|\bNRT\b|\bHND\b|\bKIX\b)/i },
+          { code: 'SG', flag: '🇸🇬', regex: /(新加坡|狮城|Singapore|\bSG\b|\bSIN\b|\bSGP\b)/i },
+          { code: 'US', flag: '🇺🇸', regex: /(美国|美國|洛杉矶|硅谷|西雅图|达拉斯|芝加哥|纽约|波特兰|United States|USA|\bUS\b|\bLA\b|\bLAX\b|\bSJC\b|\bSEA\b|\bDFW\b|\bORD\b|\bJFK\b|\bEWR\b|\bSFO\b|\bPHX\b)/i },
+          { code: 'KR', flag: '🇰🇷', regex: /(韩国|首尔|Korea|\bKR\b|KOR|Seoul|\bICN\b)/i },
+          { code: 'GB', flag: '🇬🇧', regex: /(英国|伦敦|United Kingdom|\bUK\b|London|\bLHR\b|\bGB\b)/i },
+          { code: 'DE', flag: '🇩🇪', regex: /(德国|法兰克福|Germany|\bDE\b|Frankfurt|\bFRA\b)/i },
+          { code: 'FR', flag: '🇫🇷', regex: /(法国|巴黎|France|\bFR\b|Paris|\bCDG\b)/i },
+          { code: 'CA', flag: '🇨🇦', regex: /(加拿大|温哥华|多伦多|Canada|\bCA\b|Vancouver|Toronto|\bYVR\b|\bYYZ\b)/i },
+          { code: 'AU', flag: '🇦🇺', regex: /(澳大利亚|澳洲|悉尼|墨尔本|Australia|\bAU\b|Sydney|Melbourne|\bSYD\b|\bMEL\b)/i },
+          { code: 'RU', flag: '🇷🇺', regex: /(俄罗斯|莫斯科|Russia|\bRU\b|Moscow|\bSVO\b|\bDME\b)/i },
+          // MY/IN/IT: uppercase ISO only (avoid English-word false positives)
+          { code: 'IN', flag: '🇮🇳', regex: /(印度|孟买|India|Mumbai|\bBOM\b|\bDEL\b)/i, upperIso: /\bIN\b/ },
+          { code: 'TH', flag: '🇹🇭', regex: /(泰国|曼谷|Thailand|\bTH\b|Bangkok|\bBKK\b)/i },
+          { code: 'VN', flag: '🇻🇳', regex: /(越南|河内|胡志明|Vietnam|\bVN\b|Hanoi|\bSGN\b)/i },
+          { code: 'MY', flag: '🇲🇾', regex: /(马来西亚|大马|吉隆坡|Malaysia|Kuala Lumpur|\bKUL\b)/i, upperIso: /\bMY\b/ },
+          { code: 'PH', flag: '🇵🇭', regex: /(菲律宾|马尼拉|Philippines|\bPH\b|Manila|\bMNL\b)/i },
+          { code: 'TR', flag: '🇹🇷', regex: /(土耳其|伊斯坦布尔|Turkey|\bTR\b|Istanbul|\bIST\b)/i },
+          { code: 'AR', flag: '🇦🇷', regex: /(阿根廷|布宜诺斯艾利斯|Argentina|\bAR\b|Buenos Aires|\bEZE\b)/i },
+          { code: 'BR', flag: '🇧🇷', regex: /(巴西|圣保罗|Brazil|\bBR\b|Sao Paulo|\bGRU\b)/i },
+          { code: 'NL', flag: '🇳🇱', regex: /(荷兰|阿姆斯特丹|Netherlands|\bNL\b|Amsterdam|\bAMS\b)/i },
+          { code: 'CH', flag: '🇨🇭', regex: /(瑞士|苏黎世|Switzerland|\bCH\b|Zurich|\bZRH\b)/i },
+          { code: 'SE', flag: '🇸🇪', regex: /(瑞典|斯德哥尔摩|Sweden|\bSE\b|Stockholm|\bARN\b)/i },
+          { code: 'IT', flag: '🇮🇹', regex: /(意大利|米兰|罗马|Italy|Milan|Rome|\bMXP\b|\bFCO\b)/i, upperIso: /\bIT\b/ },
+          { code: 'ES', flag: '🇪🇸', regex: /(西班牙|马德里|Spain|\bES\b|Madrid|\bMAD\b)/i },
+          { code: 'AE', flag: '🇦🇪', regex: /(阿联酋|迪拜|\bUAE\b|Dubai|\bDXB\b)/i }
+        ];
+        const PROVIDER_NAME_MARKERS = [
+          'raksmart', 'bandwagon', 'bwh', 'vultr', 'linode', 'digitalocean',
+          'hetzner', 'contabo', 'cloudflare', 'amazonaws', 'aliyun', 'alibabacloud',
+          'tencent', 'oraclecloud', '搬瓦工'
         ];
 
-        const FLAG_EMOJI_REGEX = /^[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/;
         const ANY_FLAG_EMOJI_REGEX = /[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/g;
+
+        const looksLikeProviderBrand = (text) => {
+          const lower = String(text || '').toLowerCase();
+          return PROVIDER_NAME_MARKERS.some((marker) => lower.includes(marker));
+        };
+
+        const matchRegionFlag = (text) => {
+          if (!text) return null;
+          for (const reg of REGION_FLAGS_DICT) {
+            if (reg.regex.test(text) || (reg.upperIso && reg.upperIso.test(text))) {
+              return reg.flag;
+            }
+          }
+          return null;
+        };
 
         const previewRenamedResult = computed(() => {
           let name = (testSampleNodeName.value || '').trim();
@@ -7410,10 +7431,10 @@ function main(config, profileName) {
           if (!name) return '';
 
           if (config.value.enableCleanAdAndRate !== false) {
-            name = name.replace(/[(（\[【\s]*(?:[xX*×]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:倍率?|[xX*×]))[)）\]】\s]*/g, ' ');
-            name = name.replace(/[(（\[【\s]*(?:剩余流量|已用流量|到期时间|剩余|到期)[\s:：]*[^\s,|)）\]】]+[)）\]】\s]*/gi, ' ');
-            name = name.replace(/[(（\[【\s]*(?:官网地址|官方网站|最新地址|官网|发布页)[\s:：]*[a-zA-Z0-9_\-\.\:\/]+[)）\]】\s]*/gi, ' ');
-            name = name.replace(/[(（\[【]\s*[)）\]】]/g, ' ');
+            // Mirror Rust TRAFFIC_SUFFIX / AD_MULTIPLIER / DOMAIN_PROMO cleaning loosely for live preview.
+            name = name.replace(/-\d+(?:\.\d+)?\s*(?:KB|MB|GB|TB|PB|K|M|G|T)(?:-∞)?/gi, '');
+            name = name.replace(/(?:\([0-9.]+x\)|\[[0-9.]+倍率?\]|-[0-9.]+x|\b[0-9.]+x\b)/gi, '');
+            name = name.replace(/(?:https?:\/\/)?(?:www\.)?[a-zA-Z0-9-]+\.(?:com|xyz|net|org|top|vip|club|me|cc|io|cn|site|info|link|icu)(?:\/[^\s]*)?/gi, '');
             name = name.replace(/\s+/g, ' ').trim();
           }
 
@@ -7433,39 +7454,36 @@ function main(config, profileName) {
           }
 
           if (config.value.enableAutoFlags !== false) {
-            if (!FLAG_EMOJI_REGEX.test(name)) {
-              let matchedFlag = null;
+            let matchedFlag = null;
 
-              // 1. Name keywords
-              for (const reg of REGION_FLAGS_DICT) {
-                if (reg.regex.test(name)) {
-                  matchedFlag = reg.flag;
-                  break;
-                }
+            // Existing flag emoji wins (same as Rust detect order after default_region).
+            for (const reg of REGION_FLAGS_DICT) {
+              if (name.includes(reg.flag)) {
+                matchedFlag = reg.flag;
+                break;
               }
+            }
 
-              // 2. Server domain keywords
-              if (!matchedFlag && server) {
-                for (const reg of REGION_FLAGS_DICT) {
-                  if (reg.regex.test(server)) {
-                    matchedFlag = reg.flag;
-                    break;
-                  }
-                }
-              }
+            // Name keywords (skip provider brands)
+            if (!matchedFlag && !looksLikeProviderBrand(name)) {
+              matchedFlag = matchRegionFlag(name);
+            }
 
-              // 3. Fallback heuristic for live preview
-              if (!matchedFlag && config.value.enableGeoIpLookup !== false && server) {
-                if (/^(64\.|104\.|172\.|198\.|199\.|208\.|152\.)/.test(server)) matchedFlag = '🇺🇸';
-                else if (/^(45\.76\.|45\.32\.|139\.180\.)/.test(server)) matchedFlag = '🇯🇵';
-                else if (/^(47\.52\.|47\.90\.|149\.129\.)/.test(server)) matchedFlag = '🇭🇰';
-                else matchedFlag = '🌐';
-              }
+            // Server hostname keywords (skip provider brands)
+            if (!matchedFlag && server && !looksLikeProviderBrand(server)) {
+              matchedFlag = matchRegionFlag(server);
+            }
 
-              if (matchedFlag) {
-                name = name.replace(ANY_FLAG_EMOJI_REGEX, '').trim();
-                name = `${matchedFlag} ${name}`;
-              }
+            // Offline GeoIP is server-side (MMDB). Live preview does not invent
+            // crude IP-prefix countries; unmatched nodes belong in 🌐 未识别.
+            if (!matchedFlag && config.value.enableGeoIpLookup !== false && server) {
+              // Keep name flagless in preview; aggregation still places them in 未识别 group.
+              matchedFlag = null;
+            }
+
+            if (matchedFlag) {
+              name = name.replace(ANY_FLAG_EMOJI_REGEX, '').trim();
+              name = `${matchedFlag} ${name}`;
             }
           }
 

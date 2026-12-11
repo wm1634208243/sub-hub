@@ -9,6 +9,14 @@ macro_rules! ascii_tok {
     };
 }
 
+/// Ambiguous ISO codes that are also common English words (`my` / `in` / `it`).
+/// Match only the uppercase form so `my-vps` / `Node in use` do not false-positive.
+macro_rules! ascii_tok_upper {
+    ($token:literal) => {
+        concat!(r"(?-i:\b", $token, r"\b)")
+    };
+}
+
 #[derive(Debug, Clone)]
 pub struct RegionInfo {
     pub code: &'static str,
@@ -195,13 +203,12 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         name: "印度",
         flag: "🇮🇳",
         pattern: concat!(
-            "(?i)(印度|孟买|India|",
-            ascii_tok!("IN"),
-            "|Mumbai|",
+            "(?i)(印度|孟买|India|Mumbai|",
             ascii_tok!("BOM"),
             "|",
             ascii_tok!("DEL"),
-            ")"
+            ")|",
+            ascii_tok_upper!("IN")
         ),
     },
     RegionInfo {
@@ -233,11 +240,10 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         name: "马来西亚",
         flag: "🇲🇾",
         pattern: concat!(
-            "(?i)(马来西亚|大马|吉隆坡|Malaysia|",
-            ascii_tok!("MY"),
-            "|Kuala Lumpur|",
+            "(?i)(马来西亚|大马|吉隆坡|Malaysia|Kuala Lumpur|",
             ascii_tok!("KUL"),
-            ")"
+            ")|",
+            ascii_tok_upper!("MY")
         ),
     },
     RegionInfo {
@@ -329,13 +335,12 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         name: "意大利",
         flag: "🇮🇹",
         pattern: concat!(
-            "(?i)(意大利|米兰|罗马|Italy|",
-            ascii_tok!("IT"),
-            "|Milan|Rome|",
+            "(?i)(意大利|米兰|罗马|Italy|Milan|Rome|",
             ascii_tok!("MXP"),
             "|",
             ascii_tok!("FCO"),
-            ")"
+            ")|",
+            ascii_tok_upper!("IT")
         ),
     },
     RegionInfo {
@@ -364,6 +369,33 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
     },
 ];
 
+/// Catch-all region for nodes with no detectable country (manual list escape hatch).
+pub const OTHER_REGION: RegionInfo = RegionInfo {
+    code: "UN",
+    name: "未识别",
+    flag: "🌐",
+    pattern: "",
+};
+
+/// Airport / brand tokens that look like ISO codes when lowercased inside hostnames.
+const PROVIDER_NAME_MARKERS: &[&str] = &[
+    "raksmart",
+    "bandwagon",
+    "bwh",
+    "vultr",
+    "linode",
+    "digitalocean",
+    "hetzner",
+    "contabo",
+    "cloudflare",
+    "amazonaws",
+    "aliyun",
+    "alibabacloud",
+    "tencent",
+    "oraclecloud",
+    "搬瓦工",
+];
+
 lazy_static! {
     static ref REGION_REGEXES: Vec<(RegionInfo, Regex)> = {
         REGION_FLAGS
@@ -371,42 +403,89 @@ lazy_static! {
             .map(|r| (r.clone(), Regex::new(r.pattern).unwrap()))
             .collect()
     };
-    static ref TRAFFIC_SUFFIX_REGEX: Regex = Regex::new(r"(?i)-\d+(?:\.\d+)?\s*(?:KB|MB|GB|TB|PB|K|M|G|T)(?:-∞)?").unwrap();
-    static ref AD_MULTIPLIER_REGEX: Regex = Regex::new(r"(?i)(?:\([0-9.]+x\)|\[[0-9.]+倍率?\]|-[0-9.]+x|\b[0-9.]+x\b)").unwrap();
-    static ref DOMAIN_PROMO_REGEX: Regex = Regex::new(r"(?i)(?:https?://)?(?:www\.)?[a-zA-Z0-9-]+\.(?:com|xyz|net|org|top|vip|club|me|cc|io|cn|site|info|link|icu)(?:/[^\s]*)?").unwrap();
+    static ref TRAFFIC_SUFFIX_REGEX: Regex =
+        Regex::new(r"(?i)-\d+(?:\.\d+)?\s*(?:KB|MB|GB|TB|PB|K|M|G|T)(?:-∞)?").unwrap();
+    static ref AD_MULTIPLIER_REGEX: Regex =
+        Regex::new(r"(?i)(?:\([0-9.]+x\)|\[[0-9.]+倍率?\]|-[0-9.]+x|\b[0-9.]+x\b)").unwrap();
+    static ref DOMAIN_PROMO_REGEX: Regex = Regex::new(
+        r"(?i)(?:https?://)?(?:www\.)?[a-zA-Z0-9-]+\.(?:com|xyz|net|org|top|vip|club|me|cc|io|cn|site|info|link|icu)(?:/[^\s]*)?"
+    )
+    .unwrap();
     static ref DUMMY_ANNOUNCEMENT_REGEX: Regex = Regex::new(r"(?i)^(?:剩余流量|已用流量|距离重置|套餐到期|到期时间|官网地址|官方网站|最新地址|通知公告|客服群组|使用说明|重要提示|套餐|TB|GB|MB|重置|剩余|到期|通知|公告|说明|提示)[\s:：0-9a-zA-Z._\-–—∞%]*$").unwrap();
     static ref ALL_FLAGS_REGEX: Regex = Regex::new(r"[\u{1F1E6}-\u{1F1FF}]{2}").unwrap();
 }
 
+fn region_from_code(code: &str) -> Option<RegionInfo> {
+    let code = code.trim().to_uppercase();
+    if code.is_empty() || code == OTHER_REGION.code {
+        return None;
+    }
+    REGION_FLAGS.iter().find(|r| r.code == code).cloned()
+}
+
+fn name_looks_like_provider_brand(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    PROVIDER_NAME_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
+}
+
+fn match_region_in_text(text: &str) -> Option<RegionInfo> {
+    for (info, reg) in REGION_REGEXES.iter() {
+        if reg.is_match(text) {
+            return Some(info.clone());
+        }
+    }
+    None
+}
+
+/// Detect the primary region for a node.
+///
+/// Priority: explicit default → existing flag emoji → name keywords → server
+/// hostname keywords → offline GeoIP country code (when provided).
 pub fn detect_node_primary_region(
     name: &str,
     server: &str,
     default_region: Option<&str>,
+    geoip_country: Option<&str>,
 ) -> Option<RegionInfo> {
     if let Some(def) = default_region {
-        let code = def.trim().to_uppercase();
-        if !code.is_empty() {
-            if let Some(r) = REGION_FLAGS.iter().find(|r| r.code == code) {
-                return Some(r.clone());
-            }
+        if let Some(r) = region_from_code(def) {
+            return Some(r);
+        }
+    }
+
+    // Prefer an already-injected flag so post-rename grouping stays stable.
+    for reg in REGION_FLAGS {
+        if name.contains(reg.flag) {
+            return Some(reg.clone());
         }
     }
 
     // 1. Clean name from traffic suffixes
     let clean_name = TRAFFIC_SUFFIX_REGEX.replace_all(name, "");
 
-    // 2. Pattern matching in node name
-    for (info, reg) in REGION_REGEXES.iter() {
-        if reg.is_match(&clean_name) {
-            return Some(info.clone());
+    // 2. Pattern matching in node name.
+    // Skip known provider brands (RakSmart, Vultr, …) so embedded letter pairs
+    // cannot invent a country; GeoIP / explicit region still apply below.
+    if !name_looks_like_provider_brand(&clean_name) {
+        if let Some(reg) = match_region_in_text(&clean_name) {
+            return Some(reg);
         }
     }
 
     // 3. Pattern matching in server hostname
     let srv_lower = server.to_lowercase();
-    for (info, reg) in REGION_REGEXES.iter() {
-        if reg.is_match(&srv_lower) {
-            return Some(info.clone());
+    if !srv_lower.is_empty() && !name_looks_like_provider_brand(&srv_lower) {
+        if let Some(reg) = match_region_in_text(&srv_lower) {
+            return Some(reg);
+        }
+    }
+
+    // 4. Offline GeoIP country (ISO code from MMDB / resolver)
+    if let Some(code) = geoip_country {
+        if let Some(r) = region_from_code(code) {
+            return Some(r);
         }
     }
 
@@ -420,6 +499,7 @@ pub fn format_node_name(
     enable_clean_ad_and_rate: bool,
     custom_rename_rules: &[CustomRenameRule],
     default_region: Option<&str>,
+    geoip_country: Option<&str>,
 ) -> String {
     let mut name: String = raw_name
         .replace('\u{FFFD}', "")
@@ -452,7 +532,7 @@ pub fn format_node_name(
 
     // 3. Inject Auto Flags
     if enable_auto_flags {
-        let region = detect_node_primary_region(&name, server, default_region);
+        let region = detect_node_primary_region(&name, server, default_region, geoip_country);
         if let Some(reg) = region {
             // Remove existing flags and stray regional indicators first to prevent corrupted/duplicate flags
             name = ALL_FLAGS_REGEX.replace_all(&name, "").to_string();
@@ -575,7 +655,7 @@ mod tests {
     use super::*;
 
     fn region_code(name: &str, server: &str) -> Option<&'static str> {
-        detect_node_primary_region(name, server, None).map(|r| r.code)
+        detect_node_primary_region(name, server, None, None).map(|r| r.code)
     }
 
     #[test]
@@ -583,6 +663,7 @@ mod tests {
         assert_eq!(region_code("RakSmart-wm", "example.com"), None);
         assert_eq!(region_code("RakSmart-双ISP", "example.com"), None);
         assert_eq!(region_code("优选 · RakSmart · 自动切换", "1.2.3.4"), None);
+        assert_eq!(region_code("线路A", "ar.raksmart.com"), None);
     }
 
     #[test]
@@ -607,6 +688,10 @@ mod tests {
         assert_eq!(region_code("Auto-优选", "node.example.com"), None);
         assert_eq!(region_code("Dedicated-line", "node.example.com"), None);
         assert_eq!(region_code("Admin-panel", "node.example.com"), None);
+        assert_eq!(region_code("my-premium", "node.example.com"), None);
+        assert_eq!(region_code("Node in use", "node.example.com"), None);
+        assert_eq!(region_code("bit-relay", "node.example.com"), None);
+        assert_eq!(region_code("Vultr-直连", "node.example.com"), None);
     }
 
     #[test]
@@ -617,11 +702,32 @@ mod tests {
         assert_eq!(region_code("US-Seattle", "node.example.com"), Some("US"));
         assert_eq!(region_code("Australia-SYD", "node.example.com"), Some("AU"));
         assert_eq!(region_code("AU-melbourne", "node.example.com"), Some("AU"));
+        assert_eq!(region_code("MY-01", "node.example.com"), Some("MY"));
+        assert_eq!(region_code("IN-01", "node.example.com"), Some("IN"));
+        assert_eq!(region_code("IT-01", "node.example.com"), Some("IT"));
     }
 
     #[test]
     fn switzerland_ch_does_not_match_china() {
         assert_eq!(region_code("China-HK", "node.example.com"), Some("HK"));
         assert_eq!(region_code("瑞士 · CH-ZRH", "node.example.com"), Some("CH"));
+    }
+
+    #[test]
+    fn geoip_country_fills_when_name_has_no_signal() {
+        assert_eq!(
+            detect_node_primary_region("premium-01", "1.2.3.4", None, Some("JP")).map(|r| r.code),
+            Some("JP")
+        );
+        assert_eq!(
+            detect_node_primary_region("premium-01", "1.2.3.4", None, Some("UN")).map(|r| r.code),
+            None
+        );
+    }
+
+    #[test]
+    fn format_node_name_uses_geoip_flag() {
+        let named = format_node_name("edge-01", "8.8.8.8", true, true, &[], None, Some("US"));
+        assert!(named.starts_with("🇺🇸"), "{named}");
     }
 }

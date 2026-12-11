@@ -1,4 +1,4 @@
-use crate::engine::renamer::{detect_node_primary_region, REGION_FLAGS};
+use crate::engine::renamer::{detect_node_primary_region, OTHER_REGION, REGION_FLAGS};
 use crate::models::ProxyNode;
 use base64::Engine;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
@@ -15,19 +15,35 @@ fn is_virtual_info_node(proxy: &ProxyNode) -> bool {
 /// Region url-test groups aligned with Clash aggregator naming (`🇭🇰 香港 · 自动切换`).
 fn collect_region_auto_groups(proxies: &[ProxyNode]) -> Vec<(String, Vec<String>)> {
     let mut groups = Vec::new();
+    let mut matched_names = HashSet::new();
     for reg in REGION_FLAGS {
         let matched: Vec<String> = proxies
             .iter()
             .filter(|p| !is_virtual_info_node(p))
             .filter(|p| {
-                detect_node_primary_region(&p.name, &p.server, p.default_region.as_deref())
+                detect_node_primary_region(&p.name, &p.server, p.default_region.as_deref(), None)
                     .map_or(false, |info| info.code == reg.code)
             })
             .map(|p| p.name.clone())
             .collect();
         if !matched.is_empty() {
+            for name in &matched {
+                matched_names.insert(name.clone());
+            }
             groups.push((format!("{} {} · 自动切换", reg.flag, reg.name), matched));
         }
+    }
+    let unmatched: Vec<String> = proxies
+        .iter()
+        .filter(|p| !is_virtual_info_node(p))
+        .map(|p| p.name.clone())
+        .filter(|name| !matched_names.contains(name))
+        .collect();
+    if !unmatched.is_empty() {
+        groups.push((
+            format!("{} {} · 自动切换", OTHER_REGION.flag, OTHER_REGION.name),
+            unmatched,
+        ));
     }
     groups
 }

@@ -163,14 +163,18 @@ pub async fn save_config_handler(
     let previous = load_user_config(&state.config_dir, &uname, &secret).await;
     payload.subscription_token = previous.subscription_token.clone();
     payload.token_expires_at = previous.token_expires_at.clone();
-    let _ = validate_generated_config(&payload, &state.fetcher)
-        .await
-        .map_err(|error| {
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({ "error": error })),
-            )
-        })?;
+    let _ = validate_generated_config(
+        &payload,
+        &state.fetcher,
+        Some(std::path::Path::new(&state.config_dir)),
+    )
+    .await
+    .map_err(|error| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "error": error })),
+        )
+    })?;
     if serde_json::to_value(&previous).ok() != serde_json::to_value(&payload).ok() {
         save_config_history_snapshot(&state.config_dir, &uname, &secret, &previous)
             .await
@@ -371,12 +375,17 @@ pub async fn restore_config_history_handler(
 async fn validate_generated_config(
     config: &UserConfig,
     fetcher: &crate::engine::fetcher::SubscriptionFetcher,
+    cache_dir: Option<&std::path::Path>,
 ) -> Result<(serde_yaml::Value, crate::engine::aggregator::DuplicateAudit), String> {
     let mut preview_config = config.clone();
     preview_config.enable_dead_node_filter = false;
     preview_config.enable_latency_sort = false;
-    let aggregated =
-        crate::engine::aggregator::aggregate_clash_yaml(&preview_config, fetcher).await?;
+    let aggregated = crate::engine::aggregator::aggregate_clash_yaml_with_cache(
+        &preview_config,
+        fetcher,
+        cache_dir,
+    )
+    .await?;
     let yaml: serde_yaml::Value = serde_yaml::from_str(&aggregated.yaml)
         .map_err(|e| format!("生成配置 YAML 校验失败: {}", e))?;
     let groups = yaml
@@ -460,14 +469,18 @@ pub async fn validate_config_handler(
     candidate.subscription_token = saved_cfg.subscription_token;
     candidate.token_expires_at = saved_cfg.token_expires_at;
 
-    let (yaml, duplicate_audit) = validate_generated_config(&candidate, &state.fetcher)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({ "error": e })),
-            )
-        })?;
+    let (yaml, duplicate_audit) = validate_generated_config(
+        &candidate,
+        &state.fetcher,
+        Some(std::path::Path::new(&state.config_dir)),
+    )
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "error": e })),
+        )
+    })?;
     let proxies = yaml
         .get("proxies")
         .and_then(serde_yaml::Value::as_sequence)
@@ -691,8 +704,16 @@ pub async fn inspect_nodes_handler(
             )
         })?;
 
+    let geoip_map = crate::engine::geoip::resolve_server_countries(
+        Some(std::path::Path::new(&state.config_dir)),
+        res.nodes.iter().map(|n| n.server.clone()),
+        cfg.enable_geo_ip_lookup,
+    )
+    .await;
+
     let mut nodes_json = Vec::new();
     for node in &res.nodes {
+        let geoip_country = geoip_map.get(&node.server).map(|s| s.as_str());
         let formatted = crate::engine::renamer::format_node_name(
             &node.name,
             &node.server,
@@ -700,15 +721,21 @@ pub async fn inspect_nodes_handler(
             cfg.enable_clean_ad_and_rate,
             &cfg.custom_rename_rules,
             sub.default_region.as_deref(),
+            geoip_country,
         );
         let region = crate::engine::renamer::detect_node_primary_region(
             &formatted,
             &node.server,
             sub.default_region.as_deref(),
+            geoip_country,
         );
         let (country_code, country_name, country_flag) = match region {
             Some(r) => (r.code.to_string(), r.name.to_string(), r.flag.to_string()),
-            None => ("UN".into(), "其它".into(), "🌐".into()),
+            None => (
+                crate::engine::renamer::OTHER_REGION.code.into(),
+                crate::engine::renamer::OTHER_REGION.name.into(),
+                crate::engine::renamer::OTHER_REGION.flag.into(),
+            ),
         };
 
         nodes_json.push(serde_json::json!({
@@ -1065,10 +1092,14 @@ pub struct PreviewRenamePayload {
     pub sample_nodes: Vec<serde_json::Value>,
     #[serde(default, alias = "sampleNames")]
     pub sample_names: Vec<String>,
+    #[serde(default, alias = "sampleServers")]
+    pub sample_servers: Vec<String>,
     #[serde(default = "default_true", alias = "enableAutoFlags")]
     pub enable_auto_flags: bool,
     #[serde(default = "default_true", alias = "enableCleanAdAndRate")]
     pub enable_clean_ad_and_rate: bool,
+    #[serde(default = "default_true", alias = "enableGeoIpLookup")]
+    pub enable_geo_ip_lookup: bool,
     #[serde(default, alias = "customRenameRules")]
     pub custom_rename_rules: Vec<crate::models::CustomRenameRule>,
     #[serde(default, alias = "defaultRegion")]
@@ -1080,22 +1111,47 @@ fn default_true() -> bool {
 }
 
 pub async fn preview_rename_handler(
+    State(state): State<AppState>,
     Json(payload): Json<PreviewRenamePayload>,
 ) -> Json<serde_json::Value> {
-    let mut names = payload.sample_names;
-    if names.is_empty() {
-        for node in payload.sample_nodes {
-            if let Some(n) = node.get("name").and_then(|s| s.as_str()) {
-                names.push(n.to_string());
+    let mut samples: Vec<(String, String)> = Vec::new();
+    if !payload.sample_names.is_empty() {
+        for (idx, name) in payload.sample_names.iter().enumerate() {
+            let server = payload.sample_servers.get(idx).cloned().unwrap_or_default();
+            samples.push((name.clone(), server));
+        }
+    } else {
+        for node in &payload.sample_nodes {
+            let name = node
+                .get("name")
+                .and_then(|s| s.as_str())
+                .unwrap_or_default()
+                .to_string();
+            if name.is_empty() {
+                continue;
             }
+            let server = node
+                .get("server")
+                .and_then(|s| s.as_str())
+                .unwrap_or_default()
+                .to_string();
+            samples.push((name, server));
         }
     }
 
+    let geoip_map = crate::engine::geoip::resolve_server_countries(
+        Some(std::path::Path::new(&state.config_dir)),
+        samples.iter().map(|(_, server)| server.clone()),
+        payload.enable_geo_ip_lookup,
+    )
+    .await;
+
     let mut results = Vec::new();
-    for name in names {
+    for (name, server) in samples {
+        let geoip_country = geoip_map.get(&server).map(|s| s.as_str());
         let formatted = format_node_name(
             &name,
-            "",
+            &server,
             payload.enable_auto_flags,
             payload.enable_clean_ad_and_rate,
             &payload.custom_rename_rules,
@@ -1104,9 +1160,11 @@ pub async fn preview_rename_handler(
             } else {
                 Some(&payload.default_region)
             },
+            geoip_country,
         );
         results.push(serde_json::json!({
             "original": name,
+            "server": server,
             "formatted": formatted
         }));
     }
@@ -1963,9 +2021,10 @@ mod tests {
     #[tokio::test]
     async fn generated_default_config_passes_yaml_and_rule_reference_validation() {
         let fetcher = crate::engine::fetcher::SubscriptionFetcher::new();
-        let (yaml, duplicate_audit) = validate_generated_config(&UserConfig::default(), &fetcher)
-            .await
-            .expect("default generated config should be structurally valid");
+        let (yaml, duplicate_audit) =
+            validate_generated_config(&UserConfig::default(), &fetcher, None)
+                .await
+                .expect("default generated config should be structurally valid");
         assert_eq!(duplicate_audit.exact_duplicate_count, 0);
         assert!(yaml
             .get("proxy-groups")
