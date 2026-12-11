@@ -776,21 +776,43 @@
             </div>
 
             <!-- 主推：🤖 智能自适应订阅直链 (高亮卡片) -->
-            <div class="bg-gradient-to-r from-cyan-950/40 to-blue-950/40 border border-cyan-500/30 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5 text-xs text-cyan-300 font-bold">
-                  <span>🤖 智能自适应订阅直链</span>
-                  <span class="text-[10px] bg-cyan-500/20 text-cyan-200 px-1.5 py-0.2 rounded border border-cyan-400/30 font-normal">全客户端通用 · 自动适配格式</span>
+            <div class="bg-gradient-to-r from-cyan-950/40 to-blue-950/40 border border-cyan-500/30 rounded-2xl p-3 space-y-2.5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-1.5 text-xs text-cyan-300 font-bold flex-wrap">
+                    <span>🤖 智能自适应订阅直链</span>
+                    <span class="text-[10px] bg-cyan-500/20 text-cyan-200 px-1.5 py-0.2 rounded border border-cyan-400/30 font-normal">UA 嗅探 · 可强制 target=</span>
+                  </div>
+                  <div class="text-xs font-mono text-slate-200 truncate mt-0.5 select-all">{{ smartSubUrl }}</div>
+                  <p class="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                    未指定 <code class="text-cyan-300/90 font-mono">target=</code> 时按客户端 User-Agent 自动下发。
+                    当前浏览器会被识别为：
+                    <span class="text-cyan-200 font-medium">{{ uaSniffPreview.label }}</span>
+                    <span class="text-slate-500">({{ uaSniffPreview.target }})</span>
+                    — 误判时请用下方强制链接。
+                  </p>
                 </div>
-                <div class="text-xs font-mono text-slate-200 truncate mt-0.5 select-all">{{ smartSubUrl }}</div>
+                <button 
+                  @click="copySmartSubUrl" 
+                  class="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-semibold shrink-0 shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
+                  <span>复制通用直链</span>
+                </button>
               </div>
-              <button 
-                @click="copySmartSubUrl" 
-                class="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-semibold shrink-0 shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
-                <span>复制通用直链</span>
-              </button>
+              <div class="flex flex-wrap gap-1.5 pt-1 border-t border-cyan-500/15">
+                <span class="text-[10px] text-slate-500 self-center mr-0.5">强制格式：</span>
+                <button
+                  v-for="item in forcedTargetLinks"
+                  :key="item.target"
+                  type="button"
+                  @click="copyForcedTargetUrl(item.target, item.label)"
+                  class="text-[10px] px-2 py-1 rounded-lg border border-slate-700/80 bg-slate-950/60 hover:bg-slate-900 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  :title="item.url"
+                >
+                  {{ item.short }}
+                </button>
+              </div>
             </div>
 
             <!-- 折叠/展开独立客户端格式链接 -->
@@ -854,17 +876,22 @@
                   </button>
                 </div>
 
-                <!-- 4. Surge Proxy List -->
+                <!-- 4. Surge full conf -->
                 <div class="app-subscription-link-card bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex flex-col justify-between gap-1.5">
                   <div class="min-w-0">
-                    <div class="text-[10px] text-rose-400 font-bold uppercase tracking-wide">⚡ Surge (Proxy List)</div>
-                    <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ surgeUrl }}</div>
+                    <div class="text-[10px] text-rose-400 font-bold uppercase tracking-wide">⚡ Surge 完整配置</div>
+                    <div class="text-[11px] font-mono text-slate-400 truncate select-all">{{ surgeConfUrl }}</div>
                   </div>
-                  <button @click="copySurgeUrl" class="w-full py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 rounded-lg text-xs font-medium transition-colors cursor-pointer text-center">
-                    复制 Surge 列表
+                  <button @click="copySurgeConfUrl" class="w-full py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 rounded-lg text-xs font-medium transition-colors cursor-pointer text-center">
+                    复制 Surge .conf
                   </button>
                 </div>
               </div>
+              <p class="text-[10px] text-slate-500 pt-1">
+                Surge 仅需节点列表（policy-path）时用
+                <button type="button" @click="copySurgeListUrl" class="text-rose-300/90 hover:text-rose-200 underline underline-offset-2 cursor-pointer font-mono">{{ surgeListUrl }}</button>
+                ；小火箭配置依赖远程 RULE-SET，墙内失败时配置内已含 DOMAIN-SUFFIX 降级与说明注释。
+              </p>
             </div>
           </div>
 
@@ -927,7 +954,7 @@
                 class="bg-slate-950 hover:bg-slate-800 border border-rose-500/30 hover:border-rose-500/60 p-2.5 rounded-xl text-left cursor-pointer transition-all space-y-0.5"
               >
                 <div class="text-[11px] font-bold text-rose-400 flex items-center justify-between">
-                  <span>⚡ Surge Rules</span>
+                  <span>⚡ Surge .conf</span>
                   <span v-if="compilingLocalTarget === 'surge'" class="animate-spin text-xs">⏳</span>
                 </div>
                 <div class="text-[10px] text-slate-400">下载 .conf 规则</div>
@@ -3118,9 +3145,9 @@
                     <div class="text-[11px] font-bold text-amber-400">📦 Sing-Box JSON</div>
                     <div class="text-[10px] text-slate-500">Sing-Box / NekoBox</div>
                   </button>
-                  <button @click="copySurgeUrl" class="bg-slate-900 hover:bg-slate-800 border border-slate-800 p-2 rounded-xl text-left cursor-pointer transition-all">
-                    <div class="text-[11px] font-bold text-rose-400">⚡ Surge List</div>
-                    <div class="text-[10px] text-slate-500">Policy-Path 列表</div>
+                  <button @click="copySurgeConfUrl" class="bg-slate-900 hover:bg-slate-800 border border-slate-800 p-2 rounded-xl text-left cursor-pointer transition-all">
+                    <div class="text-[11px] font-bold text-rose-400">⚡ Surge .conf</div>
+                    <div class="text-[10px] text-slate-500">完整策略组 + 规则</div>
                   </button>
                 </div>
               </div>
@@ -3223,10 +3250,10 @@
                 <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
                   <div class="flex items-center gap-2">
                     <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center">3</span>
-                    <span class="text-xs font-bold text-white">选择地区优选组</span>
+                    <span class="text-xs font-bold text-white">地区组与 RULE-SET 说明</span>
                   </div>
                   <p class="text-[11px] text-slate-400">
-                    选择「🚀 节点选择」或具体地区自动切换组；旧版 Base64 节点订阅仍可继续使用，但不包含策略组。
+                    选择「🚀 节点选择」或地区自动切换组。大类分流依赖 jsDelivr 远程 RULE-SET；墙内/离线失败时配置顶部注释与 DOMAIN-SUFFIX 降级规则仍会生效。强制格式：<code class="text-emerald-300 font-mono">&amp;target=shadowrocket</code>。
                   </p>
                 </div>
               </div>
@@ -3238,7 +3265,7 @@
                     <span class="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center">1</span>
                     <span class="text-xs font-bold text-white">复制 Sing-Box 配置直链</span>
                   </div>
-                  <p class="text-[11px] text-slate-400">点击下方按钮复制 Sing-Box JSON 配置直链：</p>
+                  <p class="text-[11px] text-slate-400">含 AI / 流媒体 / TG 场景组与地区 url-test，路由规则与 Clash 对齐：</p>
                   <button 
                     @click="copySingBoxUrl" 
                     class="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
@@ -3273,24 +3300,31 @@
                 <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
                   <div class="flex items-center gap-2">
                     <span class="w-6 h-6 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center justify-center">1</span>
-                    <span class="text-xs font-bold text-white">复制 Surge Proxy 列表直链</span>
+                    <span class="text-xs font-bold text-white">复制 Surge 完整配置直链</span>
                   </div>
-                  <p class="text-[11px] text-slate-400">点击下方按钮复制 Surge 策略列表直链：</p>
+                  <p class="text-[11px] text-slate-400">推荐一等公民路径：完整 .conf（含 AI/流媒体场景组与 RULE-SET 分流）：</p>
                   <button 
-                    @click="copySurgeUrl" 
+                    @click="copySurgeConfUrl" 
                     class="w-full py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
                   >
-                    复制 Surge 规则链接
+                    复制 Surge .conf
+                  </button>
+                  <button 
+                    @click="copySurgeListUrl" 
+                    class="w-full py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 rounded-xl text-[11px] font-medium transition-all cursor-pointer"
+                  >
+                    仅复制 Proxy List（policy-path）
                   </button>
                 </div>
 
                 <div class="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2.5">
                   <div class="flex items-center gap-2">
                     <span class="w-6 h-6 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center justify-center">2</span>
-                    <span class="text-xs font-bold text-white">配置 [Proxy Group]</span>
+                    <span class="text-xs font-bold text-white">导入完整配置或挂 policy-path</span>
                   </div>
                   <p class="text-[11px] text-slate-400">
-                    在 Surge 配置文件中的策略组下添加 <code class="text-rose-300 font-mono">policy-path=直链URL</code> 外部策略集。
+                    完整 .conf：Surge → 配置 → 从 URL 下载。<br>
+                    仅列表：在现有配置的策略组中添加 <code class="text-rose-300 font-mono">policy-path=列表URL</code>。
                   </p>
                 </div>
 
@@ -3300,7 +3334,7 @@
                     <span class="text-xs font-bold text-white">保存并重载 Surge</span>
                   </div>
                   <p class="text-[11px] text-slate-400">
-                    保存配置后 Surge 将自动拉取策略集并注入分流列表中。
+                    重载后即可使用与 Clash 对齐的场景分流。误判格式时用 <code class="text-rose-300 font-mono">&amp;target=surge</code> 强制。
                   </p>
                 </div>
               </div>
@@ -7279,9 +7313,57 @@ function main(config, profileName) {
           return `${origin}/api/sing-box.json?token=${config.value.subscriptionToken}`;
         });
 
-        const surgeUrl = computed(() => {
+        const surgeListUrl = computed(() => {
           const origin = publicOrigin.value;
           return `${origin}/api/surge.list?token=${config.value.subscriptionToken}`;
+        });
+
+        const surgeConfUrl = computed(() => {
+          const origin = publicOrigin.value;
+          return `${origin}/api/surge.conf?token=${config.value.subscriptionToken}`;
+        });
+
+        // Back-compat alias used by older UI bindings
+        const surgeUrl = surgeConfUrl;
+
+        const detectClientTargetLocal = (ua) => {
+          const u = (ua || '').toLowerCase();
+          if (/sing-box|singbox|\bsfa\b|\bsfi\b|\bsfm\b/.test(u)) return 'singbox';
+          if (u.includes('surge')) return 'surge';
+          if (/quantumult|quanx/.test(u)) return 'quanx';
+          if (/shadowrocket|v2rayn|v2rayng|nekobox|karing/.test(u)) return 'base64';
+          return 'clash';
+        };
+
+        const describeClientTargetLocal = (target) => {
+          const map = {
+            singbox: 'Sing-Box JSON（场景分流 + 地区 url-test）',
+            surge: 'Surge 完整配置（策略组 + 规则）',
+            'surge-list': 'Surge Proxy List（仅节点列表）',
+            shadowrocket: 'Shadowrocket YAML（远程 RULE-SET + 降级提示）',
+            base64: 'Base64 节点列表',
+            quanx: 'Quantumult X',
+            clash: 'Clash / Mihomo YAML',
+          };
+          return map[target] || map.clash;
+        };
+
+        const uaSniffPreview = computed(() => {
+          const target = detectClientTargetLocal(typeof navigator !== 'undefined' ? navigator.userAgent : '');
+          return { target, label: describeClientTargetLocal(target) };
+        });
+
+        const forcedTargetLinks = computed(() => {
+          const origin = publicOrigin.value;
+          const token = config.value.subscriptionToken;
+          const base = `${origin}/api/sub?token=${token}`;
+          return [
+            { target: 'clash', short: 'Clash', label: 'Clash YAML', url: `${base}&target=clash` },
+            { target: 'singbox', short: 'Sing-Box', label: 'Sing-Box JSON', url: `${base}&target=singbox` },
+            { target: 'surge', short: 'Surge', label: 'Surge 完整配置', url: `${base}&target=surge` },
+            { target: 'shadowrocket', short: '小火箭', label: 'Shadowrocket YAML', url: `${base}&target=shadowrocket` },
+            { target: 'base64', short: 'Base64', label: 'Base64 节点列表', url: `${base}&target=base64` },
+          ];
         });
 
         const isTokenExpired = computed(() => {
@@ -7488,7 +7570,21 @@ function main(config, profileName) {
         };
 
         const copySurgeUrl = () => {
-          copyTextToClipboard(surgeUrl.value, '⚡ Surge 代理列表直链已复制！');
+          copyTextToClipboard(surgeConfUrl.value, '⚡ Surge 完整配置直链已复制！');
+        };
+
+        const copySurgeConfUrl = () => {
+          copyTextToClipboard(surgeConfUrl.value, '⚡ Surge 完整 .conf 直链已复制！');
+        };
+
+        const copySurgeListUrl = () => {
+          copyTextToClipboard(surgeListUrl.value, '⚡ Surge Proxy List 直链已复制！');
+        };
+
+        const copyForcedTargetUrl = (target, label) => {
+          const item = forcedTargetLinks.value.find((x) => x.target === target);
+          if (!item) return;
+          copyTextToClipboard(item.url, `已复制强制 ${label || target} 直链（target=${target}）`);
         };
 
         const copyCode = (code) => {
@@ -9675,6 +9771,10 @@ function main(config, profileName) {
           shadowrocketConfigUrl,
           singBoxUrl,
           surgeUrl,
+          surgeConfUrl,
+          surgeListUrl,
+          uaSniffPreview,
+          forcedTargetLinks,
           isTokenExpired,
           formatBytes,
           formatDate,
@@ -9766,6 +9866,9 @@ function main(config, profileName) {
           copyShadowrocketConfigUrl,
           copySingBoxUrl,
           copySurgeUrl,
+          copySurgeConfUrl,
+          copySurgeListUrl,
+          copyForcedTargetUrl,
           copyCode,
           switchMode,
           switchAuthMode,

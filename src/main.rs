@@ -255,6 +255,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/singbox", get(unified_sub_handler))
         .route("/api/sb.json", get(unified_sub_handler))
         .route("/api/surge.list", get(unified_sub_handler))
+        .route("/api/surge.conf", get(unified_sub_handler))
         .route("/api/surge", get(unified_sub_handler))
         .route("/api/base64", get(unified_sub_handler))
         .route("/api/sub.txt", get(unified_sub_handler))

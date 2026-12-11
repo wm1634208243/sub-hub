@@ -3,7 +3,7 @@ use crate::api::config_handlers::{load_user_config, record_access_log};
 use crate::engine::aggregator::aggregate_clash_yaml;
 use crate::engine::format_converter::{
     convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json,
-    convert_to_surge_list, detect_client_target,
+    convert_to_surge_conf, convert_to_surge_list, describe_client_target, resolve_client_target,
 };
 use axum::{
     extract::{ConnectInfo, Query, State},
@@ -225,24 +225,10 @@ pub async fn unified_sub_handler(
         }
     }
 
-    // Determine target format from path, query or user-agent auto-negotiation
+    // Determine target format from query (`target=`), path, or User-Agent sniff.
     let path = uri.path().to_lowercase();
-    let target = query.target.as_deref().unwrap_or_else(|| {
-        if path.contains("singbox") || path.contains("sing-box") || path.contains("sb.json") {
-            "singbox"
-        } else if path.contains("surge") {
-            "surge"
-        } else if path.contains("shadowrocket") {
-            "shadowrocket"
-        } else if path.contains("base64") || path.contains("sub.txt") || path.contains("nodes.txt")
-        {
-            "base64"
-        } else if path.contains("clash") {
-            "clash"
-        } else {
-            detect_client_target(ua)
-        }
-    });
+    let (target, target_source) = resolve_client_target(&path, query.target.as_deref(), ua);
+    let target_hint = describe_client_target(target);
 
     if query.force.unwrap_or(false) || query.refresh.unwrap_or(false) {
         let urls: Vec<&str> = cfg
@@ -275,7 +261,7 @@ pub async fn unified_sub_handler(
                         .unwrap()
                 }
                 "surge" => {
-                    let list_str = convert_to_surge_list(&agg.proxies);
+                    let conf_str = convert_to_surge_conf(&agg.proxies);
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
@@ -284,7 +270,25 @@ pub async fn unified_sub_handler(
                             format!("attachment; filename=\"{}-surge.conf\"", username),
                         )
                         .header("profile-update-interval", "24")
-                        .header("profile-title", format!("SubHub ({})", username))
+                        .header("profile-title", format!("SubHub Surge ({})", username))
+                        .header(
+                            "profile-web-page-url",
+                            "https://github.com/wm1634208243/sub-hub",
+                        )
+                        .body(axum::body::Body::from(conf_str))
+                        .unwrap()
+                }
+                "surge-list" => {
+                    let list_str = convert_to_surge_list(&agg.proxies);
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+                        .header(
+                            header::CONTENT_DISPOSITION,
+                            format!("attachment; filename=\"{}-surge.list\"", username),
+                        )
+                        .header("profile-update-interval", "24")
+                        .header("profile-title", format!("SubHub Surge List ({})", username))
                         .header(
                             "profile-web-page-url",
                             "https://github.com/wm1634208243/sub-hub",
@@ -308,6 +312,10 @@ pub async fn unified_sub_handler(
                         .header(
                             "profile-web-page-url",
                             "https://github.com/wm1634208243/sub-hub",
+                        )
+                        .header(
+                            "x-subhub-ruleset-note",
+                            "remote RULE-SET via testingcf.jsdelivr.net; classical DOMAIN-SUFFIX fallbacks included",
                         )
                         .body(axum::body::Body::from(config))
                         .unwrap(),
@@ -362,10 +370,29 @@ pub async fn unified_sub_handler(
                 }
             }
 
+            // Explainability: what format was chosen and why (query / path / ua)
+            if let Ok(val) = HeaderValue::from_str(target) {
+                res.headers_mut().insert("x-subhub-target", val);
+            }
+            if let Ok(val) = HeaderValue::from_str(target_source) {
+                res.headers_mut().insert("x-subhub-target-source", val);
+            }
+            if let Ok(val) = HeaderValue::from_str(target_hint) {
+                res.headers_mut().insert("x-subhub-target-hint", val);
+            }
+            if target_source == "ua" {
+                if let Ok(val) = HeaderValue::from_str(
+                    "append &target=clash|singbox|surge|shadowrocket|base64 to force format",
+                ) {
+                    res.headers_mut().insert("x-subhub-target-force", val);
+                }
+            }
+
             // Record successful access log
             let type_label = match target {
                 "singbox" => "📦 Sing-Box 原生 JSON",
-                "surge" => "⚡ Surge 策略列表",
+                "surge" => "⚡ Surge 完整配置",
+                "surge-list" => "⚡ Surge 策略列表",
                 "base64" => "🔗 Base64 单节点列表",
                 "shadowrocket" => "🚀 Shadowrocket 配置订阅",
                 _ => "🌟 Clash YAML 订阅",
@@ -378,7 +405,10 @@ pub async fn unified_sub_handler(
                 ua,
                 type_label,
                 200,
-                &format!("成功下发 {} 个聚合节点", agg.total_nodes),
+                &format!(
+                    "成功下发 {} 个聚合节点 · target={} ({})",
+                    agg.total_nodes, target, target_source
+                ),
             )
             .await;
 

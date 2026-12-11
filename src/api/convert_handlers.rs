@@ -2,7 +2,7 @@ use crate::api::auth_handlers::AppState;
 use crate::engine::format_converter::{
     build_clash_yaml_from_nodes, convert_to_base64, convert_to_clash_proxies_only,
     convert_to_loon_conf, convert_to_quanx_conf, convert_to_raw_links, convert_to_singbox_json,
-    convert_to_surge_conf, detect_client_target,
+    convert_to_surge_conf, describe_client_target, detect_client_target,
 };
 use crate::engine::renamer::format_node_name;
 use crate::models::ProxyNode;
@@ -353,6 +353,7 @@ pub async fn universal_convert_handler(
         Err(e) => return (StatusCode::BAD_REQUEST, format!("订阅转换失败: {}", e)).into_response(),
     };
 
+    let target_from_query = query.target.is_some();
     let target = query
         .target
         .unwrap_or_else(|| detect_client_target(ua).to_string());
@@ -445,6 +446,24 @@ pub async fn universal_convert_handler(
     if let Some(ui_h) = ui_header {
         if let Ok(v) = HeaderValue::from_str(&ui_h) {
             resp_headers.insert(HeaderName::from_static("subscription-userinfo"), v);
+        }
+    }
+
+    let source = if target_from_query { "query" } else { "ua" };
+    if let Ok(v) = HeaderValue::from_str(&target_lower) {
+        resp_headers.insert(HeaderName::from_static("x-subhub-target"), v);
+    }
+    if let Ok(v) = HeaderValue::from_str(source) {
+        resp_headers.insert(HeaderName::from_static("x-subhub-target-source"), v);
+    }
+    if let Ok(v) = HeaderValue::from_str(describe_client_target(&target_lower)) {
+        resp_headers.insert(HeaderName::from_static("x-subhub-target-hint"), v);
+    }
+    if source == "ua" {
+        if let Ok(v) = HeaderValue::from_str(
+            "append &target=clash|singbox|surge|shadowrocket|base64 to force format",
+        ) {
+            resp_headers.insert(HeaderName::from_static("x-subhub-target-force"), v);
         }
     }
 
