@@ -10,9 +10,9 @@ use axum::{
     response::{Json, Response},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::Path as FilePath;
-use std::collections::{HashMap, HashSet};
 
 lazy_static::lazy_static! {
     static ref ACCESS_LOG_LOCKS: tokio::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>> = tokio::sync::Mutex::new(std::collections::HashMap::new());
@@ -21,9 +21,18 @@ lazy_static::lazy_static! {
 
 // ── Auth helper ──────────────────────────────────────────────────────────────
 
-async fn get_authenticated_user(state: &AppState, headers: &HeaderMap) -> Result<(String, String), (StatusCode, Json<serde_json::Value>)> {
-    let auth_header = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let token = auth_header.strip_prefix("Bearer ").unwrap_or_default().trim();
+async fn get_authenticated_user(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(String, String), (StatusCode, Json<serde_json::Value>)> {
+    let auth_header = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let token = auth_header
+        .strip_prefix("Bearer ")
+        .unwrap_or_default()
+        .trim();
 
     let sessions = state.sessions.read().await;
     let session = sessions.get(token).ok_or_else(|| {
@@ -47,7 +56,8 @@ async fn get_authenticated_user(state: &AppState, headers: &HeaderMap) -> Result
     drop(sessions);
 
     let users = state.users.read().await;
-    let user_secret = users.iter()
+    let user_secret = users
+        .iter()
         .find(|u| u.username.to_lowercase() == uname.to_lowercase())
         .map(|u| u.password_hash.clone())
         .unwrap_or_else(|| "subhub_master_secret_fallback_v1".to_string());
@@ -57,19 +67,31 @@ async fn get_authenticated_user(state: &AppState, headers: &HeaderMap) -> Result
 
 // ── Config Handlers ──────────────────────────────────────────────────────────
 // 配置历史仅保存加密快照，并限制为最近 10 个版本。
-async fn save_config_history_snapshot(config_dir: &str, username: &str, secret: &str, config: &UserConfig) -> Result<(), String> {
+async fn save_config_history_snapshot(
+    config_dir: &str,
+    username: &str,
+    secret: &str,
+    config: &UserConfig,
+) -> Result<(), String> {
     let history_dir = FilePath::new(config_dir).join("config_history");
-    tokio::fs::create_dir_all(&history_dir).await.map_err(|e| format!("创建配置历史目录失败: {}", e))?;
+    tokio::fs::create_dir_all(&history_dir)
+        .await
+        .map_err(|e| format!("创建配置历史目录失败: {}", e))?;
     let file = history_dir.join(format!("{}.json", username.to_lowercase()));
     let existing = match tokio::fs::read_to_string(&file).await {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => "[]".to_string(),
         Err(error) => return Err(format!("读取配置历史失败: {}", error)),
     };
-    let mut entries: Vec<serde_json::Value> = serde_json::from_str(&existing)
-        .map_err(|e| format!("配置历史文件格式损坏: {}", e))?;
-    let config_value = serde_json::to_value(config).map_err(|e| format!("序列化配置历史失败: {}", e))?;
-    let encrypted = crate::engine::crypto::encrypt_user_config_bundle(&config_value, secret, &username.to_lowercase())?;
+    let mut entries: Vec<serde_json::Value> =
+        serde_json::from_str(&existing).map_err(|e| format!("配置历史文件格式损坏: {}", e))?;
+    let config_value =
+        serde_json::to_value(config).map_err(|e| format!("序列化配置历史失败: {}", e))?;
+    let encrypted = crate::engine::crypto::encrypt_user_config_bundle(
+        &config_value,
+        secret,
+        &username.to_lowercase(),
+    )?;
     entries.push(serde_json::json!({
         "savedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
         "config": encrypted
@@ -77,20 +99,29 @@ async fn save_config_history_snapshot(config_dir: &str, username: &str, secret: 
     if entries.len() > 10 {
         entries.drain(0..entries.len() - 10);
     }
-    let content = serde_json::to_vec_pretty(&entries).map_err(|e| format!("序列化配置历史失败: {}", e))?;
-    atomic_write_history_file(&file, &content).await.map_err(|e| format!("保存配置历史失败: {}", e))
+    let content =
+        serde_json::to_vec_pretty(&entries).map_err(|e| format!("序列化配置历史失败: {}", e))?;
+    atomic_write_history_file(&file, &content)
+        .await
+        .map_err(|e| format!("保存配置历史失败: {}", e))
 }
 
 async fn config_history_lock(config_dir: &str, username: &str) -> tokio::sync::OwnedMutexGuard<()> {
     let key = format!("{}:{}", config_dir, username.to_lowercase());
     let mut locks = CONFIG_HISTORY_LOCKS.lock().await;
-    let lock = locks.entry(key).or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))).clone();
+    let lock = locks
+        .entry(key)
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone();
     drop(locks);
     lock.lock_owned().await
 }
 
 async fn atomic_write_history_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("history.json");
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("history.json");
     let temp = path.with_file_name(format!(".{}.{}.tmp", name, rand::random::<u64>()));
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -103,7 +134,8 @@ async fn atomic_write_history_file(path: &std::path::Path, bytes: &[u8]) -> std:
         file.sync_all().await?;
         drop(file);
         tokio::fs::rename(&temp, path).await
-    }.await;
+    }
+    .await;
     if result.is_err() {
         let _ = tokio::fs::remove_file(&temp).await;
     }
@@ -130,28 +162,59 @@ pub async fn save_config_handler(
     let previous = load_user_config(&state.config_dir, &uname, &secret).await;
     payload.subscription_token = previous.subscription_token.clone();
     payload.token_expires_at = previous.token_expires_at.clone();
-    let _ = validate_generated_config(&payload, &state.fetcher).await.map_err(|error| {
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": error })))
-    })?;
+    let _ = validate_generated_config(&payload, &state.fetcher)
+        .await
+        .map_err(|error| {
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({ "error": error })),
+            )
+        })?;
     if serde_json::to_value(&previous).ok() != serde_json::to_value(&payload).ok() {
         save_config_history_snapshot(&state.config_dir, &uname, &secret, &previous)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": e })),
+                )
+            })?;
     }
 
-    save_user_config_to_disk(&state.config_dir, &uname, &payload).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    save_user_config_to_disk(&state.config_dir, &uname, &payload)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
 
-    let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
     let ip = crate::security::extract_client_ip(Some(addr.ip()), &headers, &state.client_ip);
 
-    record_access_log(&state.config_dir, &uname, &ip, ua, "⚙️ 配置保存发布", 200, "保存并即刻热重载分流规则").await;
+    record_access_log(
+        &state.config_dir,
+        &uname,
+        &ip,
+        ua,
+        "⚙️ 配置保存发布",
+        200,
+        "保存并即刻热重载分流规则",
+    )
+    .await;
 
     // Clear fetcher cache for any modified sub URLs
     for sub in &payload.subscriptions {
         state.fetcher.clear_cache(Some(&sub.url)).await;
     }
 
-    Ok(Json(serde_json::json!({ "success": true, "message": "配置保存成功" })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "message": "配置保存成功" }),
+    ))
 }
 
 pub async fn get_config_history_handler(
@@ -159,18 +222,37 @@ pub async fn get_config_history_handler(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let (uname, _) = get_authenticated_user(&state, &headers).await?;
-    let file = FilePath::new(&state.config_dir).join("config_history").join(format!("{}.json", uname.to_lowercase()));
+    let file = FilePath::new(&state.config_dir)
+        .join("config_history")
+        .join(format!("{}.json", uname.to_lowercase()));
     let entries: Vec<serde_json::Value> = match tokio::fs::read_to_string(file).await {
         Ok(text) => serde_json::from_str(&text).map_err(|e| {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("配置历史文件格式损坏: {}", e) })))
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("配置历史文件格式损坏: {}", e) })),
+            )
         })?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("读取配置历史失败: {}", error) })))),
+        Err(error) => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("读取配置历史失败: {}", error) })),
+            ))
+        }
     };
-    let history: Vec<serde_json::Value> = entries.iter().rev().filter_map(|entry| {
-        entry.get("savedAt").cloned().map(|saved_at| serde_json::json!({ "savedAt": saved_at }))
-    }).collect();
-    Ok(Json(serde_json::json!({ "success": true, "history": history, "retention": 10 })))
+    let history: Vec<serde_json::Value> = entries
+        .iter()
+        .rev()
+        .filter_map(|entry| {
+            entry
+                .get("savedAt")
+                .cloned()
+                .map(|saved_at| serde_json::json!({ "savedAt": saved_at }))
+        })
+        .collect();
+    Ok(Json(
+        serde_json::json!({ "success": true, "history": history, "retention": 10 }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -187,27 +269,73 @@ pub async fn restore_config_history_handler(
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
     let _history_guard = config_history_lock(&state.config_dir, &uname).await;
     let current = load_user_config(&state.config_dir, &uname, &secret).await;
-    let file = FilePath::new(&state.config_dir).join("config_history").join(format!("{}.json", uname.to_lowercase()));
+    let file = FilePath::new(&state.config_dir)
+        .join("config_history")
+        .join(format!("{}.json", uname.to_lowercase()));
     let history_content = tokio::fs::read_to_string(&file).await.map_err(|error| {
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("读取配置历史失败: {}", error) })))
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("读取配置历史失败: {}", error) })),
+        )
     })?;
-    let entries: Vec<serde_json::Value> = serde_json::from_str(&history_content).map_err(|error| {
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("配置历史文件格式损坏: {}", error) })))
-    })?;
-    let Some(index) = entries.iter().position(|entry| entry.get("savedAt").and_then(|v| v.as_str()) == Some(payload.saved_at.as_str())) else {
-        return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "配置历史版本不存在" }))));
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(&history_content).map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("配置历史文件格式损坏: {}", error) })),
+            )
+        })?;
+    let Some(index) = entries.iter().position(|entry| {
+        entry.get("savedAt").and_then(|v| v.as_str()) == Some(payload.saved_at.as_str())
+    }) else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "配置历史版本不存在" })),
+        ));
     };
-    let encrypted = entries[index].get("config").cloned().unwrap_or(serde_json::Value::Null);
-    let restored_value = crate::engine::crypto::decrypt_user_config_bundle(&encrypted, &secret, &uname.to_lowercase())
-        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": format!("历史配置解密失败: {}", e) }))))?;
-    let restored: UserConfig = serde_json::from_value(restored_value)
-        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": format!("历史配置格式无效: {}", e) }))))?;
+    let encrypted = entries[index]
+        .get("config")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let restored_value = crate::engine::crypto::decrypt_user_config_bundle(
+        &encrypted,
+        &secret,
+        &uname.to_lowercase(),
+    )
+    .map_err(|e| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "error": format!("历史配置解密失败: {}", e) })),
+        )
+    })?;
+    let restored: UserConfig = serde_json::from_value(restored_value).map_err(|e| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "error": format!("历史配置格式无效: {}", e) })),
+        )
+    })?;
 
     save_config_history_snapshot(&state.config_dir, &uname, &secret, &current)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
-    save_user_config_to_disk(&state.config_dir, &uname, &restored).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
-    let mut urls: Vec<&str> = current.subscriptions.iter().map(|item| item.url.as_str()).collect();
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
+    save_user_config_to_disk(&state.config_dir, &uname, &restored)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
+    let mut urls: Vec<&str> = current
+        .subscriptions
+        .iter()
+        .map(|item| item.url.as_str())
+        .collect();
     urls.extend(restored.subscriptions.iter().map(|item| item.url.as_str()));
     state.fetcher.clear_cache_urls(&urls).await;
     let mut updated_entries: Vec<serde_json::Value> = tokio::fs::read_to_string(&file)
@@ -220,24 +348,44 @@ pub async fn restore_config_history_handler(
     }) {
         updated_entries.remove(restored_index);
     }
-    let updated_content = serde_json::to_vec_pretty(&updated_entries)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("序列化配置历史失败: {}", e) }))))?;
-    atomic_write_history_file(&file, &updated_content).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("更新配置历史失败: {}", e) }))))?;
-    Ok(Json(serde_json::json!({ "success": true, "message": "配置已回滚", "config": restored })))
+    let updated_content = serde_json::to_vec_pretty(&updated_entries).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("序列化配置历史失败: {}", e) })),
+        )
+    })?;
+    atomic_write_history_file(&file, &updated_content)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("更新配置历史失败: {}", e) })),
+            )
+        })?;
+    Ok(Json(
+        serde_json::json!({ "success": true, "message": "配置已回滚", "config": restored }),
+    ))
 }
 
-async fn validate_generated_config(config: &UserConfig, fetcher: &crate::engine::fetcher::SubscriptionFetcher) -> Result<(serde_yaml::Value, crate::engine::aggregator::DuplicateAudit), String> {
+async fn validate_generated_config(
+    config: &UserConfig,
+    fetcher: &crate::engine::fetcher::SubscriptionFetcher,
+) -> Result<(serde_yaml::Value, crate::engine::aggregator::DuplicateAudit), String> {
     let mut preview_config = config.clone();
     preview_config.enable_dead_node_filter = false;
     preview_config.enable_latency_sort = false;
-    let aggregated = crate::engine::aggregator::aggregate_clash_yaml(&preview_config, fetcher).await?;
+    let aggregated =
+        crate::engine::aggregator::aggregate_clash_yaml(&preview_config, fetcher).await?;
     let yaml: serde_yaml::Value = serde_yaml::from_str(&aggregated.yaml)
         .map_err(|e| format!("生成配置 YAML 校验失败: {}", e))?;
-    let groups = yaml.get("proxy-groups").and_then(serde_yaml::Value::as_sequence)
+    let groups = yaml
+        .get("proxy-groups")
+        .and_then(serde_yaml::Value::as_sequence)
         .ok_or_else(|| "生成配置缺少 proxy-groups 列表".to_string())?;
     let mut valid_targets = std::collections::HashSet::from([
-        "DIRECT".to_string(), "REJECT".to_string(), "GLOBAL".to_string(),
+        "DIRECT".to_string(),
+        "REJECT".to_string(),
+        "GLOBAL".to_string(),
     ]);
     let mut group_names = std::collections::HashSet::new();
     for group in groups {
@@ -256,7 +404,10 @@ async fn validate_generated_config(config: &UserConfig, fetcher: &crate::engine:
         }
     }
     for group in groups {
-        if let Some(members) = group.get("proxies").and_then(serde_yaml::Value::as_sequence) {
+        if let Some(members) = group
+            .get("proxies")
+            .and_then(serde_yaml::Value::as_sequence)
+        {
             for member in members {
                 let Some(target) = member.as_str() else {
                     return Err("策略组包含无效的代理引用".into());
@@ -267,19 +418,30 @@ async fn validate_generated_config(config: &UserConfig, fetcher: &crate::engine:
             }
         }
     }
-    let rules = yaml.get("rules").and_then(serde_yaml::Value::as_sequence)
+    let rules = yaml
+        .get("rules")
+        .and_then(serde_yaml::Value::as_sequence)
         .ok_or_else(|| "生成配置缺少 rules 列表".to_string())?;
     for (index, rule) in rules.iter().enumerate() {
         let Some(rule) = rule.as_str() else {
             return Err(format!("第 {} 条规则不是字符串", index + 1));
         };
         let fields: Vec<&str> = rule.rsplit(',').map(str::trim).collect();
-        let modifier_count = fields.iter().take_while(|field| matches!(**field, "no-resolve" | "src" | "dst" | "extended-matching")).count();
+        let modifier_count = fields
+            .iter()
+            .take_while(|field| {
+                matches!(**field, "no-resolve" | "src" | "dst" | "extended-matching")
+            })
+            .count();
         let Some(target) = fields.get(modifier_count).copied() else {
             return Err(format!("第 {} 条规则格式无效", index + 1));
         };
         if !valid_targets.contains(target) {
-            return Err(format!("第 {} 条规则引用了不存在的策略组：{}", index + 1, target));
+            return Err(format!(
+                "第 {} 条规则引用了不存在的策略组：{}",
+                index + 1,
+                target
+            ));
         }
     }
     Ok((yaml, aggregated.duplicate_audit))
@@ -297,18 +459,44 @@ pub async fn validate_config_handler(
     candidate.subscription_token = saved_cfg.subscription_token;
     candidate.token_expires_at = saved_cfg.token_expires_at;
 
-    let (yaml, duplicate_audit) = validate_generated_config(&candidate, &state.fetcher).await.map_err(|e| {
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": e })))
-    })?;
-    let proxies = yaml.get("proxies").and_then(serde_yaml::Value::as_sequence).cloned().unwrap_or_default();
+    let (yaml, duplicate_audit) = validate_generated_config(&candidate, &state.fetcher)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
+    let proxies = yaml
+        .get("proxies")
+        .and_then(serde_yaml::Value::as_sequence)
+        .cloned()
+        .unwrap_or_default();
     let proxy_count = proxies.len();
-    let proxy_total = proxies.iter().filter(|proxy| {
-        proxy.get("name").and_then(serde_yaml::Value::as_str)
-            .map_or(false, |name| !name.starts_with("📊") && !name.starts_with("📅") && !name.starts_with("⏰"))
-    }).count();
-    let group_count = yaml.get("proxy-groups").and_then(serde_yaml::Value::as_sequence).map_or(0, Vec::len);
-    let rule_count = yaml.get("rules").and_then(serde_yaml::Value::as_sequence).map_or(0, Vec::len);
-    let enabled_subscriptions = candidate.subscriptions.iter().filter(|s| s.enabled && !s.url.trim().is_empty()).count();
+    let proxy_total = proxies
+        .iter()
+        .filter(|proxy| {
+            proxy
+                .get("name")
+                .and_then(serde_yaml::Value::as_str)
+                .map_or(false, |name| {
+                    !name.starts_with("📊") && !name.starts_with("📅") && !name.starts_with("⏰")
+                })
+        })
+        .count();
+    let group_count = yaml
+        .get("proxy-groups")
+        .and_then(serde_yaml::Value::as_sequence)
+        .map_or(0, Vec::len);
+    let rule_count = yaml
+        .get("rules")
+        .and_then(serde_yaml::Value::as_sequence)
+        .map_or(0, Vec::len);
+    let enabled_subscriptions = candidate
+        .subscriptions
+        .iter()
+        .filter(|s| s.enabled && !s.url.trim().is_empty())
+        .count();
     let warnings = if enabled_subscriptions == 0 {
         vec!["没有启用的订阅源；生成结果将不包含上游节点。"]
     } else if proxy_total == 0 {
@@ -338,15 +526,22 @@ pub async fn purge_config_handler(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let (uname, _) = get_authenticated_user(&state, &headers).await?;
 
-    let history_file = FilePath::new(&state.config_dir).join("config_history").join(format!("{}.json", uname.to_lowercase()));
+    let history_file = FilePath::new(&state.config_dir)
+        .join("config_history")
+        .join(format!("{}.json", uname.to_lowercase()));
     let _ = tokio::fs::remove_file(history_file).await;
-    let cfg_file = FilePath::new(&state.config_dir).join(format!("user_{}.json", uname.to_lowercase()));
+    let cfg_file =
+        FilePath::new(&state.config_dir).join(format!("user_{}.json", uname.to_lowercase()));
     let _ = tokio::fs::remove_file(cfg_file).await;
 
-    let configs_file = FilePath::new(&state.config_dir).join("configs").join(format!("{}.json", uname));
+    let configs_file = FilePath::new(&state.config_dir)
+        .join("configs")
+        .join(format!("{}.json", uname));
     let _ = tokio::fs::remove_file(configs_file).await;
 
-    Ok(Json(serde_json::json!({ "success": true, "message": "云端配置数据已彻底物理抹除！" })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "message": "云端配置数据已彻底物理抹除！" }),
+    ))
 }
 
 // ── Token Management ─────────────────────────────────────────────────────────
@@ -360,18 +555,41 @@ pub async fn regenerate_token_handler(
     let mut cfg = load_user_config(&state.config_dir, &uname, &secret).await;
 
     use rand::Rng;
-    let hex_suffix: String = (0..8).map(|_| format!("{:02x}", rand::thread_rng().gen::<u8>())).collect();
+    let hex_suffix: String = (0..8)
+        .map(|_| format!("{:02x}", rand::thread_rng().gen::<u8>()))
+        .collect();
     let new_token = format!("rulehub_{}", hex_suffix);
     cfg.subscription_token = new_token.clone();
 
-    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
 
-    let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
     let ip = crate::security::extract_client_ip(Some(addr.ip()), &headers, &state.client_ip);
 
-    record_access_log(&state.config_dir, &uname, &ip, ua, "🔄 重置直链 Token", 200, "重新生成专属订阅 Token").await;
+    record_access_log(
+        &state.config_dir,
+        &uname,
+        &ip,
+        ua,
+        "🔄 重置直链 Token",
+        200,
+        "重新生成专属订阅 Token",
+    )
+    .await;
 
-    Ok(Json(serde_json::json!({ "success": true, "token": new_token })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "token": new_token }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -389,9 +607,18 @@ pub async fn set_token_expiry_handler(
     let mut cfg = load_user_config(&state.config_dir, &uname, &secret).await;
 
     cfg.token_expires_at = payload.expires_at.clone();
-    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
 
-    Ok(Json(serde_json::json!({ "success": true, "tokenExpiresAt": payload.expires_at })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "tokenExpiresAt": payload.expires_at }),
+    ))
 }
 
 // ── Subscription Node Inspection & Refresh ────────────────────────────────────
@@ -404,20 +631,32 @@ pub async fn inspect_nodes_handler(
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
 
     let mut cfg = load_user_config(&state.config_dir, &uname, &secret).await;
-    let sub = cfg.subscriptions.iter_mut().find(|s| s.id == sub_id).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "订阅源不存在" })),
-        )
-    })?;
+    let sub = cfg
+        .subscriptions
+        .iter_mut()
+        .find(|s| s.id == sub_id)
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": "订阅源不存在" })),
+            )
+        })?;
 
-    let prefix = sub.prefix.as_deref().or(Some(&sub.name)).unwrap_or_default();
-    let res = state.fetcher.fetch(&sub.url, prefix, true).await.map_err(|e| {
-        (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": e })),
-        )
-    })?;
+    let prefix = sub
+        .prefix
+        .as_deref()
+        .or(Some(&sub.name))
+        .unwrap_or_default();
+    let res = state
+        .fetcher
+        .fetch(&sub.url, prefix, true)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
 
     let mut nodes_json = Vec::new();
     for node in &res.nodes {
@@ -429,7 +668,11 @@ pub async fn inspect_nodes_handler(
             &cfg.custom_rename_rules,
             sub.default_region.as_deref(),
         );
-        let region = crate::engine::renamer::detect_node_primary_region(&formatted, &node.server, sub.default_region.as_deref());
+        let region = crate::engine::renamer::detect_node_primary_region(
+            &formatted,
+            &node.server,
+            sub.default_region.as_deref(),
+        );
         let (country_code, country_name, country_flag) = match region {
             Some(r) => (r.code.to_string(), r.name.to_string(), r.flag.to_string()),
             None => ("UN".into(), "其它".into(), "🌐".into()),
@@ -450,7 +693,14 @@ pub async fn inspect_nodes_handler(
     sub.nodes_count = Some(nodes_json.len());
     sub.user_info = res.user_info.clone();
     sub.source_type = Some(res.source_type.clone());
-    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -487,10 +737,21 @@ pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
         let now = Instant::now();
 
         for user in users {
-            if user.disabled.unwrap_or(false) { continue; }
-            let config = load_user_config(&state.config_dir, &user.username, &user.password_hash).await;
-            for sub in config.subscriptions.iter().filter(|sub| sub.enabled && !sub.url.is_empty()) {
-                let Some(interval_seconds) = auto_refresh_interval_seconds(sub.auto_refresh_interval) else { continue; };
+            if user.disabled.unwrap_or(false) {
+                continue;
+            }
+            let config =
+                load_user_config(&state.config_dir, &user.username, &user.password_hash).await;
+            for sub in config
+                .subscriptions
+                .iter()
+                .filter(|sub| sub.enabled && !sub.url.is_empty())
+            {
+                let Some(interval_seconds) =
+                    auto_refresh_interval_seconds(sub.auto_refresh_interval)
+                else {
+                    continue;
+                };
                 let interval_minutes = (interval_seconds / 60) as u32;
                 if !(sub.url.starts_with("http://") || sub.url.starts_with("https://")) {
                     continue;
@@ -498,11 +759,15 @@ pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
                 let key = format!("{}:{}", user.username.to_lowercase(), sub.id);
                 active_keys.insert(key.clone());
                 let schedule = schedules.entry(key.clone()).or_insert_with(|| {
-                    let next_due = sub.updated_at.as_deref()
+                    let next_due = sub
+                        .updated_at
+                        .as_deref()
                         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
                         .map(|updated| {
-                            let due_at = updated.with_timezone(&chrono::Utc) + chrono::Duration::minutes(interval_minutes as i64);
-                            let remaining = (due_at - chrono::Utc::now()).to_std().unwrap_or_default();
+                            let due_at = updated.with_timezone(&chrono::Utc)
+                                + chrono::Duration::minutes(interval_minutes as i64);
+                            let remaining =
+                                (due_at - chrono::Utc::now()).to_std().unwrap_or_default();
                             now + remaining
                         })
                         .unwrap_or(now);
@@ -523,16 +788,27 @@ pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
                     }));
                 }
                 if schedule.0 <= now {
-                    due.push((key.clone(), user.username.clone(), sub.id.clone(), sub.name.clone(), sub.url.clone(), sub.prefix.clone().unwrap_or_else(|| sub.name.clone()), interval_minutes));
+                    due.push((
+                        key.clone(),
+                        user.username.clone(),
+                        sub.id.clone(),
+                        sub.name.clone(),
+                        sub.url.clone(),
+                        sub.prefix.clone().unwrap_or_else(|| sub.name.clone()),
+                        interval_minutes,
+                    ));
                     // Set a temporary deadline before dispatch so a slow fetch cannot be launched twice.
                     schedule.0 = now + Duration::from_secs(30);
-                    state.subscription_refresh_status.write().await.insert(key.clone(), serde_json::json!({
-                        "status": "running",
-                        "error": null,
-                        "lastRefreshAt": sub.updated_at,
-                        "nextRefreshAt": null,
-                        "source": "auto"
-                    }));
+                    state.subscription_refresh_status.write().await.insert(
+                        key.clone(),
+                        serde_json::json!({
+                            "status": "running",
+                            "error": null,
+                            "lastRefreshAt": sub.updated_at,
+                            "nextRefreshAt": null,
+                            "source": "auto"
+                        }),
+                    );
                 }
             }
         }
@@ -542,41 +818,83 @@ pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
         }
 
         let fetcher = state.fetcher.clone();
-        let outcomes = futures::stream::iter(due.into_iter().map(|(key, username, subscription_id, name, url, prefix, interval_minutes)| {
-            let fetcher = fetcher.clone();
-            async move {
-                let result = fetcher.fetch(&url, &prefix, true).await;
-                (key, username, subscription_id, name, interval_minutes, result)
-            }
-        }))
+        let outcomes = futures::stream::iter(due.into_iter().map(
+            |(key, username, subscription_id, name, url, prefix, interval_minutes)| {
+                let fetcher = fetcher.clone();
+                async move {
+                    let result = fetcher.fetch(&url, &prefix, true).await;
+                    (
+                        key,
+                        username,
+                        subscription_id,
+                        name,
+                        interval_minutes,
+                        result,
+                    )
+                }
+            },
+        ))
         .buffer_unordered(4)
         .collect::<Vec<_>>()
         .await;
 
         for (key, username, subscription_id, name, interval_minutes, result) in outcomes {
-            let schedule = schedules.entry(key).or_insert((Instant::now(), interval_minutes, 0));
+            let schedule = schedules
+                .entry(key)
+                .or_insert((Instant::now(), interval_minutes, 0));
             schedule.1 = interval_minutes;
             let (status, error, next_refresh) = match result {
                 Ok(result) if result.refresh_error.is_none() => {
                     schedule.2 = 0;
                     schedule.0 = Instant::now() + Duration::from_secs(interval_minutes as u64 * 60);
-                    tracing::info!("订阅自动刷新成功: user={}, source={}, nodes={}", username, name, result.nodes.len());
+                    tracing::info!(
+                        "订阅自动刷新成功: user={}, source={}, nodes={}",
+                        username,
+                        name,
+                        result.nodes.len()
+                    );
                     ("success", None, interval_minutes as u64 * 60)
                 }
                 Ok(result) => {
                     schedule.2 = schedule.2.saturating_add(1);
-                    let backoff = (60u64.saturating_mul(1u64 << schedule.2.min(8))).min(interval_minutes as u64 * 60);
+                    let backoff = (60u64.saturating_mul(1u64 << schedule.2.min(8)))
+                        .min(interval_minutes as u64 * 60);
                     schedule.0 = Instant::now() + Duration::from_secs(backoff.max(60));
                     let error = result.refresh_error.unwrap_or_default();
-                    tracing::warn!("订阅自动刷新使用缓存: user={}, source={}, error={}", username, name, error);
-                    ("stale", Some(error), schedule.0.saturating_duration_since(Instant::now()).as_secs())
+                    tracing::warn!(
+                        "订阅自动刷新使用缓存: user={}, source={}, error={}",
+                        username,
+                        name,
+                        error
+                    );
+                    (
+                        "stale",
+                        Some(error),
+                        schedule
+                            .0
+                            .saturating_duration_since(Instant::now())
+                            .as_secs(),
+                    )
                 }
                 Err(error) => {
                     schedule.2 = schedule.2.saturating_add(1);
-                    let backoff = (60u64.saturating_mul(1u64 << schedule.2.min(8))).min(interval_minutes as u64 * 60);
+                    let backoff = (60u64.saturating_mul(1u64 << schedule.2.min(8)))
+                        .min(interval_minutes as u64 * 60);
                     schedule.0 = Instant::now() + Duration::from_secs(backoff.max(60));
-                    tracing::warn!("订阅自动刷新失败: user={}, source={}, error={}", username, name, error);
-                    ("error", Some(error), schedule.0.saturating_duration_since(Instant::now()).as_secs())
+                    tracing::warn!(
+                        "订阅自动刷新失败: user={}, source={}, error={}",
+                        username,
+                        name,
+                        error
+                    );
+                    (
+                        "error",
+                        Some(error),
+                        schedule
+                            .0
+                            .saturating_duration_since(Instant::now())
+                            .as_secs(),
+                    )
                 }
             };
             state.subscription_refresh_status.write().await.insert(
@@ -594,8 +912,12 @@ pub async fn subscription_refresh_status_handler(
     let (username, _) = get_authenticated_user(&state, &headers).await?;
     let prefix = format!("{}:", username.to_lowercase());
     let statuses = state.subscription_refresh_status.read().await;
-    let result: HashMap<String, serde_json::Value> = statuses.iter()
-        .filter_map(|(key, value)| key.strip_prefix(&prefix).map(|id| (id.to_string(), value.clone())))
+    let result: HashMap<String, serde_json::Value> = statuses
+        .iter()
+        .filter_map(|(key, value)| {
+            key.strip_prefix(&prefix)
+                .map(|id| (id.to_string(), value.clone()))
+        })
         .collect();
     Ok(Json(serde_json::json!({"statuses": result})))
 }
@@ -610,7 +932,10 @@ pub async fn refresh_subscriptions_handler(
     let selected_id = payload.and_then(|Json(value)| value.subscription_id);
     if let Some(id) = selected_id.as_ref() {
         if !cfg.subscriptions.iter().any(|sub| &sub.id == id) {
-            return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "订阅源不存在" }))));
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": "订阅源不存在" })),
+            ));
         }
     }
     let mut refreshed_count = 0usize;
@@ -618,7 +943,11 @@ pub async fn refresh_subscriptions_handler(
 
     for sub in &mut cfg.subscriptions {
         if selected_id.as_ref().map_or(true, |id| id == &sub.id) && !sub.url.is_empty() {
-            let prefix = sub.prefix.as_deref().or(Some(&sub.name)).unwrap_or_default();
+            let prefix = sub
+                .prefix
+                .as_deref()
+                .or(Some(&sub.name))
+                .unwrap_or_default();
             match state.fetcher.fetch(&sub.url, prefix, true).await {
                 Ok(res) => {
                     sub.nodes_count = Some(res.nodes.len());
@@ -644,7 +973,14 @@ pub async fn refresh_subscriptions_handler(
         }
     }
 
-    save_user_config_to_disk(&state.config_dir, &uname, &cfg).await .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -669,12 +1005,16 @@ pub async fn test_subscription_handler(
     let _ = get_authenticated_user(&state, &headers).await?;
 
     let prefix = payload.prefix.as_deref().unwrap_or_default();
-    let res = state.fetcher.fetch(&payload.url, prefix, true).await.map_err(|e| {
-        (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("测试拉取失败: {}", e) })),
-        )
-    })?;
+    let res = state
+        .fetcher
+        .fetch(&payload.url, prefix, true)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("测试拉取失败: {}", e) })),
+            )
+        })?;
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -726,7 +1066,11 @@ pub async fn preview_rename_handler(
             payload.enable_auto_flags,
             payload.enable_clean_ad_and_rate,
             &payload.custom_rename_rules,
-            if payload.default_region.is_empty() { None } else { Some(&payload.default_region) },
+            if payload.default_region.is_empty() {
+                None
+            } else {
+                Some(&payload.default_region)
+            },
         );
         results.push(serde_json::json!({
             "original": name,
@@ -758,7 +1102,11 @@ pub async fn nodes_health_handler(
 
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
     let cfg = load_user_config(&state.config_dir, &uname, &secret).await;
-    let enabled_subs: Vec<(usize, crate::models::SubscriptionItem)> = cfg.subscriptions.iter().cloned().enumerate()
+    let enabled_subs: Vec<(usize, crate::models::SubscriptionItem)> = cfg
+        .subscriptions
+        .iter()
+        .cloned()
+        .enumerate()
         .filter(|(_, sub)| sub.enabled && !sub.url.is_empty())
         .collect();
     let fetcher = state.fetcher.clone();
@@ -813,11 +1161,17 @@ pub async fn nodes_health_handler(
     }
 
     let timeout_ms = payload.timeout_ms.clamp(250, 10_000);
-    let results = crate::engine::aggregator::batch_test_proxies_health(&all_proxies, timeout_ms).await;
-    state.fetcher.update_latency_scores(&all_proxies, &results).await;
+    let results =
+        crate::engine::aggregator::batch_test_proxies_health(&all_proxies, timeout_ms).await;
+    state
+        .fetcher
+        .update_latency_scores(&all_proxies, &results)
+        .await;
     let mut source_stats: HashMap<usize, (usize, usize, u64, usize)> = HashMap::new();
     for result in &results {
-        let Some(source_index) = proxy_sources.get(result.proxy_index).copied() else { continue };
+        let Some(source_index) = proxy_sources.get(result.proxy_index).copied() else {
+            continue;
+        };
         let stats = source_stats.entry(source_index).or_default();
         stats.3 += 1;
         if result.alive {
@@ -828,21 +1182,44 @@ pub async fn nodes_health_handler(
         }
     }
     for (source_index, stats) in source_stats {
-        if let Some(source) = source_result_indexes.get(&source_index).and_then(|index| source_results.get_mut(*index)) {
-            let total_nodes = source.get("nodesCount").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+        if let Some(source) = source_result_indexes
+            .get(&source_index)
+            .and_then(|index| source_results.get_mut(*index))
+        {
+            let total_nodes = source
+                .get("nodesCount")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize;
             if let Some(object) = source.as_object_mut() {
                 object.insert("aliveCount".into(), serde_json::json!(stats.0));
                 object.insert("deadCount".into(), serde_json::json!(stats.1));
-                object.insert("avgLatency".into(), serde_json::json!(if stats.3 == 0 { 0 } else { stats.2 / stats.3 as u64 }));
-                object.insert("skippedCount".into(), serde_json::json!(total_nodes.saturating_sub(stats.3)));
+                object.insert(
+                    "avgLatency".into(),
+                    serde_json::json!(if stats.3 == 0 {
+                        0
+                    } else {
+                        stats.2 / stats.3 as u64
+                    }),
+                );
+                object.insert(
+                    "skippedCount".into(),
+                    serde_json::json!(total_nodes.saturating_sub(stats.3)),
+                );
             }
         }
     }
 
     let alive_count = results.iter().filter(|r| r.alive).count();
     let dead_count = results.len().saturating_sub(alive_count);
-    let average_latency = if alive_count == 0 { 0 } else {
-        results.iter().filter(|r| r.alive).map(|r| r.latency).sum::<u64>() / alive_count as u64
+    let average_latency = if alive_count == 0 {
+        0
+    } else {
+        results
+            .iter()
+            .filter(|r| r.alive)
+            .map(|r| r.latency)
+            .sum::<u64>()
+            / alive_count as u64
     };
     let tested_at = chrono::Utc::now().to_rfc3339();
 
@@ -886,27 +1263,42 @@ pub async fn record_access_log(
 ) {
     let _guard = access_log_lock(config_dir).await;
     let file = std::path::Path::new(config_dir).join("access_logs.json");
-    let mut all_logs: std::collections::HashMap<String, Vec<AccessLogEntry>> = match tokio::fs::read_to_string(&file).await {
-        Ok(content) => match serde_json::from_str(&content) {
-            Ok(logs) => logs,
+    let mut all_logs: std::collections::HashMap<String, Vec<AccessLogEntry>> =
+        match tokio::fs::read_to_string(&file).await {
+            Ok(content) => match serde_json::from_str(&content) {
+                Ok(logs) => logs,
+                Err(error) => {
+                    tracing::error!("访问日志 JSON 格式损坏，拒绝覆盖原文件: {}", error);
+                    return;
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::collections::HashMap::new()
+            }
             Err(error) => {
-                tracing::error!("访问日志 JSON 格式损坏，拒绝覆盖原文件: {}", error);
+                tracing::error!("读取访问日志失败: {}", error);
                 return;
             }
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::collections::HashMap::new(),
-        Err(error) => {
-            tracing::error!("读取访问日志失败: {}", error);
-            return;
-        }
-    };
+        };
 
     let user_list = all_logs.entry(username.to_string()).or_default();
     let entry = AccessLogEntry {
-        id: format!("log_{}_{:x}", chrono::Utc::now().timestamp_millis(), rand::random::<u32>()),
+        id: format!(
+            "log_{}_{:x}",
+            chrono::Utc::now().timestamp_millis(),
+            rand::random::<u32>()
+        ),
         time: chrono::Utc::now().to_rfc3339(),
-        ip: if ip.is_empty() { "127.0.0.1".to_string() } else { ip.to_string() },
-        ua: if ua.is_empty() { "Direct / Unknown UA".to_string() } else { ua.to_string() },
+        ip: if ip.is_empty() {
+            "127.0.0.1".to_string()
+        } else {
+            ip.to_string()
+        },
+        ua: if ua.is_empty() {
+            "Direct / Unknown UA".to_string()
+        } else {
+            ua.to_string()
+        },
         log_type: log_type.to_string(),
         status,
         detail: detail.to_string(),
@@ -928,13 +1320,19 @@ pub async fn record_access_log(
 
 async fn access_log_lock(config_dir: &str) -> tokio::sync::OwnedMutexGuard<()> {
     let mut locks = ACCESS_LOG_LOCKS.lock().await;
-    let lock = locks.entry(config_dir.to_string()).or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))).clone();
+    let lock = locks
+        .entry(config_dir.to_string())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone();
     drop(locks);
     lock.lock_owned().await
 }
 
 async fn atomic_write_log_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("access_logs.json");
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("access_logs.json");
     let temp = path.with_file_name(format!(".{}.{}.tmp", name, rand::random::<u64>()));
     tokio::fs::write(&temp, bytes).await?;
     if let Err(error) = tokio::fs::rename(&temp, path).await {
@@ -952,7 +1350,10 @@ pub async fn get_access_logs_handler(
     let file = FilePath::new(&state.config_dir).join("access_logs.json");
     if file.exists() {
         if let Ok(content) = tokio::fs::read_to_string(&file).await {
-            if let Ok(all_logs) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&content) {
+            if let Ok(all_logs) = serde_json::from_str::<
+                std::collections::HashMap<String, serde_json::Value>,
+            >(&content)
+            {
                 if let Some(list) = all_logs.get(&uname) {
                     return Ok(Json(list.clone()));
                 }
@@ -971,7 +1372,10 @@ pub async fn clear_access_logs_handler(
     let file = FilePath::new(&state.config_dir).join("access_logs.json");
     if file.exists() {
         if let Ok(content) = tokio::fs::read_to_string(&file).await {
-            if let Ok(mut all_logs) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&content) {
+            if let Ok(mut all_logs) = serde_json::from_str::<
+                std::collections::HashMap<String, serde_json::Value>,
+            >(&content)
+            {
                 all_logs.insert(uname, serde_json::json!([]));
                 if let Ok(json) = serde_json::to_string_pretty(&all_logs) {
                     let _ = atomic_write_log_file(&file, json.as_bytes()).await;
@@ -979,7 +1383,9 @@ pub async fn clear_access_logs_handler(
             }
         }
     }
-    Ok(Json(serde_json::json!({ "success": true, "message": "日志已清空" })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "message": "日志已清空" }),
+    ))
 }
 
 // ── Transient JS Compilation & Previews ──────────────────────────────────────
@@ -988,7 +1394,10 @@ pub async fn compile_transient_handler(
     headers: HeaderMap,
     Json(payload): Json<UserConfig>,
 ) -> Json<serde_json::Value> {
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     let js = compile_config_to_js(&payload, ua);
     Json(serde_json::json!({ "success": true, "js": js }))
 }
@@ -997,7 +1406,10 @@ pub async fn preview_config_handler(
     headers: HeaderMap,
     Json(payload): Json<UserConfig>,
 ) -> Json<serde_json::Value> {
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     let js = compile_config_to_js(&payload, ua);
     Json(serde_json::json!({ "success": true, "js": js }))
 }
@@ -1016,7 +1428,10 @@ pub async fn serve_rules_js_handler(
 
     // 1. Try bearer session token
     if let Some(auth_header) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
-        let token = auth_header.strip_prefix("Bearer ").unwrap_or(auth_header).trim();
+        let token = auth_header
+            .strip_prefix("Bearer ")
+            .unwrap_or(auth_header)
+            .trim();
         let sessions = state.sessions.read().await;
         if let Some(sess) = sessions.get(token) {
             let now = chrono::Utc::now().timestamp() as u64;
@@ -1051,13 +1466,24 @@ pub async fn serve_rules_js_handler(
         }
     };
 
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let cfg = load_user_config(&state.config_dir, &uname, "subhub_master_secret_fallback_v1").await;
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let cfg = load_user_config(
+        &state.config_dir,
+        &uname,
+        "subhub_master_secret_fallback_v1",
+    )
+    .await;
     let js = compile_config_to_js(&cfg, ua);
 
     Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/javascript; charset=utf-8")
+        .header(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )
         .body(axum::body::Body::from(js))
         .unwrap()
 }
@@ -1076,7 +1502,10 @@ pub async fn admin_backup_export_handler(
 
     for u in users.iter() {
         let cfg = load_user_config(&state.config_dir, &u.username, &u.password_hash).await;
-        configs.insert(u.username.clone(), serde_json::to_value(cfg).unwrap_or(serde_json::Value::Null));
+        configs.insert(
+            u.username.clone(),
+            serde_json::to_value(cfg).unwrap_or(serde_json::Value::Null),
+        );
     }
 
     Ok(Json(serde_json::json!({
@@ -1099,19 +1528,35 @@ pub async fn admin_backup_restore_handler(
         if let Ok(new_users) = serde_json::from_value::<Vec<User>>(users_val.clone()) {
             let mut users = state.users.write().await;
             *users = new_users.clone();
-            save_users_to_disk(&state.config_dir, &new_users).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+            save_users_to_disk(&state.config_dir, &new_users)
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(serde_json::json!({ "error": e })),
+                    )
+                })?;
         }
     }
 
     if let Some(configs_val) = payload.get("configs").and_then(|v| v.as_object()) {
         for (uname, cfg_val) in configs_val {
             if let Ok(cfg) = serde_json::from_value::<UserConfig>(cfg_val.clone()) {
-                save_user_config_to_disk(&state.config_dir, uname, &cfg).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+                save_user_config_to_disk(&state.config_dir, uname, &cfg)
+                    .await
+                    .map_err(|e| {
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(serde_json::json!({ "error": e })),
+                        )
+                    })?;
             }
         }
     }
 
-    Ok(Json(serde_json::json!({ "success": true, "message": "系统数据已成功从备份快照完全还原！" })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "message": "系统数据已成功从备份快照完全还原！" }),
+    ))
 }
 
 pub async fn admin_get_backups_handler(
@@ -1133,9 +1578,17 @@ pub async fn admin_save_backup_settings_handler(
     Json(payload): Json<crate::backup::BackupSettings>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     crate::api::auth_handlers::check_admin(&state, &headers).await?;
-    crate::backup::save_backup_settings(&state.config_dir, &payload).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
-    Ok(Json(serde_json::json!({ "success": true, "settings": payload })))
+    crate::backup::save_backup_settings(&state.config_dir, &payload)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
+    Ok(Json(
+        serde_json::json!({ "success": true, "settings": payload }),
+    ))
 }
 
 pub async fn admin_create_backup_archive_handler(
@@ -1143,9 +1596,17 @@ pub async fn admin_create_backup_archive_handler(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     crate::api::auth_handlers::check_admin(&state, &headers).await?;
-    let info = crate::backup::create_backup_archive(&state.config_dir, &state, "manual").await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
-    Ok(Json(serde_json::json!({ "success": true, "archive": info })))
+    let info = crate::backup::create_backup_archive(&state.config_dir, &state, "manual")
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
+    Ok(Json(
+        serde_json::json!({ "success": true, "archive": info }),
+    ))
 }
 
 pub async fn admin_restore_backup_archive_handler(
@@ -1154,13 +1615,28 @@ pub async fn admin_restore_backup_archive_handler(
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     crate::api::auth_handlers::check_admin(&state, &headers).await?;
-    let filename = payload.get("filename").and_then(|v| v.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "缺少 filename 参数" }))))?;
+    let filename = payload
+        .get("filename")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "缺少 filename 参数" })),
+            )
+        })?;
 
-    crate::backup::restore_backup_archive(&state.config_dir, &state, filename).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
+    crate::backup::restore_backup_archive(&state.config_dir, &state, filename)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
 
-    Ok(Json(serde_json::json!({ "success": true, "message": format!("已成功从快照 {} 完整还原系统数据！", filename) })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "message": format!("已成功从快照 {} 完整还原系统数据！", filename) }),
+    ))
 }
 
 pub async fn admin_delete_backup_archive_handler(
@@ -1169,9 +1645,17 @@ pub async fn admin_delete_backup_archive_handler(
     Path(filename): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     crate::api::auth_handlers::check_admin(&state, &headers).await?;
-    crate::backup::delete_backup_archive(&state.config_dir, &filename).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))))?;
-    Ok(Json(serde_json::json!({ "success": true, "message": "备份快照已成功删除" })))
+    crate::backup::delete_backup_archive(&state.config_dir, &filename)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
+    Ok(Json(
+        serde_json::json!({ "success": true, "message": "备份快照已成功删除" }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1188,7 +1672,10 @@ pub async fn admin_batch_delete_backups_handler(
     crate::api::auth_handlers::check_admin(&state, &headers).await?;
     let mut count = 0;
     for filename in &payload.filenames {
-        if crate::backup::delete_backup_archive(&state.config_dir, filename).await.is_ok() {
+        if crate::backup::delete_backup_archive(&state.config_dir, filename)
+            .await
+            .is_ok()
+        {
             count += 1;
         }
     }
@@ -1223,22 +1710,44 @@ pub async fn admin_download_backup_archive_handler(
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     crate::api::auth_handlers::check_admin(&state, &headers).await?;
     let clean = filename.trim();
-    if clean.contains("..") || clean.contains('/') || clean.contains('\\') || !clean.ends_with(".json") {
-        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "非法文件名" }))));
+    if clean.contains("..")
+        || clean.contains('/')
+        || clean.contains('\\')
+        || !clean.ends_with(".json")
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "非法文件名" })),
+        ));
     }
     let target = FilePath::new(&state.config_dir).join("backups").join(clean);
     if !target.exists() {
-        return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "文件不存在" }))));
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "文件不存在" })),
+        ));
     }
-    let bytes = tokio::fs::read(&target).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e.to_string() }))))?;
+    let bytes = tokio::fs::read(&target).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
 
     let res = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", clean))
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}\"", clean),
+        )
         .body(axum::body::Body::from(bytes))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e.to_string() }))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+        })?;
 
     Ok(res)
 }
@@ -1283,7 +1792,9 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
             FilePath::new(config_dir).join("user_admin.json"),
             FilePath::new(config_dir).join("configs").join("admin.json"),
             FilePath::new(config_dir).join("admin.json"),
-            FilePath::new(config_dir).join("../data/configs").join("admin.json"),
+            FilePath::new(config_dir)
+                .join("../data/configs")
+                .join("admin.json"),
             FilePath::new(config_dir).join("../data/config.json"),
             FilePath::new(config_dir).join("config.json"),
             FilePath::new("data/config.json").to_path_buf(),
@@ -1292,9 +1803,13 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
     } else {
         vec![
             FilePath::new(config_dir).join(format!("user_{}.json", uname_lower)),
-            FilePath::new(config_dir).join("configs").join(format!("{}.json", uname_lower)),
+            FilePath::new(config_dir)
+                .join("configs")
+                .join(format!("{}.json", uname_lower)),
             FilePath::new(config_dir).join(format!("{}.json", uname_lower)),
-            FilePath::new(config_dir).join("../data/configs").join(format!("{}.json", uname_lower)),
+            FilePath::new(config_dir)
+                .join("../data/configs")
+                .join(format!("{}.json", uname_lower)),
             FilePath::new("data/configs").join(format!("{}.json", uname_lower)),
         ]
     };
@@ -1319,8 +1834,11 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
                     } else {
                         // It is encrypted, try candidate secrets for this user
                         for sec in &candidate_secrets {
-                            if let Ok(decrypted_val) = decrypt_user_config_bundle(&json_val, sec, &uname_lower) {
-                                if let Ok(cfg) = serde_json::from_value::<UserConfig>(decrypted_val) {
+                            if let Ok(decrypted_val) =
+                                decrypt_user_config_bundle(&json_val, sec, &uname_lower)
+                            {
+                                if let Ok(cfg) = serde_json::from_value::<UserConfig>(decrypted_val)
+                                {
                                     if !cfg.subscriptions.is_empty() {
                                         best_fallback = Some(cfg);
                                         break;
@@ -1331,7 +1849,10 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
                                 }
                             }
                         }
-                        if best_fallback.as_ref().map_or(false, |c| !c.subscriptions.is_empty()) {
+                        if best_fallback
+                            .as_ref()
+                            .map_or(false, |c| !c.subscriptions.is_empty())
+                        {
                             break;
                         }
                     }
@@ -1346,7 +1867,9 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
             FilePath::new(config_dir).join("user_admin.json"),
             FilePath::new(config_dir).join("configs").join("admin.json"),
             FilePath::new(config_dir).join("admin.json"),
-            FilePath::new(config_dir).join("../data/configs").join("admin.json"),
+            FilePath::new(config_dir)
+                .join("../data/configs")
+                .join("admin.json"),
             FilePath::new(config_dir).join("../data/config.json"),
             FilePath::new(config_dir).join("config.json"),
         ];
@@ -1363,11 +1886,14 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
         }
 
         if let Some(cfg) = &best_fallback {
-            let token_match = admin_token.as_ref().map_or(false, |at| at == &cfg.subscription_token)
+            let token_match = admin_token
+                .as_ref()
+                .map_or(false, |at| at == &cfg.subscription_token)
                 || cfg.subscription_token == "rulehub_dd1e3bc5ef6388b9";
             if token_match && !cfg.subscriptions.is_empty() {
                 let clean_cfg = UserConfig::default();
-                if let Err(error) = save_user_config_to_disk(config_dir, username, &clean_cfg).await {
+                if let Err(error) = save_user_config_to_disk(config_dir, username, &clean_cfg).await
+                {
                     tracing::error!("自动修复用户配置失败: {}", error);
                 }
                 return clean_cfg;
@@ -1387,7 +1913,9 @@ mod tests {
         assert!(UserConfig::default().deduplicate_nodes);
         let missing = serde_json::from_value::<UserConfig>(serde_json::json!({})).unwrap();
         assert!(missing.deduplicate_nodes);
-        let opted_out = serde_json::from_value::<UserConfig>(serde_json::json!({ "deduplicateNodes": false })).unwrap();
+        let opted_out =
+            serde_json::from_value::<UserConfig>(serde_json::json!({ "deduplicateNodes": false }))
+                .unwrap();
         assert!(!opted_out.deduplicate_nodes);
     }
 
@@ -1406,20 +1934,31 @@ mod tests {
             .await
             .expect("default generated config should be structurally valid");
         assert_eq!(duplicate_audit.exact_duplicate_count, 0);
-        assert!(yaml.get("proxy-groups").and_then(serde_yaml::Value::as_sequence).is_some());
-        assert!(yaml.get("rules").and_then(serde_yaml::Value::as_sequence).is_some());
+        assert!(yaml
+            .get("proxy-groups")
+            .and_then(serde_yaml::Value::as_sequence)
+            .is_some());
+        assert!(yaml
+            .get("rules")
+            .and_then(serde_yaml::Value::as_sequence)
+            .is_some());
     }
 
     #[tokio::test]
     async fn config_history_retains_only_ten_encrypted_versions() {
-        let temp_dir = std::env::temp_dir().join(format!("subhub_test_history_{}", rand::random::<u64>()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("subhub_test_history_{}", rand::random::<u64>()));
         tokio::fs::create_dir_all(&temp_dir).await.unwrap();
         let config_dir = temp_dir.to_str().unwrap();
         let config = UserConfig::default();
         for _ in 0..12 {
-            save_config_history_snapshot(config_dir, "admin", "test-secret", &config).await.unwrap();
+            save_config_history_snapshot(config_dir, "admin", "test-secret", &config)
+                .await
+                .unwrap();
         }
-        let content = tokio::fs::read_to_string(temp_dir.join("config_history/admin.json")).await.unwrap();
+        let content = tokio::fs::read_to_string(temp_dir.join("config_history/admin.json"))
+            .await
+            .unwrap();
         let entries: Vec<serde_json::Value> = serde_json::from_str(&content).unwrap();
         assert_eq!(entries.len(), 10);
         assert_eq!(entries[0]["config"]["_encrypted"], true);
@@ -1428,29 +1967,48 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_access_log_writes_preserve_all_recent_entries() {
-        let temp_dir = std::env::temp_dir().join(format!("subhub_test_logs_{}", rand::random::<u64>()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("subhub_test_logs_{}", rand::random::<u64>()));
         tokio::fs::create_dir_all(&temp_dir).await.unwrap();
         let config_dir = temp_dir.to_str().unwrap().to_string();
         let tasks = (0..32).map(|index| {
             let config_dir = config_dir.clone();
             tokio::spawn(async move {
-                record_access_log(&config_dir, "admin", "127.0.0.1", "test", "test", 200, &format!("entry-{index}")).await;
+                record_access_log(
+                    &config_dir,
+                    "admin",
+                    "127.0.0.1",
+                    "test",
+                    "test",
+                    200,
+                    &format!("entry-{index}"),
+                )
+                .await;
             })
         });
         for result in futures::future::join_all(tasks).await {
             result.unwrap();
         }
-        let content = tokio::fs::read_to_string(temp_dir.join("access_logs.json")).await.unwrap();
-        let logs: std::collections::HashMap<String, Vec<AccessLogEntry>> = serde_json::from_str(&content).unwrap();
+        let content = tokio::fs::read_to_string(temp_dir.join("access_logs.json"))
+            .await
+            .unwrap();
+        let logs: std::collections::HashMap<String, Vec<AccessLogEntry>> =
+            serde_json::from_str(&content).unwrap();
         assert_eq!(logs.get("admin").map(Vec::len), Some(32));
         let _ = tokio::fs::remove_dir_all(temp_dir).await;
     }
 
     #[tokio::test]
     async fn config_persistence_refuses_plaintext_without_user_key() {
-        let temp_dir = std::env::temp_dir().join(format!("subhub_test_no_key_{}", rand::random::<u64>()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("subhub_test_no_key_{}", rand::random::<u64>()));
         tokio::fs::create_dir_all(&temp_dir).await.unwrap();
-        let result = crate::api::auth_handlers::save_user_config_to_disk(temp_dir.to_str().unwrap(), "admin", &UserConfig::default()).await;
+        let result = crate::api::auth_handlers::save_user_config_to_disk(
+            temp_dir.to_str().unwrap(),
+            "admin",
+            &UserConfig::default(),
+        )
+        .await;
         assert!(result.is_err());
         assert!(!temp_dir.join("user_admin.json").exists());
         let _ = tokio::fs::remove_dir_all(temp_dir).await;
@@ -1458,43 +2016,80 @@ mod tests {
 
     #[tokio::test]
     async fn test_user_config_isolation() {
-        let temp_dir = std::env::temp_dir().join(format!("subhub_test_isolation_{}", rand::random::<u64>()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("subhub_test_isolation_{}", rand::random::<u64>()));
         let _ = tokio::fs::create_dir_all(&temp_dir).await;
         let config_dir_str = temp_dir.to_str().unwrap();
         let test_users = vec![
-            User { username: "admin".into(), password_hash: "admin_hash".into(), role: "admin".into(), created_at: None, disabled: Some(false), disabled_until: None, disabled_reason: None },
-            User { username: "test".into(), password_hash: "test_hash".into(), role: "user".into(), created_at: None, disabled: Some(false), disabled_until: None, disabled_reason: None },
+            User {
+                username: "admin".into(),
+                password_hash: "admin_hash".into(),
+                role: "admin".into(),
+                created_at: None,
+                disabled: Some(false),
+                disabled_until: None,
+                disabled_reason: None,
+            },
+            User {
+                username: "test".into(),
+                password_hash: "test_hash".into(),
+                role: "user".into(),
+                created_at: None,
+                disabled: Some(false),
+                disabled_until: None,
+                disabled_reason: None,
+            },
         ];
-        tokio::fs::write(temp_dir.join("users.json"), serde_json::to_vec(&test_users).unwrap()).await.unwrap();
+        tokio::fs::write(
+            temp_dir.join("users.json"),
+            serde_json::to_vec(&test_users).unwrap(),
+        )
+        .await
+        .unwrap();
 
         // 1. Create admin config with 1 subscription
         let mut admin_cfg = UserConfig::default();
-        admin_cfg.subscriptions.push(crate::models::SubscriptionItem {
-            id: "sub-1".into(),
-            name: "Admin Sub".into(),
-            url: "https://example.com/admin.yaml".into(),
-            prefix: None,
-            default_region: None,
-            custom_expire: None,
-            enabled: true,
-            auto_refresh_interval: 60,
-            status: None,
-            error: None,
-            nodes_count: None,
-            source_type: None,
-            user_info: None,
-            updated_at: None,
-        });
-        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg).await.expect("admin config save should succeed");
-        let persisted = tokio::fs::read(temp_dir.join("user_admin.json")).await.unwrap();
+        admin_cfg
+            .subscriptions
+            .push(crate::models::SubscriptionItem {
+                id: "sub-1".into(),
+                name: "Admin Sub".into(),
+                url: "https://example.com/admin.yaml".into(),
+                prefix: None,
+                default_region: None,
+                custom_expire: None,
+                enabled: true,
+                auto_refresh_interval: 60,
+                status: None,
+                error: None,
+                nodes_count: None,
+                source_type: None,
+                user_info: None,
+                updated_at: None,
+            });
+        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg)
+            .await
+            .expect("admin config save should succeed");
+        let persisted = tokio::fs::read(temp_dir.join("user_admin.json"))
+            .await
+            .unwrap();
         let persisted: serde_json::Value = serde_json::from_slice(&persisted).unwrap();
-        assert_eq!(persisted.get("_encrypted").and_then(serde_json::Value::as_bool), Some(true));
+        assert_eq!(
+            persisted
+                .get("_encrypted")
+                .and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
 
         // 2. Load config for non-admin user 'test'
         let test_cfg = load_user_config(config_dir_str, "test", "test_hash").await;
 
         // 3. Verify 'test' user gets 0 subscriptions (isolated from admin)
-        assert_eq!(test_cfg.subscriptions.len(), 0, "Non-admin user 'test' must not inherit admin subscriptions");
+        assert_eq!(
+            test_cfg.subscriptions.len(),
+            0,
+            "Non-admin user 'test' must not inherit admin subscriptions"
+        );
 
         // 4. Clean up
         let _ = tokio::fs::remove_dir_all(temp_dir).await;
@@ -1502,50 +2097,93 @@ mod tests {
 
     #[tokio::test]
     async fn test_auto_heal_contaminated_user_config() {
-        let temp_dir = std::env::temp_dir().join(format!("subhub_test_heal_{}", rand::random::<u64>()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("subhub_test_heal_{}", rand::random::<u64>()));
         let _ = tokio::fs::create_dir_all(&temp_dir).await;
         let config_dir_str = temp_dir.to_str().unwrap();
         let test_users = vec![
-            User { username: "admin".into(), password_hash: "admin_hash".into(), role: "admin".into(), created_at: None, disabled: Some(false), disabled_until: None, disabled_reason: None },
-            User { username: "test".into(), password_hash: "test_hash".into(), role: "user".into(), created_at: None, disabled: Some(false), disabled_until: None, disabled_reason: None },
+            User {
+                username: "admin".into(),
+                password_hash: "admin_hash".into(),
+                role: "admin".into(),
+                created_at: None,
+                disabled: Some(false),
+                disabled_until: None,
+                disabled_reason: None,
+            },
+            User {
+                username: "test".into(),
+                password_hash: "test_hash".into(),
+                role: "user".into(),
+                created_at: None,
+                disabled: Some(false),
+                disabled_until: None,
+                disabled_reason: None,
+            },
         ];
-        tokio::fs::write(temp_dir.join("users.json"), serde_json::to_vec(&test_users).unwrap()).await.unwrap();
+        tokio::fs::write(
+            temp_dir.join("users.json"),
+            serde_json::to_vec(&test_users).unwrap(),
+        )
+        .await
+        .unwrap();
 
         // 1. Create admin config with token
         let mut admin_cfg = UserConfig::default();
         admin_cfg.subscription_token = "rulehub_admin_secret_token_123".into();
-        admin_cfg.subscriptions.push(crate::models::SubscriptionItem {
-            id: "sub-1".into(),
-            name: "Admin Sub".into(),
-            url: "https://example.com/admin.yaml".into(),
-            prefix: None,
-            default_region: None,
-            custom_expire: None,
-            enabled: true,
-            auto_refresh_interval: 60,
-            status: None,
-            error: None,
-            nodes_count: None,
-            source_type: None,
-            user_info: None,
-            updated_at: None,
-        });
-        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg).await.expect("admin config save should succeed");
-        tokio::fs::write(temp_dir.join("user_admin.json"), serde_json::to_vec(&admin_cfg).unwrap()).await.unwrap();
+        admin_cfg
+            .subscriptions
+            .push(crate::models::SubscriptionItem {
+                id: "sub-1".into(),
+                name: "Admin Sub".into(),
+                url: "https://example.com/admin.yaml".into(),
+                prefix: None,
+                default_region: None,
+                custom_expire: None,
+                enabled: true,
+                auto_refresh_interval: 60,
+                status: None,
+                error: None,
+                nodes_count: None,
+                source_type: None,
+                user_info: None,
+                updated_at: None,
+            });
+        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg)
+            .await
+            .expect("admin config save should succeed");
+        tokio::fs::write(
+            temp_dir.join("user_admin.json"),
+            serde_json::to_vec(&admin_cfg).unwrap(),
+        )
+        .await
+        .unwrap();
 
         // 2. Simulate historical bug where 'test' user file was written with admin's contaminated copy
         let contaminated_test_cfg = admin_cfg.clone();
-        crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "test", &contaminated_test_cfg).await.expect("test config save should succeed");
+        crate::api::auth_handlers::save_user_config_to_disk(
+            config_dir_str,
+            "test",
+            &contaminated_test_cfg,
+        )
+        .await
+        .expect("test config save should succeed");
 
         // 3. Load config for 'test' -> auto-healer must detect token match and reset to clean 0 subscriptions
         let healed_cfg = load_user_config(config_dir_str, "test", "test_hash").await;
 
         // 4. Verify healed config is clean and has 0 subscriptions and new unique token
-        assert_eq!(healed_cfg.subscriptions.len(), 0, "Contaminated user config must be auto-healed to 0 subscriptions");
-        assert_ne!(healed_cfg.subscription_token, "rulehub_admin_secret_token_123", "Healed config must generate a new unique token");
+        assert_eq!(
+            healed_cfg.subscriptions.len(),
+            0,
+            "Contaminated user config must be auto-healed to 0 subscriptions"
+        );
+        assert_ne!(
+            healed_cfg.subscription_token, "rulehub_admin_secret_token_123",
+            "Healed config must generate a new unique token"
+        );
 
         // 5. Clean up
         let _ = tokio::fs::remove_dir_all(temp_dir).await;
     }
 }
-

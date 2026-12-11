@@ -28,19 +28,33 @@ pub fn derive_user_key(user_secret: &str, username: &str) -> Result<[u8; 32], St
     Ok(key)
 }
 
-pub fn decrypt_user_config_bundle(bundle_json: &serde_json::Value, user_secret: &str, username: &str) -> Result<serde_json::Value, String> {
+pub fn decrypt_user_config_bundle(
+    bundle_json: &serde_json::Value,
+    user_secret: &str,
+    username: &str,
+) -> Result<serde_json::Value, String> {
     // If not encrypted, return directly
     if bundle_json.get("_encrypted").and_then(|v| v.as_bool()) != Some(true) {
         return Ok(bundle_json.clone());
     }
 
-    let iv_hex = bundle_json.get("iv").and_then(|v| v.as_str()).ok_or("Missing iv")?;
-    let tag_hex = bundle_json.get("authTag").and_then(|v| v.as_str()).ok_or("Missing authTag")?;
-    let payload_hex = bundle_json.get("payload").and_then(|v| v.as_str()).ok_or("Missing payload")?;
+    let iv_hex = bundle_json
+        .get("iv")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing iv")?;
+    let tag_hex = bundle_json
+        .get("authTag")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing authTag")?;
+    let payload_hex = bundle_json
+        .get("payload")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing payload")?;
 
     let iv_bytes = hex::decode(iv_hex).map_err(|e| format!("Invalid iv hex: {}", e))?;
     let tag_bytes = hex::decode(tag_hex).map_err(|e| format!("Invalid tag hex: {}", e))?;
-    let mut payload_bytes = hex::decode(payload_hex).map_err(|e| format!("Invalid payload hex: {}", e))?;
+    let mut payload_bytes =
+        hex::decode(payload_hex).map_err(|e| format!("Invalid payload hex: {}", e))?;
 
     if iv_bytes.len() != 12 || tag_bytes.len() != 16 {
         return Err("Invalid IV or AuthTag length".into());
@@ -53,10 +67,12 @@ pub fn decrypt_user_config_bundle(bundle_json: &serde_json::Value, user_secret: 
     // In Rust aes-gcm, standard decrypt expects ciphertext concatenated with the 16-byte tag!
     payload_bytes.extend_from_slice(&tag_bytes);
 
-    let decrypted = cipher.decrypt(nonce, payload_bytes.as_ref())
+    let decrypted = cipher
+        .decrypt(nonce, payload_bytes.as_ref())
         .map_err(|e| format!("AES-256-GCM decryption failed: {:?}", e))?;
 
-    let decrypted_str = String::from_utf8(decrypted).map_err(|e| format!("Invalid UTF-8: {}", e))?;
+    let decrypted_str =
+        String::from_utf8(decrypted).map_err(|e| format!("Invalid UTF-8: {}", e))?;
     serde_json::from_str(&decrypted_str).map_err(|e| format!("JSON parse error: {}", e))
 }
 
@@ -74,7 +90,8 @@ pub fn encrypt_user_config_bundle(
     rand::thread_rng().fill_bytes(&mut iv);
     let nonce = Nonce::from_slice(&iv);
 
-    let plaintext = serde_json::to_string(config_json).map_err(|e| format!("JSON serialize error: {}", e))?;
+    let plaintext =
+        serde_json::to_string(config_json).map_err(|e| format!("JSON serialize error: {}", e))?;
     let ciphertext_with_tag = cipher
         .encrypt(nonce, plaintext.as_bytes())
         .map_err(|e| format!("AES encrypt error: {:?}", e))?;
@@ -117,14 +134,16 @@ mod tests {
         let secret = "$2b$10$vNqjA8.2d38e..dummyhash";
         let username = "admin";
 
-        let encrypted = encrypt_user_config_bundle(&original_json, secret, username).expect("Encryption should succeed");
+        let encrypted = encrypt_user_config_bundle(&original_json, secret, username)
+            .expect("Encryption should succeed");
         assert_eq!(encrypted["_encrypted"], true);
         assert_eq!(encrypted["algorithm"], "aes-256-gcm");
         assert!(encrypted["iv"].as_str().is_some());
         assert!(encrypted["authTag"].as_str().is_some());
         assert!(encrypted["payload"].as_str().is_some());
 
-        let decrypted = decrypt_user_config_bundle(&encrypted, secret, username).expect("Decryption should succeed");
+        let decrypted = decrypt_user_config_bundle(&encrypted, secret, username)
+            .expect("Decryption should succeed");
         assert_eq!(decrypted, original_json);
 
         // Wrong secret should fail decryption
@@ -132,5 +151,3 @@ mod tests {
         assert!(decrypt_user_config_bundle(&encrypted, wrong_secret, username).is_err());
     }
 }
-
-

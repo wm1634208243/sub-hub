@@ -59,9 +59,17 @@ pub async fn aggregate_clash_yaml(
     let mut duplicate_audit = DuplicateAudit::default();
     let mut sub_info_nodes = Vec::new();
 
-    let enabled_subs: Vec<_> = config.subscriptions.iter().filter(|s| s.enabled && !s.url.is_empty()).collect();
+    let enabled_subs: Vec<_> = config
+        .subscriptions
+        .iter()
+        .filter(|s| s.enabled && !s.url.is_empty())
+        .collect();
     let fetch_futs = enabled_subs.iter().map(|sub| async move {
-        let prefix = sub.prefix.as_deref().or(Some(&sub.name)).unwrap_or_default();
+        let prefix = sub
+            .prefix
+            .as_deref()
+            .or(Some(&sub.name))
+            .unwrap_or_default();
         let res = fetcher.fetch(&sub.url, prefix, false).await;
         (*sub, res)
     });
@@ -78,12 +86,25 @@ pub async fn aggregate_clash_yaml(
         if let Ok(res) = &fetched_res {
             let ui_opt = res.user_info.as_ref().or(sub.user_info.as_ref());
             if let Some(ui) = ui_opt {
-                if let Some(up) = ui.get("upload").and_then(|v| v.as_u64()) { sub_upload += up; agg_upload += up; }
-                if let Some(down) = ui.get("download").and_then(|v| v.as_u64()) { sub_download += down; agg_download += down; }
-                if let Some(tot) = ui.get("total").and_then(|v| v.as_u64()) { sub_total += tot; agg_total += tot; }
+                if let Some(up) = ui.get("upload").and_then(|v| v.as_u64()) {
+                    sub_upload += up;
+                    agg_upload += up;
+                }
+                if let Some(down) = ui.get("download").and_then(|v| v.as_u64()) {
+                    sub_download += down;
+                    agg_download += down;
+                }
+                if let Some(tot) = ui.get("total").and_then(|v| v.as_u64()) {
+                    sub_total += tot;
+                    agg_total += tot;
+                }
                 if let Some(exp) = ui.get("expire").and_then(|v| v.as_u64()) {
                     if exp > 0 {
-                        let exp_sec = if exp > 100_000_000_000 { exp / 1000 } else { exp };
+                        let exp_sec = if exp > 100_000_000_000 {
+                            exp / 1000
+                        } else {
+                            exp
+                        };
                         sub_min_expire = Some(sub_min_expire.map_or(exp_sec, |m| m.min(exp_sec)));
                         min_expire = Some(min_expire.map_or(exp_sec, |m| m.min(exp_sec)));
                     }
@@ -109,12 +130,25 @@ pub async fn aggregate_clash_yaml(
         } else if let Err(e) = &fetched_res {
             tracing::warn!("Failed to fetch subscription {}: {}", sub.name, e);
             if let Some(ui) = &sub.user_info {
-                if let Some(up) = ui.get("upload").and_then(|v| v.as_u64()) { sub_upload += up; agg_upload += up; }
-                if let Some(down) = ui.get("download").and_then(|v| v.as_u64()) { sub_download += down; agg_download += down; }
-                if let Some(tot) = ui.get("total").and_then(|v| v.as_u64()) { sub_total += tot; agg_total += tot; }
+                if let Some(up) = ui.get("upload").and_then(|v| v.as_u64()) {
+                    sub_upload += up;
+                    agg_upload += up;
+                }
+                if let Some(down) = ui.get("download").and_then(|v| v.as_u64()) {
+                    sub_download += down;
+                    agg_download += down;
+                }
+                if let Some(tot) = ui.get("total").and_then(|v| v.as_u64()) {
+                    sub_total += tot;
+                    agg_total += tot;
+                }
                 if let Some(exp) = ui.get("expire").and_then(|v| v.as_u64()) {
                     if exp > 0 {
-                        let exp_sec = if exp > 100_000_000_000 { exp / 1000 } else { exp };
+                        let exp_sec = if exp > 100_000_000_000 {
+                            exp / 1000
+                        } else {
+                            exp
+                        };
                         sub_min_expire = Some(sub_min_expire.map_or(exp_sec, |m| m.min(exp_sec)));
                         min_expire = Some(min_expire.map_or(exp_sec, |m| m.min(exp_sec)));
                     }
@@ -128,9 +162,16 @@ pub async fn aggregate_clash_yaml(
             let s_used = sub_upload + sub_download;
             let s_used_str = format_bytes_human(s_used);
             let s_total_str = format_bytes_human(sub_total);
-            let rem_str = if sub_total >= s_used { format_bytes_human(sub_total - s_used) } else { "0 B".into() };
+            let rem_str = if sub_total >= s_used {
+                format_bytes_human(sub_total - s_used)
+            } else {
+                "0 B".into()
+            };
             let s_pct = ((s_used as f64 / sub_total as f64) * 100.0).round() as u32;
-            sub_meta_parts.push(format!("剩余 {} (已用 {}/{} {}%)", rem_str, s_used_str, s_total_str, s_pct));
+            sub_meta_parts.push(format!(
+                "剩余 {} (已用 {}/{} {}%)",
+                rem_str, s_used_str, s_total_str, s_pct
+            ));
         }
 
         if let Some(exp_sec) = sub_min_expire {
@@ -158,11 +199,24 @@ pub async fn aggregate_clash_yaml(
         if let Ok(res) = fetched_res {
             for mut node in res.nodes {
                 let fingerprint = proxy_fingerprint(&node);
-                if let Some((canonical_name, first_source, first_protocol)) = seen_fingerprints.get(&fingerprint) {
-                    record_duplicate_example(&mut duplicate_audit, "exact", canonical_name, first_source, first_protocol, &sub.name, &node);
+                if let Some((canonical_name, first_source, first_protocol)) =
+                    seen_fingerprints.get(&fingerprint)
+                {
+                    record_duplicate_example(
+                        &mut duplicate_audit,
+                        "exact",
+                        canonical_name,
+                        first_source,
+                        first_protocol,
+                        &sub.name,
+                        &node,
+                    );
                     duplicate_audit.exact_duplicate_count += 1;
                 } else {
-                    seen_fingerprints.insert(fingerprint, (node.name.clone(), sub.name.clone(), node.node_type.clone()));
+                    seen_fingerprints.insert(
+                        fingerprint,
+                        (node.name.clone(), sub.name.clone(), node.node_type.clone()),
+                    );
                 }
                 if config.deduplicate_nodes {
                     if let Some(canonical_name) = canonical_node_names.get(&fingerprint) {
@@ -181,23 +235,51 @@ pub async fn aggregate_clash_yaml(
                 );
 
                 let duplicate_base_name = formatted.clone();
-                if let Some((first_fingerprint, first_source, first_protocol)) = seen_display_names.get(&duplicate_base_name) {
+                if let Some((first_fingerprint, first_source, first_protocol)) =
+                    seen_display_names.get(&duplicate_base_name)
+                {
                     if first_fingerprint != &fingerprint {
                         duplicate_audit.same_name_different_config_count += 1;
-                        record_duplicate_example(&mut duplicate_audit, "same-name", &duplicate_base_name, first_source, first_protocol, &sub.name, &node);
+                        record_duplicate_example(
+                            &mut duplicate_audit,
+                            "same-name",
+                            &duplicate_base_name,
+                            first_source,
+                            first_protocol,
+                            &sub.name,
+                            &node,
+                        );
                     }
                 } else {
-                    seen_display_names.insert(duplicate_base_name.clone(), (fingerprint, sub.name.clone(), node.node_type.clone()));
+                    seen_display_names.insert(
+                        duplicate_base_name.clone(),
+                        (fingerprint, sub.name.clone(), node.node_type.clone()),
+                    );
                 }
 
                 let endpoint_key = (node.server.trim().to_lowercase(), node.port);
-                if let Some((first_protocol, first_source, first_fingerprint)) = seen_endpoints.get(&endpoint_key) {
-                    if !first_protocol.eq_ignore_ascii_case(&node.node_type) && first_fingerprint != &fingerprint {
+                if let Some((first_protocol, first_source, first_fingerprint)) =
+                    seen_endpoints.get(&endpoint_key)
+                {
+                    if !first_protocol.eq_ignore_ascii_case(&node.node_type)
+                        && first_fingerprint != &fingerprint
+                    {
                         duplicate_audit.same_endpoint_different_protocol_count += 1;
-                        record_duplicate_example(&mut duplicate_audit, "same-endpoint-protocol", &duplicate_base_name, first_source, first_protocol, &sub.name, &node);
+                        record_duplicate_example(
+                            &mut duplicate_audit,
+                            "same-endpoint-protocol",
+                            &duplicate_base_name,
+                            first_source,
+                            first_protocol,
+                            &sub.name,
+                            &node,
+                        );
                     }
                 } else {
-                    seen_endpoints.insert(endpoint_key, (node.node_type.clone(), sub.name.clone(), fingerprint));
+                    seen_endpoints.insert(
+                        endpoint_key,
+                        (node.node_type.clone(), sub.name.clone(), fingerprint),
+                    );
                 }
 
                 let formatted = unique_node_name(
@@ -228,17 +310,22 @@ pub async fn aggregate_clash_yaml(
     if let Some(exp_str) = &config.token_expires_at {
         if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp_str) {
             let sec = dt.timestamp() as u64;
-            if sec > 0 { min_expire = Some(min_expire.map_or(sec, |m| m.min(sec))); }
+            if sec > 0 {
+                min_expire = Some(min_expire.map_or(sec, |m| m.min(sec)));
+            }
         } else if let Ok(dt) = chrono::NaiveDate::parse_from_str(exp_str, "%Y-%m-%d") {
             if let Some(ndt) = dt.and_hms_opt(23, 59, 59) {
                 let sec = ndt.and_utc().timestamp() as u64;
-                if sec > 0 { min_expire = Some(min_expire.map_or(sec, |m| m.min(sec))); }
+                if sec > 0 {
+                    min_expire = Some(min_expire.map_or(sec, |m| m.min(sec)));
+                }
             }
         }
     }
 
     if config.enable_latency_sort || config.enable_dead_node_filter {
-        let health = batch_test_proxies_health(&all_proxies, config.latency_timeout_ms as u64).await;
+        let health =
+            batch_test_proxies_health(&all_proxies, config.latency_timeout_ms as u64).await;
         let scores = fetcher.update_latency_scores(&all_proxies, &health).await;
         let mut offline = vec![false; all_proxies.len()];
         for probe in &health {
@@ -250,11 +337,15 @@ pub async fn aggregate_clash_yaml(
         }
         if config.enable_latency_sort {
             // Stable ties retain upstream order. A failed probe never inherits an old fast score.
-            indexed.sort_by_key(|(index, _)| proxy_rank_key(Some(!offline[*index]), scores[*index]));
+            indexed
+                .sort_by_key(|(index, _)| proxy_rank_key(Some(!offline[*index]), scores[*index]));
         }
         all_proxies = indexed.into_iter().map(|(_, node)| node).collect();
-        let positions: HashMap<_, _> = all_proxies.iter().enumerate()
-            .map(|(i, node)| (node.name.as_str(), i)).collect();
+        let positions: HashMap<_, _> = all_proxies
+            .iter()
+            .enumerate()
+            .map(|(i, node)| (node.name.as_str(), i))
+            .collect();
         for (_, names) in &mut sub_group_map {
             names.retain(|name| positions.contains_key(name.as_str()));
             if config.enable_latency_sort {
@@ -279,7 +370,10 @@ pub async fn aggregate_clash_yaml(
             "0 B".to_string()
         };
         let agg_pct = ((agg_used as f64 / agg_total as f64) * 100.0).round() as u32;
-        let info_node_name = format!("📊 聚合总计 | 剩余 {} (已用 {}/{} {}%)", rem_str, agg_used_str, agg_total_str, agg_pct);
+        let info_node_name = format!(
+            "📊 聚合总计 | 剩余 {} (已用 {}/{} {}%)",
+            rem_str, agg_used_str, agg_total_str, agg_pct
+        );
         final_proxies.push(ProxyNode {
             name: info_node_name,
             node_type: "ss".to_string(),
@@ -316,10 +410,17 @@ pub async fn aggregate_clash_yaml(
     final_proxies.extend(all_proxies);
     let all_proxies = final_proxies;
 
-    let cleaned_proxies: Vec<serde_json::Value> = all_proxies.iter().map(sanitize_proxy_node_for_clash).collect();
+    let cleaned_proxies: Vec<serde_json::Value> = all_proxies
+        .iter()
+        .map(sanitize_proxy_node_for_clash)
+        .collect();
     let all_node_names: Vec<String> = cleaned_proxies
         .iter()
-        .filter_map(|p| p.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .filter_map(|p| {
+            p.get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
         .collect();
     // 手动选择只列出真实代理线路，过滤用于显示流量和到期信息的虚拟节点。
     let manual_node_names: Vec<String> = all_proxies
@@ -334,7 +435,8 @@ pub async fn aggregate_clash_yaml(
         .collect();
     let active_proxies: Vec<ProxyNode> = all_proxies.clone();
 
-    let main_proxy_group = config.custom_proxy_group_name
+    let main_proxy_group = config
+        .custom_proxy_group_name
         .as_deref()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
@@ -343,7 +445,9 @@ pub async fn aggregate_clash_yaml(
     // 1. Regional node grouping
     let mut node_region_map: HashMap<String, String> = HashMap::new(); // nodeName -> regionCode
     for p in &active_proxies {
-        if let Some(reg) = detect_node_primary_region(&p.name, &p.server, p.default_region.as_deref()) {
+        if let Some(reg) =
+            detect_node_primary_region(&p.name, &p.server, p.default_region.as_deref())
+        {
             node_region_map.insert(p.name.clone(), reg.code.to_string());
         }
     }
@@ -352,7 +456,11 @@ pub async fn aggregate_clash_yaml(
     for reg in REGION_FLAGS {
         let matched: Vec<String> = manual_node_names
             .iter()
-            .filter(|name| node_region_map.get(*name).map_or(false, |code| code == reg.code))
+            .filter(|name| {
+                node_region_map
+                    .get(*name)
+                    .map_or(false, |code| code == reg.code)
+            })
             .cloned()
             .collect();
         if !matched.is_empty() {
@@ -362,13 +470,26 @@ pub async fn aggregate_clash_yaml(
     }
 
     // 2. Candidate Pool Filtering for URLTest & Fallback
-    let excluded_list: Vec<String> = config.excluded_auto_test_nodes.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let excluded_list: Vec<String> = config
+        .excluded_auto_test_nodes
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
     let is_excluded = |candidate: &str| -> bool {
-        if candidate.starts_with("📊") || candidate.starts_with("📅") || candidate.starts_with("⏰") || candidate.starts_with("📦") {
+        if candidate.starts_with("📊")
+            || candidate.starts_with("📅")
+            || candidate.starts_with("⏰")
+            || candidate.starts_with("📦")
+        {
             return true;
         }
         for exc in &excluded_list {
-            if exc == candidate || candidate.starts_with(exc) || exc.starts_with(candidate) || candidate.contains(exc) {
+            if exc == candidate
+                || candidate.starts_with(exc)
+                || exc.starts_with(candidate)
+                || candidate.contains(exc)
+            {
                 return true;
             }
         }
@@ -382,9 +503,15 @@ pub async fn aggregate_clash_yaml(
         .collect();
 
     if config.auto_test_scope == "custom" && !config.auto_test_regions.is_empty() {
-        let allowed_region_set: HashSet<String> = config.auto_test_regions.iter().map(|r| r.to_uppercase()).collect();
+        let allowed_region_set: HashSet<String> = config
+            .auto_test_regions
+            .iter()
+            .map(|r| r.to_uppercase())
+            .collect();
         auto_test_candidates.retain(|name| {
-            node_region_map.get(name).map_or(false, |c| allowed_region_set.contains(c))
+            node_region_map
+                .get(name)
+                .map_or(false, |c| allowed_region_set.contains(c))
         });
     }
 
@@ -419,7 +546,9 @@ pub async fn aggregate_clash_yaml(
     let mut sub_auto_groups: Vec<(String, Vec<String>)> = Vec::new();
     for (group_name, nodes) in &sub_group_map {
         if !nodes.is_empty() {
-            let source_name = group_name.strip_prefix("📦 订阅源 · ").unwrap_or(group_name);
+            let source_name = group_name
+                .strip_prefix("📦 订阅源 · ")
+                .unwrap_or(group_name);
             let auto_name = format!("⚡ 优选 · {} · 自动切换", source_name);
             sub_auto_groups.push((auto_name, nodes.clone()));
         }
@@ -543,16 +672,25 @@ pub async fn aggregate_clash_yaml(
         proxy_groups.push(serde_json::json!({ "name": "🍎 Apple / 微软", "type": "select", "proxies": direct_first_proxies }));
     }
     if config.enable_final_group {
-        let p_list = if config.fallback_rule == "DIRECT" { &direct_first_proxies } else { &scenario_proxies };
-        proxy_groups.push(serde_json::json!({ "name": "🐟 漏网之鱼", "type": "select", "proxies": p_list }));
+        let p_list = if config.fallback_rule == "DIRECT" {
+            &direct_first_proxies
+        } else {
+            &scenario_proxies
+        };
+        proxy_groups.push(
+            serde_json::json!({ "name": "🐟 漏网之鱼", "type": "select", "proxies": p_list }),
+        );
     }
 
     // 4. Compiled rule plan: GEOSITE tries instead of inline suffix dumps and
     // overlapping Loyalsoldier text providers.
-    let compiled_rules = build_rules(config, &RuleBuildOptions {
-        allow_process_rules: allow_process_rules_for_platforms(&config.target_platforms),
-        proxy_policy: main_proxy_group.to_string(),
-    });
+    let compiled_rules = build_rules(
+        config,
+        &RuleBuildOptions {
+            allow_process_rules: allow_process_rules_for_platforms(&config.target_platforms),
+            proxy_policy: main_proxy_group.to_string(),
+        },
+    );
     let rules = compiled_rules.all_rules();
 
     let mut clash_map = serde_json::Map::new();
@@ -563,14 +701,17 @@ pub async fn aggregate_clash_yaml(
     clash_map.insert("ipv6".into(), serde_json::json!(false));
 
     // Native TUN anti-loop routing engine
-    clash_map.insert("tun".into(), serde_json::json!({
-        "enable": true,
-        "stack": "mixed",
-        "dns-hijack": ["any:53", "tcp://any:53"],
-        "auto-route": true,
-        "auto-detect-interface": true,
-        "strict-route": true
-    }));
+    clash_map.insert(
+        "tun".into(),
+        serde_json::json!({
+            "enable": true,
+            "stack": "mixed",
+            "dns-hijack": ["any:53", "tcp://any:53"],
+            "auto-route": true,
+            "auto-detect-interface": true,
+            "strict-route": true
+        }),
+    );
 
     if config.enable_tcp_concurrent {
         clash_map.insert("tcp-concurrent".into(), serde_json::json!(true));
@@ -586,8 +727,14 @@ pub async fn aggregate_clash_yaml(
     dns_cfg.insert("use-system-hosts".into(), serde_json::json!(true));
     dns_cfg.insert("enhanced-mode".into(), serde_json::json!("fake-ip"));
     dns_cfg.insert("fake-ip-range".into(), serde_json::json!("198.18.0.1/16"));
-    dns_cfg.insert("default-nameserver".into(), serde_json::json!(["223.5.5.5", "119.29.29.29", "180.76.76.76"]));
-    dns_cfg.insert("direct-nameserver".into(), serde_json::json!(["223.5.5.5", "119.29.29.29", "180.76.76.76"]));
+    dns_cfg.insert(
+        "default-nameserver".into(),
+        serde_json::json!(["223.5.5.5", "119.29.29.29", "180.76.76.76"]),
+    );
+    dns_cfg.insert(
+        "direct-nameserver".into(),
+        serde_json::json!(["223.5.5.5", "119.29.29.29", "180.76.76.76"]),
+    );
 
     let mut nameservers = config.nameservers.clone();
     if nameservers.is_empty() {
@@ -599,14 +746,23 @@ pub async fn aggregate_clash_yaml(
             "https://1.12.12.12/dns-query".to_string(),
         ];
     } else {
-        if !nameservers.iter().any(|s| s.contains("223.5.5.5/dns-query")) {
+        if !nameservers
+            .iter()
+            .any(|s| s.contains("223.5.5.5/dns-query"))
+        {
             nameservers.push("https://223.5.5.5/dns-query".to_string());
         }
-        if !nameservers.iter().any(|s| s.contains("1.12.12.12/dns-query")) {
+        if !nameservers
+            .iter()
+            .any(|s| s.contains("1.12.12.12/dns-query"))
+        {
             nameservers.push("https://1.12.12.12/dns-query".to_string());
         }
     }
-    dns_cfg.insert("nameserver".into(), serde_json::to_value(&nameservers).unwrap_or_default());
+    dns_cfg.insert(
+        "nameserver".into(),
+        serde_json::to_value(&nameservers).unwrap_or_default(),
+    );
 
     let mut fallback_dns = config.fallback_dns.clone();
     if fallback_dns.is_empty() {
@@ -615,7 +771,10 @@ pub async fn aggregate_clash_yaml(
             "https://8.8.8.8/dns-query".to_string(),
         ];
     }
-    dns_cfg.insert("fallback".into(), serde_json::to_value(&fallback_dns).unwrap_or_default());
+    dns_cfg.insert(
+        "fallback".into(),
+        serde_json::to_value(&fallback_dns).unwrap_or_default(),
+    );
 
     // Standard clean fake-ip-filter (Strip normal websites that break direct resolution)
     let mut clean_fake_ip_filter = vec![
@@ -638,7 +797,7 @@ pub async fn aggregate_clash_yaml(
     ];
     for item in &config.fake_ip_filter {
         let trimmed = item.trim().to_lowercase();
-        if !trimmed.is_empty() 
+        if !trimmed.is_empty()
             && !trimmed.contains("bilibili")
             && !trimmed.contains("bilivideo")
             && !trimmed.contains("hdslb")
@@ -656,17 +815,24 @@ pub async fn aggregate_clash_yaml(
             && !trimmed.contains("zijieapi")
             && !trimmed.contains("bytetos")
             && !trimmed.contains(".cn")
-            && !clean_fake_ip_filter.contains(&trimmed) {
+            && !clean_fake_ip_filter.contains(&trimmed)
+        {
             clean_fake_ip_filter.push(item.trim().to_string());
         }
     }
-    dns_cfg.insert("fake-ip-filter".into(), serde_json::to_value(&clean_fake_ip_filter).unwrap_or_default());
+    dns_cfg.insert(
+        "fake-ip-filter".into(),
+        serde_json::to_value(&clean_fake_ip_filter).unwrap_or_default(),
+    );
 
-    dns_cfg.insert("fallback-filter".into(), serde_json::json!({
-        "geoip": true,
-        "geoip-code": "CN",
-        "ipcidr": ["240.0.0.0/4"]
-    }));
+    dns_cfg.insert(
+        "fallback-filter".into(),
+        serde_json::json!({
+            "geoip": true,
+            "geoip-code": "CN",
+            "ipcidr": ["240.0.0.0/4"]
+        }),
+    );
 
     let mut ns_policy = serde_json::Map::new();
     let domestic_doh = serde_json::json!([
@@ -680,28 +846,37 @@ pub async fn aggregate_clash_yaml(
     ns_policy.insert("geosite:cn,private".into(), domestic_doh.clone());
     ns_policy.insert("+.wmxhub.com".into(), domestic_doh.clone());
     ns_policy.insert("+.bilibili.com,+.bilivideo.com,+.hdslb.com,+.baidu.com,+.baidupcs.com,+.qq.com,+.weixin.qq.com,+.tencent.com,+.taobao.com,+.aliyun.com,+.aliyuncs.com,+.jd.com,+.163.com,+.126.net,+.zhihu.com,+.douyin.com,+.douyincdn.com,+.douyinvod.com,+.iesdouyin.com,+.bytedance.com,+.byteimg.com,+.bytetos.com,+.pstatp.com,+.snssdk.com,+.zijieapi.com,+.kuaishou.com,+.xiaohongshu.com,+.weibo.com,+.sina.com.cn,+.sohu.com,+.meituan.com,+.amap.com,+.autonavi.com,+.123pan.com,+.wps.com,+.wps.cn,+.wpscdn.com,+.kingsoft.com,+.todesk.com,+.feishu.cn,+.dingtalk.com,+.mi.com,+.xiaomi.com,+.mifile.cn,+.gitee.com,+.csdn.net".into(), domestic_doh);
-    dns_cfg.insert("nameserver-policy".into(), serde_json::Value::Object(ns_policy));
+    dns_cfg.insert(
+        "nameserver-policy".into(),
+        serde_json::Value::Object(ns_policy),
+    );
     clash_map.insert("dns".into(), serde_json::Value::Object(dns_cfg));
 
     // High-availability direct domain mapping for SubHub server management
     let mut hosts_map = serde_json::Map::new();
-    hosts_map.insert("subhub.wmxhub.com".into(), serde_json::json!("64.186.237.84"));
+    hosts_map.insert(
+        "subhub.wmxhub.com".into(),
+        serde_json::json!("64.186.237.84"),
+    );
     clash_map.insert("hosts".into(), serde_json::Value::Object(hosts_map));
 
     if config.enable_sniffer {
-        clash_map.insert("sniffer".into(), serde_json::json!({
-            "enable": true,
-            "sniff": {
-                "TLS": { "ports": [443, 8443] },
-                "HTTP": { "ports": [80, 8080, 8880], "override-destination": true }
-            },
-            "skip-domain": [
-                "Mijia Cloud", "dlg.io.mi.com", "+.apple.com", "+.bilibili.com", "+.douyin.com",
-                "+.douyinstatic.com", "+.douyinvod.com", "+.bytedance.com", "+.pstatp.com",
-                "+.snssdk.com", "+.zijieapi.com", "+.qq.com", "+.tencent.com", "+.baidu.com",
-                "+.taobao.com", "+.aliyun.com", "+.jd.com", "+.163.com", "geosite:cn"
-            ]
-        }));
+        clash_map.insert(
+            "sniffer".into(),
+            serde_json::json!({
+                "enable": true,
+                "sniff": {
+                    "TLS": { "ports": [443, 8443] },
+                    "HTTP": { "ports": [80, 8080, 8880], "override-destination": true }
+                },
+                "skip-domain": [
+                    "Mijia Cloud", "dlg.io.mi.com", "+.apple.com", "+.bilibili.com", "+.douyin.com",
+                    "+.douyinstatic.com", "+.douyinvod.com", "+.bytedance.com", "+.pstatp.com",
+                    "+.snssdk.com", "+.zijieapi.com", "+.qq.com", "+.tencent.com", "+.baidu.com",
+                    "+.taobao.com", "+.aliyun.com", "+.jd.com", "+.163.com", "geosite:cn"
+                ]
+            }),
+        );
     }
 
     // Collect all valid proxy names strictly from cleaned_proxies and proxy_groups
@@ -738,38 +913,61 @@ pub async fn aggregate_clash_yaml(
 
     if let Some(geox) = &compiled_rules.geox_url {
         clash_map.insert("geodata-mode".into(), serde_json::json!(true));
-        clash_map.insert("geox-url".into(), serde_json::json!({
-            "geoip": geox.geoip,
-            "geosite": geox.geosite,
-            "mmdb": geox.mmdb,
-        }));
+        clash_map.insert(
+            "geox-url".into(),
+            serde_json::json!({
+                "geoip": geox.geoip,
+                "geosite": geox.geosite,
+                "mmdb": geox.mmdb,
+            }),
+        );
     }
     if !compiled_rules.providers.is_empty() {
         let mut providers = serde_json::Map::new();
         for provider in &compiled_rules.providers {
-            providers.insert(provider.name.clone(), serde_json::json!({
-                "type": "http",
-                "behavior": provider.behavior,
-                "format": provider.format,
-                "url": provider.url,
-                "path": provider.path,
-                "interval": provider.interval,
-            }));
+            providers.insert(
+                provider.name.clone(),
+                serde_json::json!({
+                    "type": "http",
+                    "behavior": provider.behavior,
+                    "format": provider.format,
+                    "url": provider.url,
+                    "path": provider.path,
+                    "interval": provider.interval,
+                }),
+            );
         }
-        clash_map.insert("rule-providers".into(), serde_json::Value::Object(providers));
+        clash_map.insert(
+            "rule-providers".into(),
+            serde_json::Value::Object(providers),
+        );
     }
 
     clash_map.insert("proxies".into(), serde_json::Value::Array(cleaned_proxies));
-    clash_map.insert("proxy-groups".into(), serde_json::Value::Array(proxy_groups));
-    clash_map.insert("rules".into(), serde_json::to_value(rules).unwrap_or_default());
+    clash_map.insert(
+        "proxy-groups".into(),
+        serde_json::Value::Array(proxy_groups),
+    );
+    clash_map.insert(
+        "rules".into(),
+        serde_json::to_value(rules).unwrap_or_default(),
+    );
 
-    let yaml_string = serde_yaml::to_string(&clash_map).map_err(|e| format!("YAML 序列化失败: {}", e))?;
+    let yaml_string =
+        serde_yaml::to_string(&clash_map).map_err(|e| format!("YAML 序列化失败: {}", e))?;
 
     let mut userinfo_header = None;
     if agg_total > 0 || agg_upload > 0 || agg_download > 0 || min_expire.is_some() {
-        let mut s = format!("upload={}; download={}; total={}", agg_upload, agg_download, agg_total);
+        let mut s = format!(
+            "upload={}; download={}; total={}",
+            agg_upload, agg_download, agg_total
+        );
         if let Some(exp) = min_expire {
-            let exp_sec = if exp > 100_000_000_000 { exp / 1000 } else { exp };
+            let exp_sec = if exp > 100_000_000_000 {
+                exp / 1000
+            } else {
+                exp
+            };
             s.push_str(&format!("; expire={}", exp_sec));
         }
         userinfo_header = Some(s);
@@ -921,12 +1119,17 @@ pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -
                 Err(last_error.unwrap_or_else(|| "DNS 未返回可连接地址".into()))
             };
 
-            let (alive, error) = match timeout(Duration::from_millis(timeout_ms.max(1)), test).await {
+            let (alive, error) = match timeout(Duration::from_millis(timeout_ms.max(1)), test).await
+            {
                 Ok(Ok(())) => (true, None),
                 Ok(Err(error)) => (false, Some(format!("TCP 连接失败: {}", error))),
                 Err(_) => (false, Some(format!("连接超时 ({} ms)", timeout_ms.max(1)))),
             };
-            let latency = if alive { started.elapsed().as_millis() as u64 } else { 0 };
+            let latency = if alive {
+                started.elapsed().as_millis() as u64
+            } else {
+                0
+            };
             ProbeResult {
                 proxy_index: index,
                 test_target: format!("{}:{}", proxy.server, proxy.port),
@@ -991,13 +1194,27 @@ pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
             // 5. Clean grpc-opts internal keys
             if let Some(g_opts) = obj.get_mut("grpc-opts").and_then(|v| v.as_object_mut()) {
                 g_opts.retain(|_, v| !v.is_null());
-                if let Some(svc) = g_opts.remove("service_name").or_else(|| g_opts.remove("grpc_service_name")) {
+                if let Some(svc) = g_opts
+                    .remove("service_name")
+                    .or_else(|| g_opts.remove("grpc_service_name"))
+                {
                     g_opts.insert("grpc-service-name".into(), svc);
                 }
             }
 
             // 6. Clean uTLS fingerprint: only allow standard browser fingerprints
-            let valid_fp = ["chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"];
+            let valid_fp = [
+                "chrome",
+                "firefox",
+                "safari",
+                "ios",
+                "android",
+                "edge",
+                "360",
+                "qq",
+                "random",
+                "randomized",
+            ];
             if let Some(fp) = obj.get("fingerprint").and_then(|v| v.as_str()) {
                 if !valid_fp.contains(&fp.to_lowercase().as_str()) {
                     obj.remove("fingerprint");
@@ -1010,7 +1227,11 @@ pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
             }
 
             // 7. Clean protocol specific illegal fields
-            let node_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            let node_type = obj
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_lowercase();
             if node_type == "hysteria2" || node_type == "hy2" {
                 obj.remove("fingerprint");
                 obj.remove("client-fingerprint");
@@ -1035,17 +1256,35 @@ mod tests {
     #[test]
     fn ranking_never_uses_a_stale_fast_score_for_an_offline_node() {
         assert!(proxy_rank_key(Some(false), Some(1)) > proxy_rank_key(Some(true), Some(90)));
-        assert_eq!(proxy_rank_key(Some(true), None), proxy_rank_key(Some(true), None));
+        assert_eq!(
+            proxy_rank_key(Some(true), None),
+            proxy_rank_key(Some(true), None)
+        );
     }
 
     #[test]
     fn duplicate_names_receive_distinct_group_safe_names() {
         let mut seen = HashSet::new();
-        assert_eq!(unique_node_name("Tokyo".into(), "vless", "A", "a.example", 443, &mut seen), "Tokyo");
-        assert_eq!(unique_node_name("Tokyo".into(), "hy2", "A", "a.example", 443, &mut seen), "Tokyo · HY2");
-        assert_eq!(unique_node_name("Tokyo".into(), "vless", "B", "b.example", 443, &mut seen), "Tokyo · VLESS");
-        assert_eq!(unique_node_name("Tokyo".into(), "vless", "C", "b.example", 443, &mut seen), "Tokyo · VLESS · C");
-        assert_eq!(unique_node_name("Tokyo".into(), "vless", "C", "b.example", 443, &mut seen), "Tokyo · b.example:443");
+        assert_eq!(
+            unique_node_name("Tokyo".into(), "vless", "A", "a.example", 443, &mut seen),
+            "Tokyo"
+        );
+        assert_eq!(
+            unique_node_name("Tokyo".into(), "hy2", "A", "a.example", 443, &mut seen),
+            "Tokyo · HY2"
+        );
+        assert_eq!(
+            unique_node_name("Tokyo".into(), "vless", "B", "b.example", 443, &mut seen),
+            "Tokyo · VLESS"
+        );
+        assert_eq!(
+            unique_node_name("Tokyo".into(), "vless", "C", "b.example", 443, &mut seen),
+            "Tokyo · VLESS · C"
+        );
+        assert_eq!(
+            unique_node_name("Tokyo".into(), "vless", "C", "b.example", 443, &mut seen),
+            "Tokyo · b.example:443"
+        );
     }
 
     #[test]
@@ -1113,7 +1352,9 @@ mod tests {
         config.subscriptions = [
             ("source-a", "Source A", link_a.to_owned()),
             ("source-b", "Source B", link_b),
-        ].into_iter().map(|(id, name, url)| SubscriptionItem {
+        ]
+        .into_iter()
+        .map(|(id, name, url)| SubscriptionItem {
             id: id.into(),
             name: name.into(),
             url,
@@ -1128,53 +1369,113 @@ mod tests {
             source_type: None,
             user_info: None,
             updated_at: None,
-        }).collect();
+        })
+        .collect();
 
         config.subscriptions[0].user_info = Some(serde_json::json!({
             "upload": 1_000_000_u64,
             "download": 2_000_000_u64,
             "total": 10_000_000_u64
         }));
-        let result = aggregate_clash_yaml(&config, &SubscriptionFetcher::new()).await.unwrap();
+        let result = aggregate_clash_yaml(&config, &SubscriptionFetcher::new())
+            .await
+            .unwrap();
         let yaml: serde_yaml::Value = serde_yaml::from_str(&result.yaml).unwrap();
         let proxies = yaml["proxies"].as_sequence().unwrap();
-        let node_names: Vec<_> = proxies.iter()
+        let node_names: Vec<_> = proxies
+            .iter()
             .filter_map(|node| node["name"].as_str())
-            .filter(|name| !name.starts_with("📊") && !name.starts_with("📅") && !name.starts_with("⏰"))
+            .filter(|name| {
+                !name.starts_with("📊") && !name.starts_with("📅") && !name.starts_with("⏰")
+            })
             .collect();
-        assert_eq!(node_names.len(), 1, "exact duplicate should only be emitted once");
+        assert_eq!(
+            node_names.len(),
+            1,
+            "exact duplicate should only be emitted once"
+        );
         assert_eq!(result.duplicate_audit.exact_duplicate_count, 1);
         assert_eq!(result.duplicate_audit.examples[0].first_source, "Source A");
-        assert_eq!(result.duplicate_audit.examples[0].duplicate_source, "Source B");
+        assert_eq!(
+            result.duplicate_audit.examples[0].duplicate_source,
+            "Source B"
+        );
 
         let groups = yaml["proxy-groups"].as_sequence().unwrap();
-        for source_name in ["⚡ 优选 · Source A · 自动切换", "⚡ 优选 · Source B · 自动切换"] {
-            let group = groups.iter().find(|group| group["name"] == source_name).unwrap();
+        for source_name in [
+            "⚡ 优选 · Source A · 自动切换",
+            "⚡ 优选 · Source B · 自动切换",
+        ] {
+            let group = groups
+                .iter()
+                .find(|group| group["name"] == source_name)
+                .unwrap();
             assert_eq!(group["proxies"].as_sequence().unwrap().len(), 1);
             assert_eq!(group["proxies"][0].as_str(), node_names.first().copied());
         }
-        let master = groups.iter().find(|group| group["name"] == "🚀 节点选择").unwrap();
+        let master = groups
+            .iter()
+            .find(|group| group["name"] == "🚀 节点选择")
+            .unwrap();
         let master_candidates = master["proxies"].as_sequence().unwrap();
-        assert!(!master_candidates.iter().any(|candidate| candidate.as_str() == node_names.first().copied()));
-        assert!(master_candidates.iter().any(|candidate| candidate == "🎯 手动选择 · 固定线路"));
+        assert!(!master_candidates
+            .iter()
+            .any(|candidate| candidate.as_str() == node_names.first().copied()));
+        assert!(master_candidates
+            .iter()
+            .any(|candidate| candidate == "🎯 手动选择 · 固定线路"));
         let region_group_name = "🇭🇰 香港 · 自动切换";
-        assert!(master_candidates.iter().any(|candidate| candidate == region_group_name));
+        assert!(master_candidates
+            .iter()
+            .any(|candidate| candidate == region_group_name));
 
-        let region_group = groups.iter().find(|group| group["name"] == region_group_name).unwrap();
+        let region_group = groups
+            .iter()
+            .find(|group| group["name"] == region_group_name)
+            .unwrap();
         assert_eq!(region_group["type"].as_str(), Some("url-test"));
-        assert!(region_group.get("hidden").is_none(), "region auto-selection should be a visible standalone group");
+        assert!(
+            region_group.get("hidden").is_none(),
+            "region auto-selection should be a visible standalone group"
+        );
         assert_eq!(region_group["proxies"].as_sequence().unwrap().len(), 1);
-        assert_eq!(region_group["proxies"][0].as_str(), node_names.first().copied());
+        assert_eq!(
+            region_group["proxies"][0].as_str(),
+            node_names.first().copied()
+        );
 
-        let manual_selector = groups.iter().find(|group| group["name"] == "🎯 手动选择 · 固定线路").unwrap();
+        let manual_selector = groups
+            .iter()
+            .find(|group| group["name"] == "🎯 手动选择 · 固定线路")
+            .unwrap();
         assert_eq!(manual_selector["type"].as_str(), Some("select"));
-        assert!(manual_selector.get("hidden").is_none(), "manual selection should be a standalone visible group");
-        assert_eq!(manual_selector["proxies"].as_sequence().unwrap().len(), 1, "system traffic-info proxies must not appear in manual selection");
-        assert_eq!(manual_selector["proxies"][0].as_str(), node_names.first().copied());
+        assert!(
+            manual_selector.get("hidden").is_none(),
+            "manual selection should be a standalone visible group"
+        );
+        assert_eq!(
+            manual_selector["proxies"].as_sequence().unwrap().len(),
+            1,
+            "system traffic-info proxies must not appear in manual selection"
+        );
+        assert_eq!(
+            manual_selector["proxies"][0].as_str(),
+            node_names.first().copied()
+        );
 
-        for group_name in ["🤖 AI 专线", "🎬 国际流媒体", "📲 Telegram", "🎮 游戏平台", "🍎 Apple / 微软"] {
+        for group_name in [
+            "🤖 AI 专线",
+            "🎬 国际流媒体",
+            "📲 Telegram",
+            "🎮 游戏平台",
+            "🍎 Apple / 微软",
+        ] {
             if let Some(group) = groups.iter().find(|group| group["name"] == group_name) {
-                assert!(!group["proxies"].as_sequence().unwrap().iter().any(|candidate| candidate.as_str() == node_names.first().copied()));
+                assert!(!group["proxies"]
+                    .as_sequence()
+                    .unwrap()
+                    .iter()
+                    .any(|candidate| candidate.as_str() == node_names.first().copied()));
             }
         }
     }
@@ -1214,7 +1515,11 @@ mod tests {
         assert!(ui.contains("upload=1000000000"));
         assert!(ui.contains("download=2000000000"));
         assert!(ui.contains("total=100000000000"));
-        assert!(ui.contains("expire=1788060000"), "expire must be in seconds, not ms! got {}", ui);
+        assert!(
+            ui.contains("expire=1788060000"),
+            "expire must be in seconds, not ms! got {}",
+            ui
+        );
 
         // Check YAML is valid and clean
         assert!(res.yaml.contains("🚀 节点选择"));
@@ -1231,7 +1536,12 @@ mod tests {
             let _ = std::fs::remove_file(&tmp_path);
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(output.status.success(), "mihomo kernel validation failed!\nSTDOUT:\n{}\nSTDERR:\n{}", stdout, stderr);
+            assert!(
+                output.status.success(),
+                "mihomo kernel validation failed!\nSTDOUT:\n{}\nSTDERR:\n{}",
+                stdout,
+                stderr
+            );
         }
     }
 }

@@ -20,10 +20,13 @@ NC='\033[0m'
 APP_NAME="SubHub"
 INSTALL_DIR="/opt/subhub"
 REPO_URL="https://github.com/wm1634208243/sub-hub.git"
+GITHUB_REPO="wm1634208243/sub-hub"
 SERVICE_FILE="/etc/systemd/system/subhub.service"
 MODE_FILE="$INSTALL_DIR/.deploy_mode"
 DEFAULT_PORT=3000
 BIN_PATH="/usr/local/bin/subhub"
+# Opt-in only: FORCE_SOURCE_BUILD=1 allows compiling from source when release download fails.
+FORCE_SOURCE_BUILD="${FORCE_SOURCE_BUILD:-0}"
 
 # 打印横幅
 print_banner() {
@@ -130,50 +133,198 @@ ensure_build_tools() {
     esac
 }
 
-# 下载并安装最新 Rust 原生二进制 (含自动编译兜底机制)
+# 规范化目标版本：空 / latest → latest；否则保证带 v 前缀
+normalize_release_target() {
+    local raw="${1:-latest}"
+    raw="$(echo "$raw" | tr -d '[:space:]')"
+    if [ -z "$raw" ] || [ "$raw" = "latest" ]; then
+        echo "latest"
+        return
+    fi
+    raw="${raw#v}"
+    raw="${raw#V}"
+    echo "v${raw}"
+}
+
+# 计算文件 sha256（优先 sha256sum，其次 shasum）
+file_sha256() {
+    local path="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$path" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$path" | awk '{print $1}'
+    else
+        echo -e "${RED}[错误] 系统缺少 sha256sum / shasum，无法校验发布包完整性。${NC}" >&2
+        return 1
+    fi
+}
+
+# 从 GitHub Release JSON 中解析指定资产的 digest 与浏览器下载 URL
+# 输出两行：digest_hex、download_url
+parse_release_asset_meta() {
+    local release_json_file="$1"
+    local asset_name="$2"
+
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$release_json_file" "$asset_name" <<'PY'
+import json, sys
+path, name = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as f:
+    release = json.load(f)
+assets = release.get("assets") or []
+asset = next((a for a in assets if a.get("name") == name), None)
+if not asset:
+    sys.exit(2)
+digest = (asset.get("digest") or "").strip()
+url = (asset.get("browser_download_url") or "").strip()
+if not digest or not url:
+    sys.exit(3)
+print(digest)
+print(url)
+PY
+        return $?
+    fi
+
+    # 无 python3 时的保守回退：用 grep/sed 抽取同名资产附近的 digest 与 browser_download_url
+    local block
+    block="$(tr '\n' ' ' <"$release_json_file" | sed 's/},[[:space:]]*{/\n/g' | grep -F "\"name\": \"$asset_name\"" | head -n1 || true)"
+    if [ -z "$block" ]; then
+        return 2
+    fi
+    local digest url
+    digest="$(printf '%s' "$block" | sed -n 's/.*"digest":[[:space:]]*"\([^"]*\)".*/\1/p')"
+    url="$(printf '%s' "$block" | sed -n 's/.*"browser_download_url":[[:space:]]*"\([^"]*\)".*/\1/p')"
+    if [ -z "$digest" ] || [ -z "$url" ]; then
+        return 3
+    fi
+    printf '%s\n%s\n' "$digest" "$url"
+    return 0
+}
+
+build_from_source() {
+    echo -e "${YELLOW}FORCE_SOURCE_BUILD=1：正在通过 Rust 工具链本地构建...${NC}"
+    ensure_build_tools
+    sync_subhub_source
+
+    if ! command -v cargo &> /dev/null && [ ! -f "$HOME/.cargo/bin/cargo" ]; then
+        echo -e "${YELLOW}正在安装轻量 Rust 编译环境...${NC}"
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+    fi
+
+    export PATH="$HOME/.cargo/bin:$PATH"
+    if command -v cargo &> /dev/null; then
+        cd "$INSTALL_DIR"
+        cargo build --release
+        cp "$INSTALL_DIR/target/release/subhub" "$BIN_PATH"
+        chmod +x "$BIN_PATH"
+        echo -e "${GREEN}本地编译成功完成！${NC}"
+    else
+        echo -e "${RED}[错误] 无法构建 SubHub 二进制！${NC}"
+        exit 1
+    fi
+}
+
+# 下载并安装 GitHub Release 二进制；默认失败即退出。
+# 仅当 FORCE_SOURCE_BUILD=1 时才允许回退到源码编译。
 download_rust_binary() {
     local target_ver="$1"
     detect_os
 
-    echo -e "${BLUE}[1/3] 正在拉取 SubHub 单文件独立二进制 (${BIN_ARCH})...${NC}"
+    if [ "$BIN_ARCH" = "unknown" ]; then
+        echo -e "${RED}[错误] 当前架构 ($ARCH) 不支持预编译二进制安装。${NC}"
+        echo -e "${YELLOW}如需源码编译，请显式设置 FORCE_SOURCE_BUILD=1 后重试。${NC}"
+        exit 1
+    fi
+
+    if [ "$FORCE_SOURCE_BUILD" = "1" ]; then
+        mkdir -p "$INSTALL_DIR/config" /usr/local/bin
+        build_from_source
+        echo -e "${GREEN}SubHub 核心程序已就绪！${NC}"
+        return
+    fi
+
+    local normalized asset_name api_url tmp_json tmp_bin meta_rc digest_raw download_url expected_hex actual_hex
+    normalized="$(normalize_release_target "$target_ver")"
+    asset_name="subhub-${BIN_ARCH}"
+
+    echo -e "${BLUE}[1/3] 正在拉取 SubHub 单文件独立二进制 (${asset_name})...${NC}"
     mkdir -p "$INSTALL_DIR/config" /usr/local/bin
 
-    local download_url="https://github.com/wm1634208243/sub-hub/releases/latest/download/subhub-${BIN_ARCH}"
-    if [ -n "$target_ver" ] && [ "$target_ver" != "latest" ]; then
-        download_url="https://github.com/wm1634208243/sub-hub/releases/download/${target_ver}/subhub-${BIN_ARCH}"
+    if [ "$normalized" = "latest" ]; then
+        api_url="https://api.github.com/repos/${GITHUB_REPO}/releases/latest"
+    else
+        api_url="https://api.github.com/repos/${GITHUB_REPO}/releases/tags/${normalized}"
     fi
+
+    tmp_json="$(mktemp)"
+    tmp_bin="$BIN_PATH.tmp"
+    rm -f "$tmp_bin"
+
+    echo -e "${YELLOW}查询发布元数据: $api_url${NC}"
+    if ! curl -fsSL --connect-timeout 10 \
+        -H "Accept: application/vnd.github+json" \
+        -H "User-Agent: SubHub-Installer" \
+        "$api_url" -o "$tmp_json"; then
+        rm -f "$tmp_json"
+        echo -e "${RED}[错误] 无法获取 GitHub Release 元数据，已中止安装（不会回退到源码编译）。${NC}"
+        echo -e "${YELLOW}如确需源码编译，请设置 FORCE_SOURCE_BUILD=1。${NC}"
+        exit 1
+    fi
+
+    set +e
+    meta_out="$(parse_release_asset_meta "$tmp_json" "$asset_name")"
+    meta_rc=$?
+    set -e
+    rm -f "$tmp_json"
+
+    if [ "$meta_rc" -ne 0 ]; then
+        echo -e "${RED}[错误] 发布包缺少 ${asset_name} 或其 sha256 digest，已拒绝安装。${NC}"
+        echo -e "${YELLOW}如确需源码编译，请设置 FORCE_SOURCE_BUILD=1。${NC}"
+        exit 1
+    fi
+
+    digest_raw="$(printf '%s\n' "$meta_out" | sed -n '1p')"
+    download_url="$(printf '%s\n' "$meta_out" | sed -n '2p')"
+    expected_hex="$(printf '%s' "$digest_raw" | sed -e 's/^sha256://' -e 's/^SHA256://' | tr 'A-F' 'a-f')"
+
+    if ! printf '%s' "$expected_hex" | grep -Eq '^[0-9a-f]{64}$'; then
+        echo -e "${RED}[错误] 发布资源 digest 不是有效的 sha256，已拒绝安装。${NC}"
+        exit 1
+    fi
+
+    case "$download_url" in
+        https://github.com/${GITHUB_REPO}/releases/download/*) ;;
+        *)
+            echo -e "${RED}[错误] 下载 URL 不在允许的 GitHub Release 主机路径内，已拒绝安装。${NC}"
+            exit 1
+            ;;
+    esac
 
     echo -e "${YELLOW}下载源: $download_url${NC}"
-    local download_success=0
-    if curl -fSL --connect-timeout 10 "$download_url" -o "$BIN_PATH.tmp" 2>/dev/null; then
-        mv "$BIN_PATH.tmp" "$BIN_PATH"
-        chmod +x "$BIN_PATH"
-        download_success=1
+    if ! curl -fSL --connect-timeout 10 "$download_url" -o "$tmp_bin"; then
+        rm -f "$tmp_bin"
+        echo -e "${RED}[错误] 下载发布包失败，已中止安装（不会回退到源码编译）。${NC}"
+        echo -e "${YELLOW}如确需源码编译，请设置 FORCE_SOURCE_BUILD=1。${NC}"
+        exit 1
     fi
 
-    if [ "$download_success" -eq 0 ]; then
-        echo -e "${YELLOW}正在通过 Rust 工具链本地极速构建 (预计耗时 ~30s)...${NC}"
-        ensure_build_tools
-        sync_subhub_source
+    actual_hex="$(file_sha256 "$tmp_bin")" || {
+        rm -f "$tmp_bin"
+        exit 1
+    }
+    actual_hex="$(printf '%s' "$actual_hex" | tr 'A-F' 'a-f')"
 
-        if ! command -v cargo &> /dev/null && [ ! -f "$HOME/.cargo/bin/cargo" ]; then
-            echo -e "${YELLOW}正在安装轻量 Rust 编译环境...${NC}"
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
-        fi
-
-        export PATH="$HOME/.cargo/bin:$PATH"
-        if command -v cargo &> /dev/null; then
-            cd "$INSTALL_DIR"
-            cargo build --release
-            cp "$INSTALL_DIR/target/release/subhub" "$BIN_PATH"
-            chmod +x "$BIN_PATH"
-            echo -e "${GREEN}本地编译成功完成！${NC}"
-        else
-            echo -e "${RED}[错误] 无法获取或构建 SubHub 二进制！${NC}"
-            exit 1
-        fi
+    if [ "$actual_hex" != "$expected_hex" ]; then
+        rm -f "$tmp_bin"
+        echo -e "${RED}[错误] 发布包 sha256 与 GitHub 记录不一致，已拒绝覆盖二进制。${NC}"
+        echo -e "${RED}期望: $expected_hex${NC}"
+        echo -e "${RED}实际: $actual_hex${NC}"
+        exit 1
     fi
 
+    mv "$tmp_bin" "$BIN_PATH"
+    chmod +x "$BIN_PATH"
+    echo -e "${GREEN}完整性校验通过 (sha256=${actual_hex})${NC}"
     echo -e "${GREEN}SubHub 核心程序已就绪！${NC}"
 }
 

@@ -1,14 +1,17 @@
 use crate::api::auth_handlers::AppState;
 use crate::api::config_handlers::{load_user_config, record_access_log};
 use crate::engine::aggregator::aggregate_clash_yaml;
-use crate::engine::format_converter::{convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json, convert_to_surge_list, detect_client_target};
+use crate::engine::format_converter::{
+    convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json,
+    convert_to_surge_list, detect_client_target,
+};
 use axum::{
     extract::{ConnectInfo, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use std::net::SocketAddr;
 use serde::Deserialize;
+use std::net::SocketAddr;
 
 #[derive(Deserialize)]
 pub struct SubQuery {
@@ -25,7 +28,10 @@ pub async fn unified_sub_handler(
     headers: HeaderMap,
     Query(query): Query<SubQuery>,
 ) -> Response {
-    let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
     let ip = crate::security::extract_client_ip(Some(addr.ip()), &headers, &state.client_ip);
     let ip_token_key = format!("sub_bad_token_ip:{}", ip);
 
@@ -39,17 +45,23 @@ pub async fn unified_sub_handler(
             ua,
             "🚫 Token 爆破拦截",
             429,
-            &format!("该 IP 连续请求无效 Token 触发防扫描保护，剩余锁定 {} 秒", secs),
-        ).await;
+            &format!(
+                "该 IP 连续请求无效 Token 触发防扫描保护，剩余锁定 {} 秒",
+                secs
+            ),
+        )
+        .await;
 
         return (
             StatusCode::TOO_MANY_REQUESTS,
             format!("请求过于频繁，触发安全防护拦截，请等待 {} 秒后再试", secs),
-        ).into_response();
+        )
+            .into_response();
     }
 
     let token = query.token.or_else(|| {
-        headers.get("authorization")
+        headers
+            .get("authorization")
             .and_then(|v| v.to_str().ok())
             .map(|s| s.strip_prefix("Bearer ").unwrap_or(s).trim().to_string())
     });
@@ -57,7 +69,16 @@ pub async fn unified_sub_handler(
     let token = match token {
         Some(t) if !t.is_empty() => t,
         _ => {
-            record_access_log(&state.config_dir, "admin", &ip, ua, "🌐 订阅请求", 401, "Token 缺失被拦截").await;
+            record_access_log(
+                &state.config_dir,
+                "admin",
+                &ip,
+                ua,
+                "🌐 订阅请求",
+                401,
+                "Token 缺失被拦截",
+            )
+            .await;
             return (StatusCode::UNAUTHORIZED, "Token 缺失").into_response();
         }
     };
@@ -89,9 +110,17 @@ pub async fn unified_sub_handler(
                 while let Ok(Some(entry)) = entries.next_entry().await {
                     let path = entry.path();
                     if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                        let fname = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+                        let fname = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or_default();
                         let uname = fname.strip_prefix("user_").unwrap_or(fname);
-                        let cfg = load_user_config(&state.config_dir, uname, "subhub_master_secret_fallback_v1").await;
+                        let cfg = load_user_config(
+                            &state.config_dir,
+                            uname,
+                            "subhub_master_secret_fallback_v1",
+                        )
+                        .await;
                         if cfg.subscription_token == token {
                             matched_cfg = Some(cfg);
                             break;
@@ -112,12 +141,15 @@ pub async fn unified_sub_handler(
         }
         None => {
             use std::time::Duration;
-            let lock_dur = state.rate_limiter.record_failure(
-                &ip_token_key,
-                10, // 10 bad tokens within 60s
-                Duration::from_secs(60),
-                Duration::from_secs(300), // 5-minute lock
-            ).await;
+            let lock_dur = state
+                .rate_limiter
+                .record_failure(
+                    &ip_token_key,
+                    10, // 10 bad tokens within 60s
+                    Duration::from_secs(60),
+                    Duration::from_secs(300), // 5-minute lock
+                )
+                .await;
 
             let detail = if let Some(dur) = lock_dur {
                 format!("连续 10 次无效 Token，已触发 IP 封锁 {} 秒", dur.as_secs())
@@ -125,16 +157,37 @@ pub async fn unified_sub_handler(
                 "无效 Token 拒绝访问".to_string()
             };
 
-            record_access_log(&state.config_dir, "admin", &ip, ua, "🌐 订阅请求", 401, &detail).await;
+            record_access_log(
+                &state.config_dir,
+                "admin",
+                &ip,
+                ua,
+                "🌐 订阅请求",
+                401,
+                &detail,
+            )
+            .await;
             return (StatusCode::UNAUTHORIZED, "无效的订阅 Token").into_response();
         }
     };
 
-    let username = matched_user.as_ref().map(|u| u.username.as_str()).unwrap_or("admin");
+    let username = matched_user
+        .as_ref()
+        .map(|u| u.username.as_str())
+        .unwrap_or("admin");
 
     if let Some(user) = &matched_user {
         if user.disabled.unwrap_or(false) {
-            record_access_log(&state.config_dir, username, &ip, ua, "🌐 订阅请求", 403, "账号已被禁用，暂停下发").await;
+            record_access_log(
+                &state.config_dir,
+                username,
+                &ip,
+                ua,
+                "🌐 订阅请求",
+                403,
+                "账号已被禁用，暂停下发",
+            )
+            .await;
             return (StatusCode::FORBIDDEN, "该账号已被禁用，订阅已暂停下发").into_response();
         }
     }
@@ -154,8 +207,21 @@ pub async fn unified_sub_handler(
         };
 
         if is_expired {
-            record_access_log(&state.config_dir, username, &ip, ua, "🌐 订阅请求", 403, "Token 已过期失效被拦截").await;
-            return (StatusCode::FORBIDDEN, "该订阅 Token 已到期失效，请联系管理员续费或更新").into_response();
+            record_access_log(
+                &state.config_dir,
+                username,
+                &ip,
+                ua,
+                "🌐 订阅请求",
+                403,
+                "Token 已过期失效被拦截",
+            )
+            .await;
+            return (
+                StatusCode::FORBIDDEN,
+                "该订阅 Token 已到期失效，请联系管理员续费或更新",
+            )
+                .into_response();
         }
     }
 
@@ -168,7 +234,8 @@ pub async fn unified_sub_handler(
             "surge"
         } else if path.contains("shadowrocket") {
             "shadowrocket"
-        } else if path.contains("base64") || path.contains("sub.txt") || path.contains("nodes.txt") {
+        } else if path.contains("base64") || path.contains("sub.txt") || path.contains("nodes.txt")
+        {
             "base64"
         } else if path.contains("clash") {
             "clash"
@@ -178,7 +245,11 @@ pub async fn unified_sub_handler(
     });
 
     if query.force.unwrap_or(false) || query.refresh.unwrap_or(false) {
-        let urls: Vec<&str> = cfg.subscriptions.iter().map(|item| item.url.as_str()).collect();
+        let urls: Vec<&str> = cfg
+            .subscriptions
+            .iter()
+            .map(|item| item.url.as_str())
+            .collect();
         state.fetcher.clear_cache_urls(&urls).await;
     }
 
@@ -190,10 +261,16 @@ pub async fn unified_sub_handler(
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
-                        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-singbox.json\"", username))
+                        .header(
+                            header::CONTENT_DISPOSITION,
+                            format!("attachment; filename=\"{}-singbox.json\"", username),
+                        )
                         .header("profile-update-interval", "24")
                         .header("profile-title", format!("SubHub ({})", username))
-                        .header("profile-web-page-url", "https://github.com/wm1634208243/sub-hub")
+                        .header(
+                            "profile-web-page-url",
+                            "https://github.com/wm1634208243/sub-hub",
+                        )
                         .body(axum::body::Body::from(json_str))
                         .unwrap()
                 }
@@ -202,39 +279,58 @@ pub async fn unified_sub_handler(
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-surge.conf\"", username))
+                        .header(
+                            header::CONTENT_DISPOSITION,
+                            format!("attachment; filename=\"{}-surge.conf\"", username),
+                        )
                         .header("profile-update-interval", "24")
                         .header("profile-title", format!("SubHub ({})", username))
-                        .header("profile-web-page-url", "https://github.com/wm1634208243/sub-hub")
+                        .header(
+                            "profile-web-page-url",
+                            "https://github.com/wm1634208243/sub-hub",
+                        )
                         .body(axum::body::Body::from(list_str))
                         .unwrap()
                 }
-                "shadowrocket" => {
-                    match convert_to_shadowrocket_config(&agg.yaml) {
-                        Ok(config) => Response::builder()
-                            .status(StatusCode::OK)
-                            .header(header::CONTENT_TYPE, "text/yaml; charset=utf-8")
-                            .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-shadowrocket.yaml\"", username))
-                            .header("profile-update-interval", "24")
-                            .header("profile-title", format!("SubHub Shadowrocket ({})", username))
-                            .header("profile-web-page-url", "https://github.com/wm1634208243/sub-hub")
-                            .body(axum::body::Body::from(config))
-                            .unwrap(),
-                        Err(error) => {
-                            tracing::error!("Failed to generate Shadowrocket config: {}", error);
-                            (StatusCode::INTERNAL_SERVER_ERROR, "生成小火箭配置失败").into_response()
-                        }
+                "shadowrocket" => match convert_to_shadowrocket_config(&agg.yaml) {
+                    Ok(config) => Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "text/yaml; charset=utf-8")
+                        .header(
+                            header::CONTENT_DISPOSITION,
+                            format!("attachment; filename=\"{}-shadowrocket.yaml\"", username),
+                        )
+                        .header("profile-update-interval", "24")
+                        .header(
+                            "profile-title",
+                            format!("SubHub Shadowrocket ({})", username),
+                        )
+                        .header(
+                            "profile-web-page-url",
+                            "https://github.com/wm1634208243/sub-hub",
+                        )
+                        .body(axum::body::Body::from(config))
+                        .unwrap(),
+                    Err(error) => {
+                        tracing::error!("Failed to generate Shadowrocket config: {}", error);
+                        (StatusCode::INTERNAL_SERVER_ERROR, "生成小火箭配置失败").into_response()
                     }
-                }
+                },
                 "base64" => {
                     let b64_str = convert_to_base64(&agg.proxies);
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-nodes.txt\"", username))
+                        .header(
+                            header::CONTENT_DISPOSITION,
+                            format!("attachment; filename=\"{}-nodes.txt\"", username),
+                        )
                         .header("profile-update-interval", "24")
                         .header("profile-title", format!("SubHub ({})", username))
-                        .header("profile-web-page-url", "https://github.com/wm1634208243/sub-hub")
+                        .header(
+                            "profile-web-page-url",
+                            "https://github.com/wm1634208243/sub-hub",
+                        )
                         .body(axum::body::Body::from(b64_str))
                         .unwrap()
                 }
@@ -243,10 +339,16 @@ pub async fn unified_sub_handler(
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "text/yaml; charset=utf-8")
-                        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}.yaml\"", username))
+                        .header(
+                            header::CONTENT_DISPOSITION,
+                            format!("attachment; filename=\"{}.yaml\"", username),
+                        )
                         .header("profile-update-interval", "24")
                         .header("profile-title", format!("SubHub ({})", username))
-                        .header("profile-web-page-url", "https://github.com/wm1634208243/sub-hub")
+                        .header(
+                            "profile-web-page-url",
+                            "https://github.com/wm1634208243/sub-hub",
+                        )
                         .body(axum::body::Body::from(agg.yaml))
                         .unwrap()
                 }
@@ -254,7 +356,8 @@ pub async fn unified_sub_handler(
 
             if let Some(ui) = &agg.user_info {
                 if let Ok(val) = HeaderValue::from_str(ui) {
-                    res.headers_mut().insert("subscription-userinfo", val.clone());
+                    res.headers_mut()
+                        .insert("subscription-userinfo", val.clone());
                     res.headers_mut().insert("Subscription-Userinfo", val);
                 }
             }
@@ -276,13 +379,27 @@ pub async fn unified_sub_handler(
                 type_label,
                 200,
                 &format!("成功下发 {} 个聚合节点", agg.total_nodes),
-            ).await;
+            )
+            .await;
 
             res
         }
         Err(e) => {
-            record_access_log(&state.config_dir, username, &ip, ua, "🌐 订阅构建", 500, &format!("生成订阅失败: {}", e)).await;
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("生成订阅失败: {}", e)).into_response()
+            record_access_log(
+                &state.config_dir,
+                username,
+                &ip,
+                ua,
+                "🌐 订阅构建",
+                500,
+                &format!("生成订阅失败: {}", e),
+            )
+            .await;
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("生成订阅失败: {}", e),
+            )
+                .into_response()
         }
     }
 }
