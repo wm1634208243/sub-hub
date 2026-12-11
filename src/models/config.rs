@@ -47,6 +47,32 @@ pub struct CustomRenameRule {
     pub enabled: bool,
 }
 
+/// Per-scene candidate node pool. When `enabled`, the scene select group uses
+/// its own filtered nodes (and a dedicated url-test) instead of the shared list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioPoolConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub regions: Vec<String>,
+    #[serde(default)]
+    pub include_keywords: Option<String>,
+    #[serde(default)]
+    pub exclude_keywords: Option<String>,
+}
+
+impl Default for ScenarioPoolConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            regions: Vec::new(),
+            include_keywords: None,
+            exclude_keywords: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserConfig {
@@ -84,6 +110,18 @@ pub struct UserConfig {
     pub enable_game_group: bool,
     #[serde(default = "default_true")]
     pub enable_apple_group: bool,
+    /// Independent candidate pool for 🤖 AI 专线 (keywords / regions).
+    #[serde(default)]
+    pub scenario_ai_pool: ScenarioPoolConfig,
+    /// Independent candidate pool for 🎬 国际流媒体.
+    #[serde(default)]
+    pub scenario_media_pool: ScenarioPoolConfig,
+    /// Independent candidate pool for 📲 Telegram.
+    #[serde(default)]
+    pub scenario_telegram_pool: ScenarioPoolConfig,
+    /// Independent candidate pool for 🎮 游戏平台.
+    #[serde(default)]
+    pub scenario_game_pool: ScenarioPoolConfig,
     #[serde(default = "default_true")]
     pub enable_ad_block: bool,
     #[serde(default = "default_true")]
@@ -384,6 +422,10 @@ impl Default for UserConfig {
             enable_telegram_group: true,
             enable_game_group: true,
             enable_apple_group: true,
+            scenario_ai_pool: ScenarioPoolConfig::default(),
+            scenario_media_pool: ScenarioPoolConfig::default(),
+            scenario_telegram_pool: ScenarioPoolConfig::default(),
+            scenario_game_pool: ScenarioPoolConfig::default(),
             enable_ad_block: true,
             enable_final_group: true,
             enable_loyalsoldier: true,

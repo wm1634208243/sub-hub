@@ -45,18 +45,35 @@ pub fn compile_config_to_js(data: &UserConfig, client_ua: &str) -> String {
   }"#.into(),
     };
 
+    let scenario_pool_json = serde_json::json!({
+        "ai": &data.scenario_ai_pool,
+        "media": &data.scenario_media_pool,
+        "telegram": &data.scenario_telegram_pool,
+        "game": &data.scenario_game_pool,
+    });
+    let scenario_pool_json =
+        serde_json::to_string_pretty(&scenario_pool_json).unwrap_or_else(|_| "{}".into());
+
     let mut scenario_groups_defs = Vec::new();
     if data.enable_ai_group {
-        scenario_groups_defs.push("      { name: \"🤖 AI 专线\", type: \"select\", proxies: [targetProxyName, \"DIRECT\", ...allProxiesList] },");
+        scenario_groups_defs.push(
+            "      buildScenarioSelect(\"🤖 AI 专线\", \"⚡ AI · 自动优选\", scenarioPools.ai, [targetProxyName, \"DIRECT\", ...allProxiesList]),",
+        );
     }
     if data.enable_media_group {
-        scenario_groups_defs.push("      { name: \"🎬 国际流媒体\", type: \"select\", proxies: [targetProxyName, \"DIRECT\", ...allProxiesList] },");
+        scenario_groups_defs.push(
+            "      buildScenarioSelect(\"🎬 国际流媒体\", \"⚡ 流媒体 · 自动优选\", scenarioPools.media, [targetProxyName, \"DIRECT\", ...allProxiesList]),",
+        );
     }
     if data.enable_telegram_group {
-        scenario_groups_defs.push("      { name: \"📲 Telegram\", type: \"select\", proxies: [targetProxyName, \"DIRECT\", ...allProxiesList] },");
+        scenario_groups_defs.push(
+            "      buildScenarioSelect(\"📲 Telegram\", \"⚡ Telegram · 自动优选\", scenarioPools.telegram, [targetProxyName, \"DIRECT\", ...allProxiesList]),",
+        );
     }
     if data.enable_game_group {
-        scenario_groups_defs.push("      { name: \"🎮 游戏平台\", type: \"select\", proxies: [targetProxyName, \"DIRECT\", ...allProxiesList] },");
+        scenario_groups_defs.push(
+            "      buildScenarioSelect(\"🎮 游戏平台\", \"⚡ 游戏 · 自动优选\", scenarioPools.game, [targetProxyName, \"DIRECT\", ...allProxiesList]),",
+        );
     }
     if data.enable_apple_group {
         scenario_groups_defs.push("      { name: \"🍎 Apple / 微软\", type: \"select\", proxies: [\"DIRECT\", targetProxyName, ...allProxiesList] },");
@@ -143,14 +160,62 @@ function main(config, profileName) {{
   // 2. 动态智能识别主代理策略组名称
   {target_proxy_init}
 
-  // 3. 动态注入精细化场景策略组
+  // 3. 动态注入精细化场景策略组（支持独立候选池）
   if (Array.isArray(config["proxy-groups"])) {{
     const existingGroupNames = new Set(config["proxy-groups"].map(g => g.name));
     const allProxiesList = config.proxies ? config.proxies.map(p => p.name) : [];
+    const scenarioPools = {scenario_pools};
+
+    const filterScenarioPool = (names, pool) => {{
+      if (!pool || !pool.enabled) return null;
+      let list = names.slice();
+      const regions = Array.isArray(pool.regions) ? pool.regions.map(r => String(r).toUpperCase()).filter(Boolean) : [];
+      if (regions.length > 0) {{
+        const regionRe = new RegExp(regions.map(code => {{
+          const map = {{ HK: "香港|HK|Hong Kong", JP: "日本|JP|Japan", SG: "新加坡|SG|Singapore", US: "美国|US|United States", TW: "台湾|TW|Taiwan", KR: "韩国|KR|Korea", GB: "英国|GB|UK", DE: "德国|DE|Germany", FR: "法国|FR|France", CA: "加拿大|CA|Canada", AU: "澳大利亚|AU|Australia" }};
+          return "(" + (map[code] || code) + ")";
+        }}).join("|"), "i");
+        list = list.filter(name => regionRe.test(name));
+      }}
+      if (pool.includeKeywords && String(pool.includeKeywords).trim()) {{
+        try {{
+          const re = new RegExp(String(pool.includeKeywords).trim(), "i");
+          list = list.filter(name => re.test(name));
+        }} catch (e) {{}}
+      }}
+      if (pool.excludeKeywords && String(pool.excludeKeywords).trim()) {{
+        try {{
+          const re = new RegExp(String(pool.excludeKeywords).trim(), "i");
+          list = list.filter(name => !re.test(name));
+        }} catch (e) {{}}
+      }}
+      return list;
+    }};
+
+    const buildScenarioSelect = (selectName, autoName, pool, sharedProxies) => {{
+      const filtered = filterScenarioPool(allProxiesList, pool);
+      if (!filtered || filtered.length === 0) {{
+        return {{ name: selectName, type: "select", proxies: sharedProxies }};
+      }}
+      if (!existingGroupNames.has(autoName)) {{
+        config["proxy-groups"].push({{
+          name: autoName,
+          type: "url-test",
+          url: "http://cp.cloudflare.com/generate_204",
+          interval: 300,
+          tolerance: 50,
+          lazy: true,
+          proxies: filtered
+        }});
+        existingGroupNames.add(autoName);
+      }}
+      const proxies = [targetProxyName, autoName, "DIRECT", ...filtered.filter(n => n !== targetProxyName && n !== "DIRECT")];
+      return {{ name: selectName, type: "select", proxies }};
+    }};
 
     const scenarioGroups = [
 {scenario_groups}
-    ];
+    ].filter(Boolean);
 
     scenarioGroups.forEach(sg => {{
       if (!existingGroupNames.has(sg.name)) {{
@@ -214,6 +279,7 @@ function main(config, profileName) {{
         unified_delay_str = unified_delay_str,
         process_strict_str = process_strict_str,
         target_proxy_init = target_proxy_init,
+        scenario_pools = scenario_pool_json,
         scenario_groups = scenario_groups_defs.join("\n"),
         head_rules = render_js_rules(&compiled.head),
         tail_rules = render_js_rules(&compiled.tail),
@@ -317,5 +383,19 @@ mod tests {
         assert!(!script.contains("PROCESS-NAME"));
         assert!(!script.contains("rule-providers"));
         assert!(script.contains("GEOSITE,category-ads-all,REJECT"));
+    }
+
+    #[test]
+    fn script_embeds_independent_scenario_pools() {
+        let mut config = UserConfig::default();
+        config.scenario_media_pool.enabled = true;
+        config.scenario_media_pool.include_keywords = Some("NF|解锁".into());
+        config.scenario_media_pool.regions = vec!["HK".into(), "SG".into()];
+        let script = compile_config_to_js(&config, "ClashVerge/1.5.0");
+        assert!(script.contains("buildScenarioSelect"));
+        assert!(script.contains("filterScenarioPool"));
+        assert!(script.contains("\"enabled\": true"));
+        assert!(script.contains("NF|解锁"));
+        assert!(script.contains("⚡ 流媒体 · 自动优选"));
     }
 }
