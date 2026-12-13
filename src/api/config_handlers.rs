@@ -457,6 +457,36 @@ async fn validate_generated_config(
     Ok((yaml, aggregated.duplicate_audit))
 }
 
+/// Split generated proxy groups into the groups a client lists and the
+/// per-country auto groups. Hidden url-test groups stay out of the policy list.
+fn summarize_proxy_groups(yaml: &serde_yaml::Value) -> (Vec<String>, Vec<String>) {
+    let mut policy_groups = Vec::new();
+    let mut region_groups = Vec::new();
+    let Some(groups) = yaml
+        .get("proxy-groups")
+        .and_then(|value| value.as_sequence())
+    else {
+        return (policy_groups, region_groups);
+    };
+    for group in groups {
+        let Some(name) = group.get("name").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        let hidden = group
+            .get("hidden")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let is_region = name.contains("· 自动切换") && !name.starts_with('⚡');
+        if is_region {
+            region_groups.push(name.to_string());
+        }
+        if !hidden && !is_region {
+            policy_groups.push(name.to_string());
+        }
+    }
+    (policy_groups, region_groups)
+}
+
 pub async fn validate_config_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -506,6 +536,7 @@ pub async fn validate_config_handler(
         .get("rules")
         .and_then(serde_yaml::Value::as_sequence)
         .map_or(0, Vec::len);
+    let (policy_groups, region_groups) = summarize_proxy_groups(&yaml);
     let enabled_subscriptions = candidate
         .subscriptions
         .iter()
@@ -535,6 +566,8 @@ pub async fn validate_config_handler(
             "nodes": proxy_total,
             "proxyEntries": proxy_count,
             "proxyGroups": group_count,
+            "proxyGroupNames": policy_groups,
+            "regionGroups": region_groups,
             "rules": rule_count
         },
         "warnings": warnings,
@@ -2034,6 +2067,37 @@ mod tests {
             .get("rules")
             .and_then(serde_yaml::Value::as_sequence)
             .is_some());
+        let (policy_groups, region_groups) = summarize_proxy_groups(&yaml);
+        assert!(policy_groups.iter().any(|name| name == "🚀 节点选择"));
+        assert!(region_groups.is_empty());
+    }
+
+    #[test]
+    fn summarize_proxy_groups_splits_region_groups_and_skips_hidden() {
+        let yaml: serde_yaml::Value = serde_yaml::from_str(
+            r#"
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+  - name: "⚡ 自动优选 · 自动切换"
+    type: url-test
+    hidden: true
+  - name: "🇭🇰 香港 · 自动切换"
+    type: url-test
+  - name: "🌐 未识别 · 自动切换"
+    type: url-test
+"#,
+        )
+        .unwrap();
+        let (policy_groups, region_groups) = summarize_proxy_groups(&yaml);
+        assert_eq!(policy_groups, vec!["🚀 节点选择".to_string()]);
+        assert_eq!(
+            region_groups,
+            vec![
+                "🇭🇰 香港 · 自动切换".to_string(),
+                "🌐 未识别 · 自动切换".to_string()
+            ]
+        );
     }
 
     #[tokio::test]

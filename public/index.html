@@ -192,7 +192,7 @@
 
     .app-desktop-nav > button {
       min-height: 2.25rem;
-      padding-inline: 0.8rem;
+      padding-inline: 0.55rem;
       color: #a7b4c7;
     }
 
@@ -305,14 +305,258 @@
         transition-duration: 0.01ms !important;
       }
     }
+
+    .login-choices {
+      display: grid;
+      gap: 0.55rem;
+    }
+    .login-choice {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.75rem;
+      width: 100%;
+      text-align: left;
+      padding: 0.8rem 0.85rem;
+      border-radius: 0.9rem;
+      border: 1px solid rgba(100, 116, 139, 0.35);
+      background: rgba(2, 6, 23, 0.55);
+      color: #e2e8f0;
+      cursor: pointer;
+    }
+    .login-choice:hover {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(8, 47, 73, 0.35);
+    }
+    .login-choice strong {
+      display: block;
+      font-size: 0.84rem;
+      font-weight: 650;
+      line-height: 1.35;
+    }
+    .login-choice em {
+      display: block;
+      margin-top: 0.2rem;
+      font-style: normal;
+      font-size: 0.75rem;
+      line-height: 1.5;
+      color: #94a3b8;
+    }
+    .login-choice-index {
+      flex: none;
+      width: 1.45rem;
+      height: 1.45rem;
+      margin-top: 0.05rem;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      font-size: 0.72rem;
+      font-weight: 700;
+      background: rgba(56, 189, 248, 0.15);
+      color: #67e8f9;
+    }
+
+    .subs-path {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+      padding: 0.85rem 1rem;
+      border-radius: 1rem;
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      background: rgba(8, 47, 73, 0.28);
+    }
+    .subs-path ol {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem 0.9rem;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .subs-path li {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.8rem;
+      line-height: 1.4;
+      color: #cbd5e1;
+    }
+    .subs-path li .n {
+      width: 1.2rem;
+      height: 1.2rem;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      font-size: 0.68rem;
+      font-weight: 700;
+      background: rgba(15, 23, 42, 0.85);
+      color: #67e8f9;
+    }
+    .subs-path li.done { color: #6ee7b7; }
+    .subs-path li.muted { color: #94a3b8; }
+
+    .panel-fold {
+      border: 1px solid rgba(100, 116, 139, 0.28);
+      border-radius: 1.15rem;
+      background: rgba(15, 23, 42, 0.72);
+      overflow: hidden;
+    }
+    .panel-fold > summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.95rem 1.1rem;
+      font-size: 0.9rem;
+      font-weight: 650;
+      color: #f8fafc;
+    }
+    .panel-fold > summary::-webkit-details-marker { display: none; }
+    .panel-fold > summary .fold-hint {
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: #94a3b8;
+      text-align: right;
+      line-height: 1.4;
+    }
+    .panel-fold[open] > summary {
+      border-bottom: 1px solid rgba(100, 116, 139, 0.25);
+    }
+    .panel-fold-body {
+      padding: 1rem 1.1rem 1.15rem;
+    }
+
+    .sub-card-head { display: flex; flex-direction: column; gap: 0.45rem; }
+    .sub-card-title-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .sub-card-name {
+      min-width: 0;
+      flex: 1;
+      font-size: 0.95rem;
+      font-weight: 700;
+      line-height: 1.4;
+      color: white;
+      overflow-wrap: anywhere;
+    }
+    .sub-card-meta,
+    .sub-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .sub-card-refresh {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 0.8rem;
+      font-size: 0.75rem;
+      line-height: 1.45;
+      color: #94a3b8;
+    }
+    .sub-card-foot {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      padding-top: 0.7rem;
+      border-top: 1px solid rgba(51, 65, 85, 0.65);
+    }
+    .sub-card-actions button {
+      min-height: 1.9rem;
+      padding: 0.25rem 0.6rem;
+      border-radius: 0.6rem;
+      border: 1px solid rgba(100, 116, 139, 0.32);
+      background: rgba(2, 6, 23, 0.35);
+    }
+    .sub-region-select {
+      min-height: 1.9rem;
+      max-width: 16rem;
+      font-size: 0.75rem;
+    }
+
+    .header-menu { position: relative; }
+    .header-menu-panel {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 0.45rem);
+      width: 16rem;
+      z-index: 60;
+      padding: 0.35rem;
+      border-radius: 0.9rem;
+      border: 1px solid rgba(100, 116, 139, 0.35);
+      background: #0b1220;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+    }
+    .header-menu-panel button,
+    .header-menu-panel label {
+      display: flex;
+      width: 100%;
+      text-align: left;
+      padding: 0.6rem 0.7rem;
+      border-radius: 0.65rem;
+      font-size: 0.8rem;
+      line-height: 1.35;
+      color: #e2e8f0;
+      cursor: pointer;
+    }
+    .header-menu-panel button:hover,
+    .header-menu-panel label:hover {
+      background: rgba(51, 65, 85, 0.55);
+    }
+
+    .traffic-strip {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.6rem;
+    }
+    @media (min-width: 1024px) {
+      .traffic-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    .traffic-stat {
+      min-width: 0;
+      padding: 0.7rem 0.8rem;
+      border-radius: 0.85rem;
+      background: rgba(2, 6, 23, 0.55);
+      border: 1px solid rgba(100, 116, 139, 0.22);
+    }
+    .traffic-stat b {
+      display: block;
+      margin-top: 0.15rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 1.05rem;
+      line-height: 1.3;
+      overflow-wrap: anywhere;
+    }
+
+    .group-preview {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .group-chip {
+      font-size: 0.72rem;
+      line-height: 1.35;
+      padding: 0.2rem 0.5rem;
+      border-radius: 999px;
+      border: 1px solid rgba(100, 116, 139, 0.35);
+      color: #cbd5e1;
+      background: rgba(2, 6, 23, 0.45);
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased selection:bg-cyan-500 selection:text-slate-950">
   <div id="app" v-cloak class="min-h-screen flex flex-col">
 
     <!-- 登录 / 注册界面 -->
-    <div v-if="!isLoggedIn" class="flex-1 flex items-center justify-center p-4">
-      <div class="app-login-card bg-slate-900 border border-slate-800 rounded-3xl p-8 max-w-md w-full shadow-2xl relative overflow-hidden">
+    <div v-if="!isLoggedIn" class="flex-1 overflow-y-auto flex items-start sm:items-center justify-center p-4 py-8">
+      <div class="app-login-card bg-slate-900 border border-slate-800 rounded-3xl p-8 max-w-lg w-full shadow-2xl relative overflow-hidden">
         <div class="absolute -top-24 -right-24 w-48 h-48 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div class="absolute -bottom-24 -left-24 w-48 h-48 bg-blue-600/10 rounded-full blur-3xl pointer-events-none"></div>
 
@@ -326,8 +570,38 @@
           </div>
         </div>
 
+        <div v-if="showStartChooser" class="space-y-3">
+          <p class="text-sm text-slate-300 leading-relaxed">先选一种用法。规则和测速三种都能用，差别只是订阅放在哪。</p>
+          <div class="login-choices">
+            <button type="button" class="login-choice" @click="chooseStart('local')">
+              <span class="login-choice-index">1</span>
+              <span>
+                <strong>只在这台电脑用</strong>
+                <em>不注册。订阅存在这个浏览器，下载配置后再导入客户端。</em>
+              </span>
+            </button>
+            <button type="button" class="login-choice" @click="chooseStart('cloud')">
+              <span class="login-choice-index">2</span>
+              <span>
+                <strong>手机也要自动更新</strong>
+                <em>登录或注册后复制一条云端直链，客户端会自己拉取。</em>
+              </span>
+            </button>
+            <button type="button" class="login-choice" @click="chooseStart('convert')">
+              <span class="login-choice-index">3</span>
+              <span>
+                <strong>只转换一条链接</strong>
+                <em>不保存订阅。把一条链接转成 Clash、Sing-Box 或 Surge。</em>
+              </span>
+            </button>
+          </div>
+          <button type="button" @click="showBoundaryModal = true" class="text-xs text-slate-500 hover:text-cyan-300 cursor-pointer">
+            想看逐项对照
+          </button>
+        </div>
+
         <!-- 登录 / 注册 切换选项卡 -->
-        <div v-if="systemSettings.allowRegistration !== false" class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
+        <div v-if="systemSettings.allowRegistration !== false" v-show="!showStartChooser" class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
           <button 
             type="button" 
             @click="switchAuthMode('login')" 
@@ -347,7 +621,7 @@
         </div>
 
         <!-- 登录表单 -->
-        <form v-if="authMode === 'login' || systemSettings.allowRegistration === false" @submit.prevent="login" class="space-y-4">
+        <form v-if="authMode === 'login' || systemSettings.allowRegistration === false" v-show="!showStartChooser" @submit.prevent="login" class="space-y-4">
           <div>
             <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">用户名</label>
             <input 
@@ -391,7 +665,7 @@
         </form>
 
         <!-- 注册表单 -->
-        <form v-else-if="systemSettings.allowRegistration !== false" @submit.prevent="register" class="space-y-4">
+        <form v-else-if="systemSettings.allowRegistration !== false" v-show="!showStartChooser" @submit.prevent="register" class="space-y-4">
           <div>
             <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置用户名</label>
             <input 
@@ -456,41 +730,24 @@
           </button>
         </form>
 
-        <!-- 分隔线与免登录纯本地工作台入口 -->
-        <div class="relative my-5">
-          <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-800"></div></div>
-          <div class="relative flex justify-center text-[11px]"><span class="bg-slate-900 px-3 text-slate-500 font-medium">或者 免登录直接使用</span></div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button 
-            type="button" 
-            @click="enterGuestOfflineMode(); activeTab = 'converter';"
-            class="bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/30 hover:border-cyan-500/60 font-semibold py-2.5 px-3 rounded-xl transition-all shadow-lg shadow-cyan-500/10 flex items-center justify-center gap-1.5 cursor-pointer text-xs group"
-          >
-            <span class="text-base group-hover:scale-110 transition-transform">🔄</span>
-            <span>通用订阅转换</span>
-          </button>
-
-          <button 
-            type="button" 
-            @click="enterGuestOfflineMode(); activeTab = 'subs';"
-            class="bg-slate-950 hover:bg-slate-800 text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/60 font-semibold py-2.5 px-3 rounded-xl transition-all shadow-lg shadow-emerald-500/10 flex items-center justify-center gap-1.5 cursor-pointer text-xs group"
-          >
-            <span class="text-base group-hover:scale-110 transition-transform">🛡️</span>
-            <span>离线工作台</span>
-          </button>
-        </div>
-        <p class="text-[10px] text-slate-500 text-center mt-2">无需注册账号 · 随开随转 · 转换直链永久可用</p>
-
-        <div class="flex items-center justify-center mt-4 pt-3 border-t border-slate-850">
-          <button 
-            type="button" 
-            @click="showBoundaryModal = true"
-            class="text-[11px] text-cyan-400 hover:text-cyan-300 transition-colors flex items-center gap-1 cursor-pointer font-medium"
-          >
-            <span>⚖️ 纯本地模式 vs 账号云端模式 功能边界对照表</span>
-          </button>
+        <div v-show="!showStartChooser" class="mt-4 pt-3 border-t border-slate-800 space-y-2.5">
+          <p class="text-xs text-slate-400 leading-relaxed text-center">登录是为了拿到云端直链。也可以改用本机下载，或只转换一条链接。</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              @click="chooseStart('local')"
+              class="bg-slate-950 hover:bg-slate-800 text-emerald-300 border border-emerald-500/30 font-semibold py-2.5 px-3 rounded-xl text-xs cursor-pointer"
+            >只在本机下载</button>
+            <button
+              type="button"
+              @click="chooseStart('convert')"
+              class="bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/30 font-semibold py-2.5 px-3 rounded-xl text-xs cursor-pointer"
+            >只转换一条链接</button>
+          </div>
+          <div class="flex items-center justify-between text-xs">
+            <button type="button" @click="resetStartChoice" class="text-slate-500 hover:text-slate-300 cursor-pointer">重新选择用法</button>
+            <button type="button" @click="showBoundaryModal = true" class="text-slate-500 hover:text-cyan-300 cursor-pointer">逐项对照</button>
+          </div>
         </div>
       </div>
     </div>
@@ -532,95 +789,56 @@
 
           <!-- 桌面端导航 Tabs (md 及以上显示在 Header) -->
           <div class="app-desktop-nav hidden md:flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs overflow-x-auto custom-scrollbar shrink min-w-0">
-            <button 
-              @click="activeTab = 'subs'" 
+            <button
+              @click="activeTab = 'subs'"
               :class="activeTab === 'subs' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/30' : 'text-slate-400 hover:text-white'"
               class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
+              title="订阅聚合"
             >
-              <span>🛰️ 订阅聚合</span>
-              <span v-if="(config.subscriptions || []).length > 0" class="text-[10px] bg-cyan-500/20 text-cyan-300 px-1.5 py-0.2 rounded-full font-mono">
+              <span>订阅</span>
+              <span v-if="(config.subscriptions || []).length > 0" class="text-[10px] bg-cyan-500/20 text-cyan-300 px-1.5 rounded-full font-mono">
                 {{ (config.subscriptions || []).filter(s => s.enabled !== false).length }}<span v-if="(config.subscriptions || []).filter(s => s.enabled === false).length > 0" class="text-slate-400">/{{ (config.subscriptions || []).length }}</span>
               </span>
             </button>
-            <button 
-              @click="activeTab = 'converter'" 
-              :class="activeTab === 'converter' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
-              class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0"
-            >
-              🔄 订阅转换
-            </button>
-            <button 
-              @click="activeTab = 'gui'" 
-              :class="activeTab === 'gui' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
-              class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0"
-            >
-              🎨 规则分流
-            </button>
-            <button 
-              @click="activeTab = 'editor'" 
-              :class="activeTab === 'editor' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
-              class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0"
-            >
-              💻 JS 脚本
-            </button>
-            <button 
-              @click="activeTab = 'clients'" 
-              :class="activeTab === 'clients' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
-              class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0"
-            >
-              📱 客户端接入
-            </button>
-            <button 
-              @click="activeTab = 'logs'" 
-              :class="activeTab === 'logs' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
-              class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0"
-            >
-              📋 日志
-            </button>
-            <button 
-              @click="activeTab = 'settings'" 
-              :class="activeTab === 'settings' ? 'bg-slate-800 text-amber-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-amber-300'"
-              class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0"
-              title="双轨制数据存储、平台设置与系统运维"
-            >
-              ⚙️ 设置
-            </button>
+            <button @click="activeTab = 'clients'" :class="activeTab === 'clients' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'" class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0" title="客户端接入，复制直链或导入步骤">接入</button>
+            <button @click="activeTab = 'converter'" :class="activeTab === 'converter' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'" class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0" title="订阅转换">转换</button>
+            <button @click="activeTab = 'gui'" :class="activeTab === 'gui' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'" class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0" title="规则分流">规则</button>
+            <button @click="activeTab = 'editor'" :class="activeTab === 'editor' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'" class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0" title="JS 脚本">脚本</button>
+            <button @click="activeTab = 'logs'" :class="activeTab === 'logs' ? 'bg-slate-800 text-cyan-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-white'" class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0" title="日志">日志</button>
+            <button @click="activeTab = 'settings'" :class="activeTab === 'settings' ? 'bg-slate-800 text-amber-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-amber-300'" class="px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer shrink-0" title="存储模式与平台设置">设置</button>
           </div>
 
           <!-- 右侧操作栏 (防折行，精简排版) -->
           <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
 
-            <!-- 导入/导出 工具胶囊 (桌面端) -->
-            <div class="hidden lg:flex items-center bg-slate-950 border border-slate-800 rounded-xl p-1 gap-1 shrink-0">
-              <button 
-                @click="openJsImportModal" 
-                class="px-2 py-1 text-cyan-400 hover:text-cyan-300 hover:bg-slate-900 rounded-lg text-xs font-medium whitespace-nowrap flex items-center gap-1 transition-all cursor-pointer"
-                title="从外部 JS 脚本提取规则导入 GUI"
-              >
-                <span>📥 导入 JS</span>
-              </button>
-              <span class="text-slate-800">|</span>
-              <button 
-                @click="exportConfigJson" 
-                class="px-2 py-1 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg text-xs whitespace-nowrap flex items-center gap-1 transition-all cursor-pointer"
-                title="导出配置文件备份"
-              >
-                <span>备份</span>
-              </button>
-              <label 
-                class="px-2 py-1 text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg text-xs whitespace-nowrap flex items-center gap-1 transition-all cursor-pointer"
-                title="恢复 JSON 配置"
-              >
-                <span>恢复</span>
-                <input type="file" accept=".json" @change="importConfigJson" class="hidden" />
-              </label>
+            <div class="header-menu shrink-0">
+              <button
+                type="button"
+                @click.stop="showBackupMenu = !showBackupMenu"
+                class="px-2.5 py-1.5 text-xs text-slate-200 bg-slate-950 hover:bg-slate-900 border border-slate-800 rounded-xl cursor-pointer"
+                title="备份、恢复与版本回滚"
+              >备份</button>
+              <div v-if="showBackupMenu" class="fixed inset-0 z-40" @click="showBackupMenu = false"></div>
+              <div v-if="showBackupMenu" class="header-menu-panel" @click.stop>
+                <button type="button" @click="exportConfigJson(); showBackupMenu = false">导出配置备份</button>
+                <label>
+                  从 JSON 恢复
+                  <input type="file" accept=".json" class="hidden" @change="importConfigJson($event); showBackupMenu = false" />
+                </label>
+                <button type="button" @click="openJsImportModal(); showBackupMenu = false">导入 JS 规则</button>
+                <button
+                  v-if="!currentUser.isGuest && storageMode === 'cloud'"
+                  type="button"
+                  @click="restoreConfigHistory(); showBackupMenu = false"
+                >回滚最近保存的版本</button>
+              </div>
             </div>
 
             <!-- 访客专属：一键注册并同步至云端按钮 -->
             <button 
               v-if="currentUser.isGuest"
               @click="showPromoteModal = true"
-              class="hidden sm:flex items-center gap-1 px-2.5 py-1.5 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 hover:from-cyan-500/30 hover:to-blue-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-semibold rounded-xl transition-all cursor-pointer shadow-sm"
+              class="hidden xl:flex items-center gap-1 px-2.5 py-1.5 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 hover:from-cyan-500/30 hover:to-blue-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-semibold rounded-xl transition-all cursor-pointer shadow-sm"
               title="将当前本地配置一键升级为云端账号"
             >
               <span>☁️ 同步云端</span>
@@ -638,7 +856,7 @@
               title="点击修改当前账户密码"
             >
               <span class="w-2 h-2 rounded-full" :class="currentUser.role === 'admin' ? 'bg-amber-400' : 'bg-cyan-400'"></span>
-              <span class="font-semibold text-slate-200 text-xs truncate max-w-[65px] sm:max-w-[120px]">{{ currentUser.username }}</span>
+              <span class="font-semibold text-slate-200 text-xs truncate max-w-[5.5rem] sm:max-w-[9rem]">{{ currentUser.username }}</span>
             </button>
 
             <!-- 放弃修改按钮 (仅在有未保存修改时展示) -->
@@ -652,16 +870,9 @@
               <span class="hidden sm:inline">放弃</span>
             </button>
 
-            <button
-              v-if="!currentUser.isGuest && storageMode === 'cloud'"
-              @click="restoreConfigHistory"
-              class="text-slate-400 hover:text-amber-300 bg-slate-800/80 border border-slate-700/60 font-medium px-2 py-1.5 sm:py-2 rounded-xl text-xs whitespace-nowrap shrink-0 cursor-pointer"
-              title="查看并回滚最近 10 个已保存配置版本"
-            >版本回滚</button>
-
             <!-- 保存并发布按钮 -->
             <button 
-              @click="saveConfig()" 
+              @click="openSavePreview()" 
               :disabled="saving"
               class="relative bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-60 text-white font-semibold px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-cyan-500/20 transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -684,58 +895,22 @@
 
         <!-- 移动端专属二级平滑水平滚动 Tab 导航条 (md:hidden) -->
         <div class="app-mobile-nav md:hidden flex items-center bg-slate-950/90 border-t border-slate-800/80 px-2 py-1.5 overflow-x-auto no-scrollbar gap-1.5 scroll-smooth">
-          <button 
-            @click="activeTab = 'subs'" 
+          <button
+            @click="activeTab = 'subs'"
             :class="activeTab === 'subs' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'"
-            class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap transition-all flex items-center gap-1 shrink-0 cursor-pointer"
+            class="px-3 py-1.5 rounded-lg text-sm whitespace-nowrap transition-all flex items-center gap-1 shrink-0 cursor-pointer"
           >
-            <span>🛰️ 订阅聚合</span>
-            <span v-if="(config.subscriptions || []).length > 0" class="text-[9px] bg-cyan-500/30 text-cyan-200 px-1 rounded-full font-mono">
+            <span>订阅</span>
+            <span v-if="(config.subscriptions || []).length > 0" class="text-[10px] bg-cyan-500/30 text-cyan-200 px-1 rounded-full font-mono">
               {{ (config.subscriptions || []).length }}
             </span>
           </button>
-          <button 
-            @click="activeTab = 'converter'" 
-            :class="activeTab === 'converter' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'"
-            class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
-          >
-            🔄 订阅转换
-          </button>
-          <button 
-            @click="activeTab = 'gui'" 
-            :class="activeTab === 'gui' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'"
-            class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
-          >
-            🎨 规则分流
-          </button>
-          <button 
-            @click="activeTab = 'editor'" 
-            :class="activeTab === 'editor' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'"
-            class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
-          >
-            💻 JS 脚本
-          </button>
-          <button 
-            @click="activeTab = 'clients'" 
-            :class="activeTab === 'clients' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'"
-            class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
-          >
-            📱 客户端接入
-          </button>
-          <button 
-            @click="activeTab = 'logs'" 
-            :class="activeTab === 'logs' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'"
-            class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
-          >
-            📋 日志
-          </button>
-          <button 
-            @click="activeTab = 'settings'" 
-            :class="activeTab === 'settings' ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'"
-            class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
-          >
-            ⚙️ 设置
-          </button>
+          <button @click="activeTab = 'clients'" :class="activeTab === 'clients' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'" class="px-3 py-1.5 rounded-lg text-sm whitespace-nowrap transition-all cursor-pointer shrink-0">接入</button>
+          <button @click="activeTab = 'converter'" :class="activeTab === 'converter' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'" class="px-3 py-1.5 rounded-lg text-sm whitespace-nowrap transition-all cursor-pointer shrink-0">转换</button>
+          <button @click="activeTab = 'gui'" :class="activeTab === 'gui' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'" class="px-3 py-1.5 rounded-lg text-sm whitespace-nowrap transition-all cursor-pointer shrink-0">规则</button>
+          <button @click="activeTab = 'editor'" :class="activeTab === 'editor' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'" class="px-3 py-1.5 rounded-lg text-sm whitespace-nowrap transition-all cursor-pointer shrink-0">脚本</button>
+          <button @click="activeTab = 'logs'" :class="activeTab === 'logs' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'" class="px-3 py-1.5 rounded-lg text-sm whitespace-nowrap transition-all cursor-pointer shrink-0">日志</button>
+          <button @click="activeTab = 'settings'" :class="activeTab === 'settings' ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40 shadow-sm' : 'text-slate-400 bg-slate-900 border border-slate-800/80'" class="px-3 py-1.5 rounded-lg text-sm whitespace-nowrap transition-all cursor-pointer shrink-0">设置</button>
         </div>
       </header>
 
@@ -746,6 +921,30 @@
         <!-- Tab 0: 🛰️ 订阅聚合 & 3X-UI 流量看板 -->
         <!-- ========================================== -->
         <div v-show="activeTab === 'subs'" class="space-y-6">
+
+          <section class="subs-path" aria-label="订阅主路径">
+            <ol>
+              <li :class="{ done: (config.subscriptions || []).length > 0 }">
+                <span class="n">1</span>
+                <span>添加订阅</span>
+              </li>
+              <li>
+                <span class="n">2</span>
+                <span>{{ storageMode === 'cloud' && !currentUser.isGuest ? '复制直链' : '下载配置' }}</span>
+              </li>
+              <li class="muted">
+                <span class="n">3</span>
+                <span>到客户端导入。优选、重命名和测速在下面</span>
+              </li>
+            </ol>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" @click="openAddSubModal" class="px-3 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-cyan-500 to-blue-600 text-white cursor-pointer">添加订阅</button>
+              <button v-if="storageMode === 'cloud' && !currentUser.isGuest" type="button" @click="copySmartSubUrl" class="px-3 py-2 rounded-xl text-xs font-semibold border border-cyan-500/40 text-cyan-200 cursor-pointer">复制直链</button>
+              <button v-else type="button" @click="downloadLocalCompiled('clash')" :disabled="!!compilingLocalTarget" class="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-500/40 text-emerald-200 cursor-pointer disabled:opacity-50">下载 Clash</button>
+            </div>
+          </section>
+
+          <p class="text-xs text-slate-400 leading-relaxed">保存后客户端会看到 {{ plannedVisibleGroups.filter(name => !String(name).includes('自动切换')).join('、') }}。有节点的国家各有一个自动切换组，认不出国家的进「未识别」。</p>
 
           <!-- 云端托管模式：专属全格式聚合直链 Banner -->
           <div v-if="storageMode === 'cloud' && !currentUser.isGuest" class="bg-gradient-to-r from-slate-900 via-slate-900 to-slate-850 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-3.5">
@@ -987,80 +1186,38 @@
           </div>
 
           <!-- 聚合总流量看板 -->
-          <div class="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-850 border border-slate-800 rounded-3xl p-6 shadow-2xl relative overflow-hidden">
-            <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-5 pb-4 border-b border-slate-800">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-                </div>
-                <div>
-                  <h2 class="text-base font-bold text-white flex items-center gap-2">
-                    <span>多订阅聚合流量总览</span>
-                    <span class="text-[10px] bg-cyan-500/10 text-cyan-400 px-2 py-0.5 rounded-full border border-cyan-500/20 font-mono">Live Quota</span>
-                  </h2>
-                  <p class="text-xs text-slate-400">实时解析上游 Subscription-Userinfo 响应头，汇总所有节点的已用量与剩余时间</p>
-                </div>
+          <div v-if="(config.subscriptions || []).length" class="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-850 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-2xl relative overflow-hidden">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+              <div>
+                <h2 class="text-base font-bold text-white">流量</h2>
+                <p class="text-xs text-slate-400 mt-0.5">各订阅已用量和最早到期。上传 {{ formatBytes(totalTrafficStats.upload) }}，下载 {{ formatBytes(totalTrafficStats.download) }}。</p>
               </div>
-
-              <div class="flex items-center gap-2 w-full md:w-auto">
-                <button 
-                  @click="refreshAllSubs" 
-                  :disabled="refreshingSubs"
-                  class="flex-1 md:flex-initial bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-cyan-400 border border-slate-700 text-xs px-4 py-2.5 rounded-xl font-medium flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
-                >
-                  <svg class="w-3.5 h-3.5" :class="refreshingSubs ? 'animate-spin' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                  <span>{{ refreshingSubs ? '正在同步上游...' : '一键同步刷新' }}</span>
-                </button>
-                <button 
-                  @click="openAddSubModal" 
-                  class="flex-1 md:flex-initial bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs px-4 py-2.5 rounded-xl font-semibold flex items-center justify-center gap-1.5 shadow-lg shadow-cyan-500/20 transition-all cursor-pointer"
-                >
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-                  <span>添加订阅源</span>
-                </button>
-              </div>
+              <button
+                @click="refreshAllSubs"
+                :disabled="refreshingSubs"
+                class="bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-cyan-300 border border-slate-700 text-xs px-3 py-2 rounded-xl font-medium cursor-pointer"
+              >{{ refreshingSubs ? '正在同步…' : '同步刷新' }}</button>
             </div>
 
-            <!-- 统计指标网格 -->
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
-              <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800/90 flex flex-col justify-between">
-                <span class="text-xs text-slate-400 font-medium">总计已用流量</span>
-                <div class="text-xl font-extrabold text-cyan-400 mt-1 font-mono">
-                  {{ formatBytes(totalTrafficStats.used) }}
-                </div>
-                <span class="text-[11px] text-slate-500 mt-1">
-                  📤 上传: {{ formatBytes(totalTrafficStats.upload) }} | 📥 下载: {{ formatBytes(totalTrafficStats.download) }}
-                </span>
+            <div class="traffic-strip mb-3">
+              <div class="traffic-stat">
+                <span class="text-[11px] text-slate-400">已用</span>
+                <b class="text-cyan-400">{{ formatBytes(totalTrafficStats.used) }}</b>
               </div>
-
-              <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800/90 flex flex-col justify-between">
-                <span class="text-xs text-slate-400 font-medium">订阅总配额 / 剩余</span>
-                <div class="text-xl font-extrabold text-emerald-400 mt-1 font-mono">
-                  {{ totalTrafficStats.total > 0 ? formatBytes(totalTrafficStats.remaining) : '无上限 / 未提供' }}
-                </div>
-                <span class="text-[11px] text-slate-500 mt-1">
-                  总额: {{ totalTrafficStats.total > 0 ? formatBytes(totalTrafficStats.total) : '根据机场规则' }}
-                </span>
+              <div class="traffic-stat">
+                <span class="text-[11px] text-slate-400">剩余</span>
+                <b class="text-emerald-400">{{ totalTrafficStats.total > 0 ? formatBytes(totalTrafficStats.remaining) : '未限额' }}</b>
+                <span class="text-[11px] text-slate-500">总额 {{ totalTrafficStats.total > 0 ? formatBytes(totalTrafficStats.total) : '按机场规则' }}</span>
               </div>
-
-              <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800/90 flex flex-col justify-between">
-                <span class="text-xs text-slate-400 font-medium">账户最早到期日</span>
-                <div class="text-xl font-extrabold mt-1 font-mono" :class="totalTrafficStats.earliestExpire ? 'text-amber-400' : 'text-emerald-400'">
-                  {{ totalTrafficStats.earliestExpire ? calcDaysLeft(totalTrafficStats.earliestExpire) : '永久有效' }}
-                </div>
-                <span class="text-[11px] text-slate-500 mt-1">
-                  {{ totalTrafficStats.earliestExpire ? formatDate(new Date(totalTrafficStats.earliestExpire).toISOString()) : '所有订阅均无过期限制' }}
-                </span>
+              <div class="traffic-stat">
+                <span class="text-[11px] text-slate-400">最早到期</span>
+                <b :class="totalTrafficStats.earliestExpire ? 'text-amber-400' : 'text-emerald-400'">{{ totalTrafficStats.earliestExpire ? calcDaysLeft(totalTrafficStats.earliestExpire) : '无期限' }}</b>
+                <span class="text-[11px] text-slate-500">{{ totalTrafficStats.earliestExpire ? formatDate(new Date(totalTrafficStats.earliestExpire).toISOString()) : '这些订阅没有到期日' }}</span>
               </div>
-
-              <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800/90 flex flex-col justify-between">
-                <span class="text-xs text-slate-400 font-medium">已聚合节点总数</span>
-                <div class="text-xl font-extrabold text-white mt-1 font-mono">
-                  {{ totalTrafficStats.totalNodes }} <span class="text-xs font-normal text-slate-400">个节点</span>
-                </div>
-                <span class="text-[11px] text-cyan-400 mt-1">
-                  来自 {{ (config.subscriptions || []).filter(s => s.enabled !== false).length }} 个活跃订阅源
-                </span>
+              <div class="traffic-stat">
+                <span class="text-[11px] text-slate-400">节点</span>
+                <b class="text-white">{{ totalTrafficStats.totalNodes }}</b>
+                <span class="text-[11px] text-cyan-400">{{ (config.subscriptions || []).filter(s => s.enabled !== false).length }} 个订阅在用</span>
               </div>
             </div>
 
@@ -1113,61 +1270,36 @@
                 :class="sub.enabled !== false ? 'border-slate-800 bg-slate-900 shadow-xl' : 'border-slate-800/60 bg-slate-950/70 opacity-65 grayscale-[25%] shadow-none'"
                 class="border rounded-2xl p-5 flex flex-col justify-between gap-3.5 transition-all"
               >
-                <!-- 卡片头部 (严格单行不换行，标题超长自动省略) -->
-                <div>
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="min-w-0 flex-1 flex items-center gap-2">
-                      <span class="text-sm font-bold text-white truncate max-w-[130px] sm:max-w-[190px]" :title="sub.name">{{ sub.name }}</span>
-                      
-                      <!-- 自动识别的来源平台徽章 -->
-                      <span v-if="sub.sourceType" class="text-[10px] bg-slate-800 text-cyan-300 px-2 py-0.5 rounded-md border border-slate-700 font-medium shrink-0">
-                        🏷️ {{ sub.sourceType }}
-                      </span>
-
-                      <span v-if="sub.prefix" class="text-[10px] bg-purple-500/10 text-purple-300 px-2 py-0.5 rounded-md border border-purple-500/20 font-mono shrink-0">
-                        [{{ sub.prefix }}]
-                      </span>
-                      <!-- 启用/在线/错误状态 -->
-                      <span v-if="sub.enabled === false" class="text-[10px] bg-amber-500/10 text-amber-400 px-2 py-0.5 rounded-full border border-amber-500/20 font-medium shrink-0">
-                        ⏸️ 已停用
-                      </span>
-                      <span v-else-if="sub.status === 'error'" :title="sub.error || '上游订阅响应错误'" class="text-[10px] bg-rose-500/10 text-rose-400 px-2 py-0.5 rounded-full border border-rose-500/20 font-medium shrink-0 cursor-help">
-                        ⚠️ 错误
-                      </span>
-                      <span v-else class="text-[10px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/20 font-mono shrink-0">
-                        🟢 {{ sub.nodesCount || 0 }} 节点
-                      </span>
-                    </div>
-
-                    <div v-if="subscriptionRefreshStatuses[sub.id]" class="text-[10px] text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
-                  <span>最近刷新：{{ subscriptionRefreshStatuses[sub.id].lastRefreshAt ? formatFullTime(subscriptionRefreshStatuses[sub.id].lastRefreshAt) : '暂无记录' }}</span>
-                  <span v-if="subscriptionRefreshStatuses[sub.id].nextRefreshAt">下次：{{ formatFullTime(subscriptionRefreshStatuses[sub.id].nextRefreshAt) }}</span>
-                  <span :class="subscriptionRefreshStatuses[sub.id].status === 'success' ? 'text-emerald-400' : subscriptionRefreshStatuses[sub.id].status === 'stale' || subscriptionRefreshStatuses[sub.id].status === 'running' ? 'text-amber-400' : subscriptionRefreshStatuses[sub.id].status === 'scheduled' ? 'text-slate-500' : 'text-rose-400'">
-                    {{ subscriptionRefreshStatuses[sub.id].status === 'success' ? '成功' : subscriptionRefreshStatuses[sub.id].status === 'stale' ? '使用缓存' : subscriptionRefreshStatuses[sub.id].status === 'running' ? '刷新中' : subscriptionRefreshStatuses[sub.id].status === 'scheduled' ? '等待自动刷新' : '失败' }}
-                  </span>
-                </div>
-                <!-- 启用/停用 高质感胶囊开关 -->
-                    <div class="flex items-center gap-2 shrink-0">
-                      <button 
-                        type="button" 
-                        @click="sub.enabled = (sub.enabled === false ? true : false); toggleSubEnabled(sub);" 
-                        :class="sub.enabled !== false ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-slate-950 border-slate-800 text-slate-500 hover:text-slate-300'"
-                        class="px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer select-none hover:opacity-90 active:scale-95 shrink-0"
-                        :title="sub.enabled !== false ? '点击停用该订阅源' : '点击启用该订阅源'"
-                      >
-                        <span 
-                          :class="sub.enabled !== false ? 'bg-emerald-400' : 'bg-slate-600'" 
-                          class="w-2 h-2 rounded-full inline-block transition-all"
-                        ></span>
-                        <span>{{ sub.enabled !== false ? '启用中' : '已停用' }}</span>
-                      </button>
-                    </div>
+                <div class="sub-card-head">
+                  <div class="sub-card-title-row">
+                    <h4 class="sub-card-name" :title="sub.name">{{ sub.name }}</h4>
+                    <button
+                      type="button"
+                      @click="sub.enabled = (sub.enabled === false ? true : false); toggleSubEnabled(sub);"
+                      :class="sub.enabled !== false ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-slate-950 border-slate-800 text-slate-500 hover:text-slate-300'"
+                      class="px-2.5 py-1 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+                      :title="sub.enabled !== false ? '点击停用该订阅源' : '点击启用该订阅源'"
+                    >
+                      <span :class="sub.enabled !== false ? 'bg-emerald-400' : 'bg-slate-600'" class="w-2 h-2 rounded-full inline-block"></span>
+                      <span>{{ sub.enabled !== false ? '启用中' : '已停用' }}</span>
+                    </button>
                   </div>
-
-                  <p class="text-[11px] font-mono text-slate-500 truncate mt-1.5 select-all">{{ sub.url }}</p>
-                  <p v-if="sub.status === 'error' && sub.error" class="text-[11px] text-rose-400 font-mono mt-0.5 flex items-center gap-1">
-                    <span>❌ 失败: {{ sub.error }}</span>
-                  </p>
+                  <div class="sub-card-meta">
+                    <span v-if="sub.sourceType" class="text-[11px] bg-slate-800 text-cyan-300 px-2 py-0.5 rounded-md border border-slate-700">{{ sub.sourceType }}</span>
+                    <span v-if="sub.prefix" class="text-[11px] bg-purple-500/10 text-purple-300 px-2 py-0.5 rounded-md border border-purple-500/20 font-mono">[{{ sub.prefix }}]</span>
+                    <span v-if="sub.enabled === false" class="text-[11px] bg-amber-500/10 text-amber-400 px-2 py-0.5 rounded-full border border-amber-500/20">已停用</span>
+                    <span v-else-if="sub.status === 'error'" :title="sub.error || '上游订阅响应错误'" class="text-[11px] bg-rose-500/10 text-rose-400 px-2 py-0.5 rounded-full border border-rose-500/20">错误</span>
+                    <span v-else class="text-[11px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/20 font-mono">{{ sub.nodesCount || 0 }} 节点</span>
+                  </div>
+                  <div v-if="subscriptionRefreshStatuses[sub.id]" class="sub-card-refresh">
+                    <span>最近刷新 {{ subscriptionRefreshStatuses[sub.id].lastRefreshAt ? formatFullTime(subscriptionRefreshStatuses[sub.id].lastRefreshAt) : '暂无' }}</span>
+                    <span v-if="subscriptionRefreshStatuses[sub.id].nextRefreshAt">下次 {{ formatFullTime(subscriptionRefreshStatuses[sub.id].nextRefreshAt) }}</span>
+                    <span :class="subscriptionRefreshStatuses[sub.id].status === 'success' ? 'text-emerald-400' : subscriptionRefreshStatuses[sub.id].status === 'stale' || subscriptionRefreshStatuses[sub.id].status === 'running' ? 'text-amber-400' : subscriptionRefreshStatuses[sub.id].status === 'scheduled' ? 'text-slate-500' : 'text-rose-400'">
+                      {{ subscriptionRefreshStatuses[sub.id].status === 'success' ? '成功' : subscriptionRefreshStatuses[sub.id].status === 'stale' ? '使用缓存' : subscriptionRefreshStatuses[sub.id].status === 'running' ? '刷新中' : subscriptionRefreshStatuses[sub.id].status === 'scheduled' ? '等待自动刷新' : '失败' }}
+                    </span>
+                  </div>
+                  <p class="text-xs font-mono text-slate-500 break-all select-all">{{ sub.url }}</p>
+                  <p v-if="sub.status === 'error' && sub.error" class="text-xs text-rose-400 break-words">失败：{{ sub.error }}</p>
                 </div>
 
                 <!-- 实时流量看板进度条 -->
@@ -1215,15 +1347,14 @@
                   </div>
                 </div>
 
-                <!-- 卡片底部操作栏 (左侧地区选择+同步，右侧操作按钮) -->
-                <div class="flex items-center justify-between pt-2 border-t border-slate-800/60 text-xs gap-2 flex-wrap">
-                  <div class="flex items-center gap-2 text-[10px] text-slate-500 min-w-0">
-                    <!-- 地区选择器 -->
-                    <div class="flex items-center gap-1 bg-slate-950 px-2 py-0.5 rounded-md border border-slate-800 text-[10px]" title="指定归属国家：多国家机场选智能识别，单地区VPS可锁定">
-                      <select 
-                        v-model="sub.defaultRegion" 
-                        @change="markDirty(); saveConfig();" 
-                        class="bg-transparent text-slate-300 border-none outline-none cursor-pointer text-[10px] font-medium"
+                <div class="sub-card-foot">
+                  <div class="sub-card-meta">
+                    <label class="flex items-center gap-2 bg-slate-950 px-2 rounded-md border border-slate-800 text-xs text-slate-400" title="多国家机场选智能识别，单地区 VPS 可锁定">
+                      <span>地区</span>
+                      <select
+                        v-model="sub.defaultRegion"
+                        @change="markDirty(); saveConfig(true);"
+                        class="sub-region-select bg-transparent text-slate-200 border-none outline-none cursor-pointer font-medium"
                       >
                         <option value="">🤖 智能识别</option>
                         <option disabled class="text-slate-500 font-bold bg-slate-900">── 仅单地区 VPS 可锁定 ──</option>
@@ -1239,41 +1370,14 @@
                         <option value="CA">🇨🇦 加拿大 (CA)</option>
                         <option value="AU">🇦🇺 澳大利亚 (AU)</option>
                       </select>
-                    </div>
-                    <span class="truncate">🔄 {{ sub.autoRefreshInterval === 0 ? '仅手动' : (sub.autoRefreshInterval !== undefined ? (sub.autoRefreshInterval >= 60 ? (sub.autoRefreshInterval/60) + 'h' : sub.autoRefreshInterval + 'm') : '1h') }}</span>
+                    </label>
+                    <span class="text-xs text-slate-500">{{ sub.autoRefreshInterval === 0 ? '仅手动刷新' : (sub.autoRefreshInterval !== undefined ? (sub.autoRefreshInterval >= 60 ? (sub.autoRefreshInterval/60) + ' 小时刷新' : sub.autoRefreshInterval + ' 分钟刷新') : '1 小时刷新') }}</span>
                   </div>
-                  <div class="flex items-center gap-2 shrink-0">
-                    <button 
-                      @click="toggleInspectNodes(sub)" 
-                      class="text-xs text-indigo-400 hover:text-indigo-300 transition-colors cursor-pointer flex items-center gap-1 font-medium"
-                    >
-                      <span>{{ activeInspectSubId === sub.id ? '收起节点 ▲' : '查看节点 ▼' }}</span>
-                    </button>
-                    <button 
-                      @click="testSingleSub(sub)" 
-                      class="text-xs text-cyan-400 hover:text-cyan-300 transition-colors cursor-pointer"
-                    >
-                      测试同步
-                    </button>
-                    <button 
-                      @click="sub.enabled = (sub.enabled === false ? true : false); toggleSubEnabled(sub);" 
-                      :class="sub.enabled !== false ? 'text-amber-400/90 hover:text-amber-300' : 'text-emerald-400 hover:text-emerald-300 font-semibold'"
-                      class="text-xs transition-colors cursor-pointer"
-                    >
-                      {{ sub.enabled !== false ? '停用' : '启用' }}
-                    </button>
-                    <button 
-                      @click="openEditSubModal(sub)" 
-                      class="text-xs text-slate-400 hover:text-white transition-colors cursor-pointer"
-                    >
-                      编辑
-                    </button>
-                    <button 
-                      @click="deleteSub(sub.id)" 
-                      class="text-xs text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
-                    >
-                      删除
-                    </button>
+                  <div class="sub-card-actions">
+                    <button type="button" @click="toggleInspectNodes(sub)" class="text-xs text-indigo-300 cursor-pointer">{{ activeInspectSubId === sub.id ? '收起节点' : '查看节点' }}</button>
+                    <button type="button" @click="testSingleSub(sub)" class="text-xs text-cyan-300 cursor-pointer">测试同步</button>
+                    <button type="button" @click="openEditSubModal(sub)" class="text-xs text-slate-300 cursor-pointer">编辑</button>
+                    <button type="button" @click="deleteSub(sub.id)" class="text-xs text-rose-300 cursor-pointer">删除</button>
                   </div>
                 </div>
 
@@ -1336,32 +1440,21 @@
           </div>
 
 
-          <!-- ⚡ 全局自动优选 (URLTest) 候选池深度定制卡片 -->
-          <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
-            <div class="flex items-center justify-between pb-4 border-b border-slate-800">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-orange-500/20 border border-amber-500/30 flex items-center justify-center text-xl text-amber-400">
-                  ⚡
-                </div>
-                <div>
-                  <h3 class="text-base font-bold text-white flex items-center gap-2">
-                    <span>全局自动优选 (URLTest) 候选池定制</span>
-                    <span class="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full font-mono">精准节点池</span>
-                  </h3>
-                  <p class="text-xs text-slate-400">自定义参与「⚡ 自动优选」与「🛡️ 故障转移」的节点范围，支持按地区圈定、按关键字包含/排除及手动勾选</p>
-                </div>
+          <details class="panel-fold">
+            <summary>
+              <span>自动优选候选池</span>
+              <span class="fold-hint">{{ autoTestFoldHint }} · 展开</span>
+            </summary>
+            <div class="panel-fold-body space-y-4">
+              <div class="flex items-start justify-between gap-3">
+                <p class="text-xs text-slate-400 leading-relaxed">决定哪些节点进入「自动优选」。按地区或关键词收窄，不需要时保持收起。</p>
+                <button
+                  v-if="config.excludedAutoTestNodes && config.excludedAutoTestNodes.length > 0"
+                  type="button"
+                  @click="resetAllExcludedNodes"
+                  class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-xl border border-slate-700 cursor-pointer shrink-0"
+                >恢复全部（已排除 {{ config.excludedAutoTestNodes.length }} 个）</button>
               </div>
-              <button 
-                v-if="config.excludedAutoTestNodes && config.excludedAutoTestNodes.length > 0"
-                type="button" 
-                @click="resetAllExcludedNodes" 
-                class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white px-3 py-1.5 rounded-xl border border-slate-700 transition-colors cursor-pointer"
-              >
-                🔄 恢复全部 (已排除 {{ config.excludedAutoTestNodes.length }} 个)
-              </button>
-            </div>
-
-            <!-- 优选范围模式切换 -->
             <div class="space-y-4">
               <div>
                 <label class="text-xs font-semibold text-slate-300 block mb-2">1. 优选地区范围模式</label>
@@ -1448,24 +1541,16 @@
                 </div>
               </div>
             </div>
-          </div>
-
-          <!-- 节点清洗与国旗 Emoji 注入配置卡片 (Sub-Store 核心特性) -->
-          <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
-            <div class="flex items-center justify-between pb-4 border-b border-slate-800">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-cyan-500/20 to-blue-500/20 border border-cyan-500/30 flex items-center justify-center text-xl">
-                  🏷️
-                </div>
-                <div>
-                  <h3 class="text-base font-bold text-white flex items-center gap-2">
-                    <span>节点美化与批量清洗重命名</span>
-                    <span class="text-[10px] bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 px-2 py-0.5 rounded-full font-mono">Sub-Store 管道增强</span>
-                  </h3>
-                  <p class="text-xs text-slate-400">自动智能前置国家/地区国旗 Emoji，并清洗机场杂乱的倍率与广告后缀</p>
-                </div>
-              </div>
             </div>
+          </details>
+
+          <details class="panel-fold">
+            <summary>
+              <span>节点重命名与清洗</span>
+              <span class="fold-hint">{{ renameFoldHint }} · 展开</span>
+            </summary>
+            <div class="panel-fold-body space-y-4">
+            <p class="text-xs text-slate-400 leading-relaxed">国旗、广告清洗和自定义替换。默认收起，改完记得保存。</p>
 
             <!-- 开关控制网格 -->
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1603,24 +1688,16 @@
                 </div>
               </div>
             </div>
-          </div>
-
-          <!-- 服务端真实测速与死节点剔除配置卡片 (Backend Latency & Dead Node Filter) -->
-          <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
-            <div class="flex items-center justify-between pb-4 border-b border-slate-800">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-rose-500/20 border border-amber-500/30 flex items-center justify-center text-xl">
-                  ⚡
-                </div>
-                <div>
-                  <h3 class="text-base font-bold text-white flex items-center gap-2">
-                    <span>服务端真实测速与死节点剔除</span>
-                    <span class="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full font-mono">Backend Latency Check</span>
-                  </h3>
-                  <p class="text-xs text-slate-400">后台并发测试节点服务器 TCP 建连耗时（不等同于客户端代理完整 RTT），可选过滤不可达节点或按建连耗时排序</p>
-                </div>
-              </div>
             </div>
+          </details>
+
+          <details class="panel-fold">
+            <summary>
+              <span>测速与死节点</span>
+              <span class="fold-hint">{{ speedFoldHint }} · 展开</span>
+            </summary>
+            <div class="panel-fold-body space-y-4">
+            <p class="text-xs text-slate-400 leading-relaxed">这里的测速是服务器能不能连上，不是客户端里的代理延迟。生成订阅变慢时可以先关掉剔除和排序。</p>
 
             <!-- 开关与参数配置网格 -->
             <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -1788,10 +1865,11 @@
                 </div>
               </div>
               <div v-else-if="!healthTesting" class="text-xs text-slate-500 italic py-1 text-center">
-                尚未执行测速，点击上方「立即执行全量测速」即可并发探测所有上游节点的真实网络状态。
+                尚未执行测速。展开后可以探测节点端口能不能连上。
               </div>
             </div>
-          </div>
+            </div>
+          </details>
         </div>
 
         <!-- ========================================== -->
@@ -4154,18 +4232,23 @@
                   ⚖️
                 </div>
                 <div>
-                  <h4 class="text-base font-bold text-white flex items-center gap-2">
-                    <span>纯本地模式 vs 账号云端模式 功能边界规范</span>
-                    <span class="text-[10px] font-mono bg-slate-950 text-cyan-400 px-2 py-0.5 rounded-full border border-slate-800 font-normal">
-                      Boundary Matrix
-                    </span>
-                  </h4>
-                  <p class="text-xs text-slate-400">清晰界定两种模式在数据存储、隐私安全、多端自动拉取与跨机漫游上的能力边界</p>
+                  <h4 class="text-base font-bold text-white">本机下载还是云端直链</h4>
+                  <p class="text-xs text-slate-400">记住这三句就够。完整对照收在下面。</p>
                 </div>
               </div>
             </div>
 
-            <div class="overflow-x-auto">
+            <ul class="text-sm text-slate-300 space-y-2 leading-relaxed">
+              <li>本机下载：订阅留在这台浏览器，自己下载文件再导入客户端。</li>
+              <li>云端直链：登录后复制一条链接，手机和电脑会自动更新。</li>
+              <li>规则、重命名、测速两种都能用。差别是数据放哪，以及能不能自动更新。</li>
+            </ul>
+            <details class="panel-fold">
+              <summary>
+                <span>完整对照</span>
+                <span class="fold-hint">9 项 · 展开</span>
+              </summary>
+              <div class="panel-fold-body overflow-x-auto">
               <table class="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr class="text-slate-400 border-b border-slate-800 bg-slate-950/80 font-semibold">
@@ -4254,7 +4337,8 @@
                   </tr>
                 </tbody>
               </table>
-            </div>
+              </div>
+            </details>
           </div>
 
           <div v-if="currentUser.role === 'admin'" class="space-y-6">
@@ -5334,6 +5418,47 @@
             </button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <div v-if="showSavePreview" class="fixed inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-50">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 max-w-lg w-full shadow-2xl space-y-3 max-h-[90vh] overflow-y-auto custom-scrollbar">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-bold text-white">保存前会生成这些组</h3>
+            <p class="text-xs text-slate-400 mt-1 leading-relaxed">策略组会出现在客户端里。地区组按节点国家生成，认不出国家的进「未识别」。</p>
+          </div>
+          <button type="button" @click="showSavePreview = false" class="text-slate-400 hover:text-white text-xl leading-none cursor-pointer">&times;</button>
+        </div>
+        <p v-if="savePreview && savePreview.loading" class="text-xs text-slate-400">正在按当前订阅计算…</p>
+        <template v-else-if="savePreview">
+          <p class="text-xs text-slate-400">
+            启用订阅 {{ savePreview.enabledSubscriptions || 0 }}
+            <span v-if="savePreview.nodes != null"> · 节点 {{ savePreview.nodes }}</span>
+            <span v-if="savePreview.rules != null"> · 规则 {{ savePreview.rules }}</span>
+          </p>
+          <div>
+            <div class="text-xs text-slate-500 mb-1">策略组</div>
+            <div class="group-preview">
+              <span v-for="name in savePreview.policyGroups" :key="name" class="group-chip">{{ name }}</span>
+            </div>
+          </div>
+          <div>
+            <div class="text-xs text-slate-500 mb-1">地区组</div>
+            <div class="group-preview">
+              <span v-for="name in savePreview.regionGroups" :key="'region-' + name" class="group-chip">{{ name }}</span>
+            </div>
+            <p v-if="savePreview.local" class="text-xs text-slate-500 mt-1 leading-relaxed">本机保存不拉取节点。具体国家组在下载配置时生成，没有国家的节点进「未识别」。</p>
+          </div>
+          <p v-if="savePreview.duplicateText" class="text-xs text-amber-200/90 leading-relaxed">{{ savePreview.duplicateText }}</p>
+          <ul v-if="savePreview.warnings && savePreview.warnings.length" class="text-xs text-amber-300 space-y-1 leading-relaxed">
+            <li v-for="(warning, warningIndex) in savePreview.warnings" :key="warningIndex">{{ warning }}</li>
+          </ul>
+        </template>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" @click="showSavePreview = false" class="px-3 py-2 text-xs rounded-xl bg-slate-800 text-slate-300 cursor-pointer">取消</button>
+          <button type="button" @click="confirmSavePreview" :disabled="savePreviewBusy || (savePreview && savePreview.loading)" class="px-3 py-2 text-xs rounded-xl bg-cyan-600 text-white cursor-pointer disabled:opacity-50">确认保存</button>
+        </div>
       </div>
     </div>
 
@@ -6850,6 +6975,12 @@ function main(config, profileName) {
         const purgingCloud = ref(false);
         const showPromoteModal = ref(false);
         const showBoundaryModal = ref(false);
+        const startChoice = ref(localStorage.getItem('subhub_start_choice') || '');
+        const showStartChooser = computed(() => startChoice.value !== 'cloud');
+        const showBackupMenu = ref(false);
+        const showSavePreview = ref(false);
+        const savePreview = ref(null);
+        const savePreviewBusy = ref(false);
         const promoteForm = ref({ username: '', password: '', confirmPassword: '' });
         const compilingLocalTarget = ref('');
         const authMode = ref('login'); // 'login' | 'register'
@@ -7298,6 +7429,37 @@ function main(config, profileName) {
           directDomains: [],
           fakeIpFilter: [],
           customScript: ''
+        });
+
+        const plannedVisibleGroups = computed(() => {
+          const current = config.value || {};
+          const main = (current.customProxyGroupName || '').trim() || '🚀 节点选择';
+          const groups = [main];
+          if (current.enableAiGroup !== false) groups.push('🤖 AI 专线');
+          if (current.enableMediaGroup !== false) groups.push('🎬 国际流媒体');
+          if (current.enableTelegramGroup !== false) groups.push('📲 Telegram');
+          if (current.enableGameGroup !== false) groups.push('🎮 游戏平台');
+          if (current.enableAppleGroup !== false) groups.push('🍎 Apple / 微软');
+          if (current.enableFinalGroup !== false) groups.push('🐟 漏网之鱼');
+          groups.push('有节点的国家 · 自动切换');
+          groups.push('🌐 未识别 · 自动切换');
+          return groups;
+        });
+        const autoTestFoldHint = computed(() => {
+          const scope = config.value.autoTestScope === 'custom' ? '指定地区' : '全地区';
+          const excluded = (config.value.excludedAutoTestNodes || []).length;
+          return excluded ? `${scope} · 已排除 ${excluded} 个` : scope;
+        });
+        const renameFoldHint = computed(() => {
+          const flags = config.value.enableAutoFlags !== false ? '国旗开' : '国旗关';
+          const clean = config.value.enableCleanAdAndRate !== false ? '清洗开' : '清洗关';
+          const rules = (config.value.customRenameRules || []).length;
+          return `${flags} · ${clean} · ${rules} 条替换`;
+        });
+        const speedFoldHint = computed(() => {
+          const filter = config.value.enableDeadNodeFilter ? '剔除开' : '剔除关';
+          const sort = config.value.enableLatencySort ? '排序开' : '排序关';
+          return `${filter} · ${sort}`;
         });
 
         // 节点重命名与国旗注入实时测试器
@@ -8171,8 +8333,30 @@ function main(config, profileName) {
           localStorage.setItem('subhub_storage_mode', 'local');
           currentUser.value = { username: '本地离线访客', role: 'guest', isGuest: true };
           isLoggedIn.value = true;
-          showToast('🛡️ 已进入纯本地离线工作台！所有数据仅存本浏览器，云端 0 存储。');
+          showToast('已进入本机工作台');
           await loadConfig();
+        };
+
+        const chooseStart = (choice) => {
+          if (choice === 'cloud') {
+            startChoice.value = 'cloud';
+            localStorage.setItem('subhub_start_choice', 'cloud');
+            if (systemSettings.value.allowRegistration === false) authMode.value = 'login';
+            return;
+          }
+          localStorage.setItem('subhub_start_choice', choice);
+          if (choice === 'convert') {
+            enterGuestOfflineMode();
+            activeTab.value = 'converter';
+            return;
+          }
+          enterGuestOfflineMode();
+          activeTab.value = 'subs';
+        };
+
+        const resetStartChoice = () => {
+          startChoice.value = '';
+          localStorage.removeItem('subhub_start_choice');
         };
 
         // 登录
@@ -8441,8 +8625,81 @@ function main(config, profileName) {
           showToast('已成功还原至修改前设置！');
         };
 
+        const formatDuplicateAudit = (audit) => {
+          if (!audit) return '';
+          const exact = audit.exactDuplicateCount || 0;
+          const sameName = audit.sameNameDifferentConfigCount || 0;
+          const sameEndpoint = audit.sameEndpointDifferentProtocolCount || 0;
+          if (!exact && !sameName && !sameEndpoint) return '';
+          const lines = (audit.examples || []).slice(0, 4).map(item => {
+            const label = item.category === 'exact' ? '完全重复' : item.category === 'same-name' ? '同名不同配置' : '同服务器不同协议';
+            return `${label}：${item.name}（${item.firstSource} → ${item.duplicateSource}）`;
+          });
+          const dedupeNote = !config.value.deduplicateNodes && exact ? ' 当前没开去重。' : '';
+          return `重复 ${exact} 组完全相同，${sameName} 组同名不同配置，${sameEndpoint} 组同服务器不同协议。${lines.join(' ')}${dedupeNote}`;
+        };
+
+        const openSavePreview = async () => {
+          const enabledSubscriptions = (config.value.subscriptions || []).filter(s => s && s.enabled !== false).length;
+          if (currentUser.value.isGuest || storageMode.value === 'local') {
+            savePreview.value = {
+              local: true,
+              loading: false,
+              enabledSubscriptions,
+              policyGroups: plannedVisibleGroups.value.filter(name => !String(name).includes('自动切换')),
+              regionGroups: ['有节点的国家 · 自动切换', '🌐 未识别 · 自动切换'],
+              warnings: [],
+              duplicateText: ''
+            };
+            showSavePreview.value = true;
+            return;
+          }
+          savePreviewBusy.value = true;
+          showSavePreview.value = true;
+          savePreview.value = { loading: true, local: false, enabledSubscriptions, policyGroups: [], regionGroups: [], warnings: [] };
+          try {
+            const validationResponse = await fetch('/api/config/validate', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token.value}`
+              },
+              body: JSON.stringify(config.value)
+            });
+            const validation = await validationResponse.json();
+            if (!validationResponse.ok || !validation.valid) {
+              showSavePreview.value = false;
+              showToast(validation.error || '配置校验失败，未保存', 'error');
+              return;
+            }
+            const summary = validation.summary || {};
+            savePreview.value = {
+              local: false,
+              loading: false,
+              enabledSubscriptions: summary.enabledSubscriptions ?? enabledSubscriptions,
+              nodes: summary.nodes ?? 0,
+              rules: summary.rules ?? 0,
+              policyGroups: summary.proxyGroupNames || [],
+              regionGroups: summary.regionGroups || [],
+              warnings: validation.warnings || [],
+              duplicateText: formatDuplicateAudit(validation.duplicateAudit)
+            };
+          } catch (err) {
+            showSavePreview.value = false;
+            showToast('无法生成保存预览', 'error');
+          } finally {
+            savePreviewBusy.value = false;
+          }
+        };
+
+        const confirmSavePreview = async () => {
+          if (savePreview.value && savePreview.value.loading) return;
+          showSavePreview.value = false;
+          await saveConfig(false, true);
+        };
+
         // 保存配置 (支持本地 LocalStorage 与云端 AES 加密无缝分支)
-        const saveConfig = async (silent = false) => {
+        const saveConfig = async (silent = false, alreadyValidated = false) => {
           saving.value = true;
           try {
             if (config.value.mode === 'custom' && editorInstance) {
@@ -8454,38 +8711,26 @@ function main(config, profileName) {
               localStorage.setItem(key, JSON.stringify(config.value));
               isDirty.value = false;
               if (!silent) {
-                showToast('🛡️ 本地配置已保存至浏览器 LocalStorage (云端 0 存储)！');
+                showToast('本机配置已保存在这个浏览器。');
               }
               await updateEditorContent();
               return true;
             }
 
-            const validationResponse = await fetch('/api/config/validate', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token.value}`
-              },
-              body: JSON.stringify(config.value)
-            });
-            const validation = await validationResponse.json();
-            if (!validationResponse.ok || !validation.valid) {
-              showToast(validation.error || '配置校验失败，未保存', 'error');
-              return false;
-            }
-            if (!silent) {
-              const summary = validation.summary || {};
-              const audit = validation.duplicateAudit || {};
-              const duplicateLines = (audit.examples || []).slice(0, 5).map(item => {
-                const label = item.category === 'exact' ? '完全重复' : item.category === 'same-name' ? '同名不同配置' : '同服务器不同协议';
-                return `- ${label}：${item.name}（${item.firstSource} → ${item.duplicateSource}，${item.firstProtocol} → ${item.protocol}，${item.server}:${item.port}）`;
+            if (!alreadyValidated) {
+              const validationResponse = await fetch('/api/config/validate', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': `Bearer ${token.value}`
+                },
+                body: JSON.stringify(config.value)
               });
-              const duplicateText = (audit.exactDuplicateCount || audit.sameNameDifferentConfigCount || audit.sameEndpointDifferentProtocolCount)
-                ? `\n\n重复检查：完全重复 ${audit.exactDuplicateCount || 0} 组；同名不同配置 ${audit.sameNameDifferentConfigCount || 0} 组；同服务器不同协议 ${audit.sameEndpointDifferentProtocolCount || 0} 组。${duplicateLines.length ? `\n${duplicateLines.join('\n')}` : ''}${!config.value.deduplicateNodes && audit.exactDuplicateCount ? '\n当前未开启完全重复节点去重，可在设置中开启。' : ''}`
-                : '\n重复检查：未发现完全重复节点。';
-              const warningText = (validation.warnings || []).length ? `\n\n提示：${validation.warnings.join('；')}` : '';
-              const accepted = confirm(`保存前配置预览\n启用订阅：${summary.enabledSubscriptions ?? 0}\n节点：${summary.nodes ?? 0}\n策略组：${summary.proxyGroups ?? 0}\n规则：${summary.rules ?? 0}${duplicateText}${warningText}\n\n确认保存并发布吗？`);
-              if (!accepted) return false;
+              const validation = await validationResponse.json();
+              if (!validationResponse.ok || !validation.valid) {
+                showToast(validation.error || '配置校验失败，未保存', 'error');
+                return false;
+              }
             }
 
             const res = await fetch('/api/config', {
@@ -10036,6 +10281,19 @@ function main(config, profileName) {
           purgingCloud,
           showPromoteModal,
           showBoundaryModal,
+          showStartChooser,
+          chooseStart,
+          resetStartChoice,
+          showBackupMenu,
+          plannedVisibleGroups,
+          autoTestFoldHint,
+          renameFoldHint,
+          speedFoldHint,
+          showSavePreview,
+          savePreview,
+          savePreviewBusy,
+          openSavePreview,
+          confirmSavePreview,
           promoteForm,
           promoteGuestToCloud,
           login,
