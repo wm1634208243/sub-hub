@@ -140,6 +140,36 @@ async fn fetch_with_safe_redirects(initial_url: &str) -> Result<reqwest::Respons
     Err("上游订阅重定向失败".into())
 }
 
+/// POST a small JSON body to a public HTTPS endpoint. Redirects are refused so the body cannot hop.
+pub async fn post_public_json(url: &str, body: &serde_json::Value) -> Result<u16, String> {
+    let current = url::Url::parse(url).map_err(|_| "提醒地址 URL 格式无效".to_string())?;
+    if current.scheme() != "https" {
+        return Err("站外提醒只接受 HTTPS 地址".into());
+    }
+    crate::security::validate_subscription_url(current.as_str()).map_err(str::to_string)?;
+    let addresses = resolve_public_addresses(&current).await?;
+    let host = current
+        .host_str()
+        .ok_or_else(|| "提醒地址缺少主机名".to_string())?;
+    let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, &addresses)
+        .timeout(Duration::from_secs(8))
+        .user_agent("SubHub")
+        .build()
+        .map_err(|err| format!("创建提醒客户端失败: {err}"))?;
+    let response = client
+        .post(current)
+        .json(body)
+        .send()
+        .await
+        .map_err(|err| format!("站外提醒没有送到: {err}"))?;
+    if response.status().is_redirection() {
+        return Err("站外提醒地址不能再跳转".into());
+    }
+    Ok(response.status().as_u16())
+}
+
 impl SubscriptionFetcher {
     pub fn new() -> Self {
         Self {

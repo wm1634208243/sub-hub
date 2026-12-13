@@ -232,6 +232,9 @@ pub struct UserConfig {
     pub share_token: Option<String>,
     #[serde(default)]
     pub share_token_expires_at: Option<String>,
+    /// User-supplied HTTPS URL for quota and expiry alerts. Empty disables them.
+    #[serde(default)]
+    pub alert_webhook_url: String,
     #[serde(default = "default_2000")]
     pub latency_timeout_ms: u32,
     #[serde(default)]
@@ -594,6 +597,7 @@ impl Default for UserConfig {
             url_test_lazy: true,
             share_token: None,
             share_token_expires_at: None,
+            alert_webhook_url: String::new(),
             latency_timeout_ms: 2000,
             custom_rename_rules: vec![],
             auto_test_scope: default_all(),

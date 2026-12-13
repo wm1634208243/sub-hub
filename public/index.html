@@ -595,7 +595,7 @@
           </div>
           <div>
             <h1 class="text-xl font-bold text-white tracking-wide">Clash Sub Hub</h1>
-            <p class="text-xs text-slate-400">多订阅聚合 · 实时流量看板 · 规则覆写中台</p>
+            <p class="text-xs text-slate-400">多订阅聚合 · 实时流量看板 · 规则覆写中台 <span class="font-mono text-cyan-300">v{{ versionInfo.currentVersion || '…' }}</span></p>
           </div>
         </div>
 
@@ -799,7 +799,7 @@
                   class="text-[9px] sm:text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/20 font-mono transition-all cursor-pointer leading-tight flex items-center gap-1"
                   title="点击查看版本与手动检查更新"
                 >
-                  <span>v{{ versionInfo.currentVersion || '2.0.0' }}</span>
+                  <span>v{{ versionInfo.currentVersion || '…' }}</span>
                 </button>
               </div>
               <div class="hidden sm:flex items-center gap-1 mt-1">
@@ -860,6 +860,7 @@
                   type="button"
                   @click="restoreConfigHistory(); showBackupMenu = false"
                 >回滚最近保存的版本</button>
+                <button type="button" class="sm:hidden" @click="logout(); showBackupMenu = false">{{ currentUser.isGuest ? '离开本机' : '退出登录' }}</button>
               </div>
             </div>
 
@@ -876,7 +877,7 @@
             <!-- 用户身份胶囊 / 离线访客胶囊 -->
             <div v-if="currentUser.isGuest" class="flex items-center gap-1.5 px-2 py-1 bg-emerald-950/40 border border-emerald-500/40 rounded-xl text-xs whitespace-nowrap shrink-0">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span class="font-semibold text-emerald-300 text-xs">访客</span>
+              <span class="font-semibold text-emerald-300 text-xs">本机</span>
             </div>
             <button 
               v-else
@@ -912,10 +913,11 @@
             </button>
 
             <!-- 退出登录 / 退出离线工作台 -->
+            <span v-if="!currentUser.isGuest" class="hidden md:inline text-[10px] px-1.5 py-0.5 rounded-full border border-slate-700 text-slate-300">{{ storageMode === 'local' ? '本机' : '云端' }}</span>
             <button 
               @click="logout" 
-              class="text-slate-400 hover:text-rose-400 p-1.5 sm:p-2 rounded-xl hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-              :title="currentUser.isGuest ? '退出离线工作台' : '退出登录'"
+              class="hidden sm:inline-flex text-slate-400 hover:text-rose-400 p-1.5 sm:p-2 rounded-xl hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              :title="currentUser.isGuest ? '离开本机' : '退出登录'"
             >
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
             </button>
@@ -1166,10 +1168,10 @@
                 </div>
                 <div>
                   <div class="flex items-center gap-2">
-                    <span class="text-xs font-bold text-white">纯本地离线单机工作台</span>
+                    <span class="text-xs font-bold text-white">本机</span>
                     <span class="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.2 rounded-full border border-emerald-500/30 font-mono">0 云端存储 · 极致隐私</span>
                   </div>
-                  <p class="text-[11px] text-slate-400 mt-0.5">所有数据仅存本浏览器，已自动隐藏不可用的云端直链；点击下方按钮一键即时生成并下载文件：</p>
+                  <p class="text-[11px] text-slate-400 mt-0.5">保存留在这台浏览器。需要别的格式时再展开，订阅链接不会上传。</p>
                 </div>
               </div>
 
@@ -1184,8 +1186,9 @@
               </div>
             </div>
 
-            <!-- 本地快速下载配置栏 (5个按钮) -->
-            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-800">
+            <details class="pt-2 border-t border-slate-800">
+              <summary class="text-xs text-slate-400 cursor-pointer">其他格式</summary>
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2">
               <button 
                 @click="downloadLocalCompiled('clash')" 
                 :disabled="!!compilingLocalTarget"
@@ -1246,6 +1249,15 @@
                 <div class="text-[10px] text-slate-400">下载 .js 脚本</div>
               </button>
             </div>
+            </details>
+          </div>
+
+          <div v-if="showBackupReminder" class="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-4 flex flex-wrap items-center justify-between gap-3">
+            <p class="text-xs text-amber-100 leading-relaxed">配置只在这台浏览器里。导出一份备份，免得清站点数据时丢掉。</p>
+            <div class="flex items-center gap-2">
+              <button type="button" @click="exportConfigJson" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-semibold">导出配置备份</button>
+              <button type="button" @click="backupReminderDismissed = true" class="px-3 py-1.5 rounded-lg text-xs text-amber-100">稍后</button>
+            </div>
           </div>
 
           <!-- 聚合总流量看板 -->
@@ -1254,8 +1266,10 @@
               <div>
                 <h2 class="text-base font-bold text-white">流量</h2>
                 <p class="text-xs text-slate-400 mt-0.5">各订阅已用量和最早到期。上传 {{ formatBytes(totalTrafficStats.upload) }}，下载 {{ formatBytes(totalTrafficStats.download) }}。</p>
+                <p v-if="isLocalWorkspace" class="text-xs text-emerald-200/80 mt-1">本机概况来自浏览器里保存的记录，没有发给服务器。启用 {{ localRecordSummary.enabled }} 个，记下 {{ localRecordSummary.nodes }} 个节点，失败 {{ localRecordSummary.failed }} 个。浏览器不能替你测端口，也不能替你拉上游。</p>
               </div>
               <button
+                v-if="!isLocalWorkspace"
                 @click="refreshAllSubs"
                 :disabled="refreshingSubs"
                 class="bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-cyan-300 border border-slate-700 text-xs px-3 py-2 rounded-xl font-medium cursor-pointer"
@@ -1297,6 +1311,17 @@
                 ></div>
               </div>
             </div>
+            <div v-if="!isLocalWorkspace" class="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p class="text-xs font-semibold text-white">站外提醒</p>
+                  <p class="text-[11px] text-slate-500 mt-0.5">面板关掉以后，流量和到期发到你自己的 HTTPS 地址。内容只有订阅名和原因，没有订阅链接。</p>
+                </div>
+                <button type="button" @click="sendWebhookTest" class="px-3 py-1.5 rounded-lg border border-cyan-500/40 text-cyan-200 text-xs">发送测试</button>
+              </div>
+              <input v-model="config.alertWebhookUrl" @change="markDirty" type="url" placeholder="https://example.com/hooks/subhub" class="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono" />
+            </div>
+            <p v-else class="text-[11px] text-slate-500">站外提醒要等配置保存在云端。本机模式不会把订阅发给服务器，打开这个页面时仍会看到提醒。</p>
             <div class="flex flex-wrap items-center gap-3 text-xs text-slate-400 pt-1">
               <span>提醒线</span>
               <label>流量超过
@@ -1312,12 +1337,17 @@
 
           <!-- 订阅源列表 -->
           <div class="space-y-4">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>📡 已配置的上游订阅源列表</span>
+                <span>订阅</span>
                 <span class="text-xs text-slate-500 font-normal">({{ (config.subscriptions || []).length }} 个)</span>
               </h3>
+              <div v-if="(config.subscriptions || []).length" class="flex flex-wrap items-center gap-2">
+                <button type="button" @click="bulkSubscriptions(true)" class="px-2.5 py-1 rounded-lg border border-emerald-500/30 text-emerald-200 text-xs">启用所选</button>
+                <button type="button" @click="bulkSubscriptions(false)" class="px-2.5 py-1 rounded-lg border border-slate-700 text-slate-300 text-xs">停用所选</button>
+              </div>
             </div>
+            <p v-if="(config.subscriptions || []).length" class="text-xs text-slate-500">列表越靠前，去重时越会留下这一份。没有勾选时，启用和停用作用于全部。</p>
 
             <!-- 空状态提示 -->
             <div v-if="!config.subscriptions || config.subscriptions.length === 0" class="bg-slate-900 border border-dashed border-slate-800 rounded-3xl p-12 text-center space-y-3">
@@ -1328,25 +1358,23 @@
               <p class="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
                 你可以添加你的自建 VPS 节点、订阅链接或各大机场订阅。系统将自动识别来源类型，聚合全部节点并汇总流量与到期时间！
               </p>
-              <button 
-                @click="openAddSubModal" 
-                class="mt-2 inline-flex items-center gap-1.5 bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-semibold text-xs px-5 py-2.5 rounded-xl shadow-lg shadow-cyan-500/20 cursor-pointer"
-              >
-                <span>➕ 立即添加第一个订阅源</span>
-              </button>
+              <p class="text-xs text-slate-500">用上面的「添加订阅」。</p>
             </div>
 
             <!-- 订阅卡片网格 -->
             <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
               <div 
-                v-for="sub in sortedSubscriptions" 
+                v-for="(sub, subIndex) in sortedSubscriptions" 
                 :key="sub.id"
                 :class="sub.enabled !== false ? 'border-slate-800 bg-slate-900 shadow-xl' : 'border-slate-800/60 bg-slate-950/70 opacity-65 grayscale-[25%] shadow-none'"
                 class="border rounded-2xl p-5 flex flex-col justify-between gap-3.5 transition-all"
               >
                 <div class="sub-card-head">
                   <div class="sub-card-title-row">
-                    <h4 class="sub-card-name" :title="sub.name">{{ sub.name }}</h4>
+                    <label class="flex items-center gap-2 min-w-0">
+                      <input type="checkbox" class="accent-cyan-400" :checked="!!selectedSubIds[sub.id]" @change="toggleSubSelection(sub.id, $event.target.checked)" />
+                      <h4 class="sub-card-name" :title="sub.name">{{ sub.name }}</h4>
+                    </label>
                     <button
                       type="button"
                       @click="sub.enabled = (sub.enabled === false ? true : false); toggleSubEnabled(sub);"
@@ -1370,7 +1398,10 @@
                     <span v-if="subHealthLine(sub).nextText">下次 {{ subHealthLine(sub).nextText }}</span>
                     <span :class="subHealthLine(sub).tone">{{ subHealthLine(sub).stateText }}</span>
                   </div>
-                  <p class="text-xs font-mono text-slate-500 break-all select-all">{{ sub.url }}</p>
+                  <p class="text-xs text-slate-500">
+                    <button type="button" class="text-cyan-300" @click="revealedSubUrls[sub.id] = !revealedSubUrls[sub.id]">{{ revealedSubUrls[sub.id] ? '隐藏链接' : '查看链接' }}</button>
+                    <span v-if="revealedSubUrls[sub.id]" class="mt-1 block font-mono break-all select-all">{{ sub.url }}</span>
+                  </p>
                   <p v-if="sub.status === 'error' && sub.error" class="text-xs text-rose-400 break-words">失败：{{ sub.error }}</p>
                   <div v-if="sub.importNotes && sub.importNotes.length" class="text-xs text-amber-200/90 leading-relaxed">
                     <p>{{ sub.importDropped || sub.importNotes.length }} 条没有导入。</p>
@@ -1450,6 +1481,8 @@
                     <span class="text-xs text-slate-500">{{ sub.autoRefreshInterval === 0 ? '仅手动刷新' : (sub.autoRefreshInterval !== undefined ? (sub.autoRefreshInterval >= 60 ? (sub.autoRefreshInterval/60) + ' 小时刷新' : sub.autoRefreshInterval + ' 分钟刷新') : '1 小时刷新') }}</span>
                   </div>
                   <div class="sub-card-actions">
+                    <button type="button" @click="moveSubscription(sub.id, -1)" :disabled="subIndex === 0" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">上移</button>
+                    <button type="button" @click="moveSubscription(sub.id, 1)" :disabled="subIndex === sortedSubscriptions.length - 1" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">下移</button>
                     <button type="button" @click="toggleInspectNodes(sub)" class="text-xs text-indigo-300 cursor-pointer">{{ activeInspectSubId === sub.id ? '收起节点' : '查看节点' }}</button>
                     <button type="button" @click="testSingleSub(sub)" class="text-xs text-cyan-300 cursor-pointer">测试同步</button>
                     <button type="button" @click="openEditSubModal(sub)" class="text-xs text-slate-300 cursor-pointer">编辑</button>
@@ -1875,7 +1908,7 @@
                     <span>🧹 去除重复节点</span>
                     <span class="text-[10px] bg-violet-500/10 text-violet-400 px-1.5 py-0.2 rounded border border-violet-500/20">可选</span>
                   </div>
-                  <div class="text-xs text-slate-400 mt-1">新配置默认开启：按完整连接参数识别完全重复项，只保留一份节点；重复来源仍保留在各自优选组。协议或线路不同的同名节点只提示、不合并。</div>
+                  <div class="text-xs text-slate-400 mt-1">按完整连接参数只保留一份。列表里更靠前的订阅留下它的那一份。协议或线路不同的同名节点只提示、不合并。</div>
                 </div>
                 <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
                   <input type="checkbox" v-model="config.deduplicateNodes" @change="markDirty" class="sr-only peer">
@@ -1912,15 +1945,17 @@
               <div class="flex items-center justify-between flex-wrap gap-2">
                 <div class="space-y-0.5">
                   <div class="text-xs font-bold text-slate-300 flex items-center gap-2">
-                    <span>⚡ 全量节点连通性测速面板 (Live Health Monitor)</span>
+                    <span>节点测速</span>
                     <span v-if="healthTesting" class="inline-flex items-center gap-1 text-[11px] text-amber-400 font-normal">
                       <svg class="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"></path></svg>
                       正在并发测速中...
                     </span>
                   </div>
-                  <div class="text-[11px] text-slate-500">{{ config.healthProbeLayer === 'http' ? '先看端口。HTTP / SOCKS 再试着打开测速地址。其他协议只报告端口。' : '这一轮只看端口能不能连上。' }} {{ probeEstimateText }}</div>
+                  <div v-if="isLocalWorkspace" class="text-[11px] text-emerald-200/80">浏览器不能测端口。下面是各订阅上次记下的节点数和状态，没有发给服务器。启用 {{ localRecordSummary.enabled }} 个，记下 {{ localRecordSummary.nodes }} 个节点，失败 {{ localRecordSummary.failed }} 个{{ localRecordSummary.updated ? '，最近记录 ' + formatFullTime(localRecordSummary.updated) : '' }}。</div>
+                  <div v-else class="text-[11px] text-slate-500">{{ config.healthProbeLayer === 'http' ? '先看端口。HTTP / SOCKS 再试着打开测速地址。其他协议只报告端口。' : '这一轮只看端口能不能连上。' }} {{ probeEstimateText }}</div>
                 </div>
                 <button 
+                  v-if="!isLocalWorkspace"
                   type="button" 
                   @click="runNodeHealthCheck" 
                   :disabled="healthTesting"
@@ -2321,12 +2356,13 @@
                   </div>
                 </div>
 
-                <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3 max-h-80 overflow-y-auto custom-scrollbar font-mono text-[11px] text-slate-300 leading-relaxed whitespace-pre select-all">
-                  {{ convertResult ? convertResult.content : '请在左侧输入源链接并点击「立即生成转换订阅」查看配置源码...' }}
+                <p v-if="!convertResult" class="text-xs text-slate-500">生成之后，结果和导入说明会出现在这里。</p>
+                <div v-if="convertResult" class="bg-slate-950 border border-slate-800 rounded-2xl p-3 max-h-80 overflow-y-auto custom-scrollbar font-mono text-[11px] text-slate-300 leading-relaxed whitespace-pre select-all">
+                  {{ convertResult.content }}
                 </div>
 
                 <!-- 离线脱网导入指南小贴士 -->
-                <div class="bg-slate-950/80 border border-slate-800/90 rounded-2xl p-3 text-xs text-slate-400 space-y-1.5">
+                <div v-if="convertResult" class="bg-slate-950/80 border border-slate-800/90 rounded-2xl p-3 text-xs text-slate-400 space-y-1.5">
                   <div class="flex items-center gap-1.5 text-cyan-300 font-semibold text-[11px]">
                     <span>💡</span>
                     <span>离线 / 永久脱网使用指南：</span>
@@ -2335,7 +2371,7 @@
                     点击右上角 <strong class="text-white">「下载离线配置文件」</strong> 可将包含全部节点与分流规则的完整配置（<span class="font-mono text-cyan-400">.yaml / .json / .conf / .txt</span>）保存到本地。
                   </p>
                   <p class="text-[11px] text-slate-500 leading-relaxed">
-                    👉 直接在各客户端（Clash / Sing-Box / Surge / QuanX）中选择 <strong class="text-slate-300">「从本地文件导入 (Import from File)」</strong>，即可脱网永久使用，完全不依赖任何在线订阅服务或后端服务状态。
+                    在客户端里选择从本地文件导入，就可以离线使用。
                   </p>
                 </div>
               </div>
@@ -3204,6 +3240,7 @@
                 </div>
               </div>
               <p v-if="config.shareToken" class="text-xs text-cyan-200 font-mono break-all select-all">{{ shareSubUrl }}</p>
+              <img v-if="shareQr" :src="shareQr" alt="只读分享链接二维码" class="w-40 h-40 bg-white rounded-xl p-2" />
               <p v-if="config.shareTokenExpiresAt" class="text-[11px] text-slate-500">到期 {{ formatFullTime(config.shareTokenExpiresAt) }}</p>
             </div>
           </div>
@@ -3214,12 +3251,12 @@
               <div class="space-y-1">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="text-sm font-bold text-white flex items-center gap-1.5">
-                    <span>🛡️ 纯浏览器本地离线单机模式</span>
+                    <span>本机</span>
                   </span>
                   <span class="text-[10px] bg-emerald-500/10 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/20 font-mono">0 云端存储 · 极致隐私</span>
                 </div>
                 <p class="text-xs text-slate-400 leading-relaxed">
-                  所有订阅与分流规则仅存储在当前浏览器 LocalStorage 中。<strong>服务端无数据留存，已自动隐藏不可用的云端直链</strong>。请在下方一键下载配置文件后直接离线导入客户端使用。
+                  保存留在这台浏览器。下载会生成一个配置文件，不会把订阅上传到服务器。
                 </p>
               </div>
 
@@ -4304,7 +4341,7 @@
                 <div class="flex items-center justify-between">
                   <div class="flex items-center gap-2">
                     <span class="text-xl">☁️</span>
-                    <span class="font-bold text-sm text-white">云端托管同步模式</span>
+                    <span class="font-bold text-sm text-white">云端</span>
                   </div>
                   <span v-if="storageMode === 'cloud' && !currentUser.isGuest" class="text-[10px] bg-cyan-500 text-slate-950 font-bold px-2 py-0.5 rounded-full">
                     当前使用中
@@ -4329,7 +4366,7 @@
                 <div class="flex items-center justify-between">
                   <div class="flex items-center gap-2">
                     <span class="text-xl">🛡️</span>
-                    <span class="font-bold text-sm text-white">纯浏览器本地离线模式</span>
+                    <span class="font-bold text-sm text-white">本机</span>
                   </div>
                   <span v-if="storageMode === 'local' || currentUser.isGuest" class="text-[10px] bg-emerald-500 text-slate-950 font-bold px-2 py-0.5 rounded-full">
                     当前使用中
@@ -4337,7 +4374,7 @@
                 </div>
 
                 <p class="text-xs text-slate-300 leading-relaxed">
-                  所有机场订阅与规则 <strong>100% 保存在当前浏览器 LocalStorage 中</strong>。云端服务器 <strong>0 存储、0 记录、物理级绝对隐私</strong>；支持在浏览器一键生成并下载客户端配置文件。
+                  保存留在这台浏览器。下载会生成一个配置文件，订阅链接不会上传到服务器。
                 </p>
 
                 <div class="text-[11px] text-emerald-400 font-mono flex items-center gap-1">
@@ -6833,6 +6870,17 @@ function main(config, profileName) {
       </div>
     </div>
 
+    <div v-if="confirmDialog" class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-[60]">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl p-5 max-w-md w-full space-y-3 shadow-2xl">
+        <h3 class="text-sm font-bold text-white">{{ confirmDialog.title }}</h3>
+        <p class="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">{{ confirmDialog.body }}</p>
+        <div class="flex justify-end gap-2">
+          <button type="button" @click="settleConfirm(false)" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs">取消</button>
+          <button type="button" @click="settleConfirm(true)" class="px-3 py-1.5 rounded-lg bg-rose-500 text-white text-xs font-semibold">{{ confirmDialog.confirmLabel || '确认' }}</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 弹窗通知组件 -->
     <div 
       v-if="toast.show" 
@@ -7375,8 +7423,8 @@ function main(config, profileName) {
 
         // 系统版本管理与多版本发布中心状态
         const versionInfo = ref({
-          currentVersion: '2.6.1',
-          latestVersion: '2.6.1',
+          currentVersion: '',
+          latestVersion: '',
           hasUpdate: false,
           releaseNotes: '',
           publishedAt: '',
@@ -7580,6 +7628,7 @@ function main(config, profileName) {
           enableDeadNodeFilter: false,
           enableLatencySort: false,
           deduplicateNodes: true,
+          alertWebhookUrl: '',
           quotaAlertPercent: 80,
           expireAlertDays: 7,
           healthProbeLayer: 'tcp',
@@ -7703,14 +7752,67 @@ function main(config, profileName) {
         };
 
         // 订阅源列表排序：启用的订阅排在前面，停用的排在末尾
-        const sortedSubscriptions = computed(() => {
-          if (!config.value || !config.value.subscriptions) return [];
-          return [...config.value.subscriptions].sort((a, b) => {
-            const aEnabled = a.enabled !== false ? 1 : 0;
-            const bEnabled = b.enabled !== false ? 1 : 0;
-            return bEnabled - aEnabled;
-          });
+        const sortedSubscriptions = computed(() => config.value?.subscriptions || []);
+        const selectedSubIds = ref({});
+        const revealedSubUrls = ref({});
+        const shareQr = ref('');
+        const confirmDialog = ref(null);
+        let confirmResolver = null;
+        const backupExported = ref(localStorage.getItem('subhub_backup_exported') === '1');
+        const backupReminderDismissed = ref(false);
+        const isLocalWorkspace = computed(() => currentUser.value.isGuest || storageMode.value === 'local');
+        const showBackupReminder = computed(() => isLocalWorkspace.value && (config.value.subscriptions || []).length > 0 && !backupExported.value && !backupReminderDismissed.value);
+        const localRecordSummary = computed(() => {
+          const enabled = (config.value.subscriptions || []).filter(sub => sub && sub.enabled !== false);
+          const updated = enabled.map(sub => sub.updatedAt).filter(Boolean).sort().at(-1) || '';
+          return {
+            enabled: enabled.length,
+            nodes: enabled.reduce((sum, sub) => sum + (Number(sub.nodesCount) || 0), 0),
+            failed: enabled.filter(sub => sub.status === 'error').length,
+            updated
+          };
         });
+        const askConfirm = (opts) => new Promise((resolve) => {
+          confirmResolver = resolve;
+          confirmDialog.value = opts;
+        });
+        const settleConfirm = (accepted) => {
+          const resolve = confirmResolver;
+          confirmResolver = null;
+          confirmDialog.value = null;
+          if (resolve) resolve(!!accepted);
+        };
+        const toggleSubSelection = (id, checked) => {
+          selectedSubIds.value = { ...selectedSubIds.value, [id]: !!checked };
+        };
+        const moveSubscription = (id, delta) => {
+          const list = config.value.subscriptions || [];
+          const index = list.findIndex(sub => sub.id === id);
+          const next = index + delta;
+          if (index < 0 || next < 0 || next >= list.length) return;
+          const [item] = list.splice(index, 1);
+          list.splice(next, 0, item);
+          markDirty();
+        };
+        const bulkSubscriptions = async (enabled) => {
+          const list = config.value.subscriptions || [];
+          const picked = list.filter(sub => selectedSubIds.value[sub.id]);
+          const targets = picked.length ? picked : list;
+          if (!targets.length) return;
+          if (!enabled) {
+            const ok = await askConfirm({
+              title: '停用订阅',
+              body: picked.length
+                ? `停用选中的 ${targets.length} 个订阅。它们独有的节点也会从生成结果里消失。`
+                : `没有勾选，将停用全部 ${targets.length} 个订阅。生成结果里不会再有这些节点。`,
+              confirmLabel: '停用'
+            });
+            if (!ok) return;
+          }
+          targets.forEach(sub => { sub.enabled = enabled; });
+          markDirty();
+          await saveConfig(true);
+        };
 
         const addRenameRule = () => {
           if (!config.value.customRenameRules) config.value.customRenameRules = [];
@@ -8470,10 +8572,16 @@ function main(config, profileName) {
         };
 
         const deleteSub = async (id) => {
-          if (!confirm('确定删除此订阅源吗？')) return;
+          const sub = (config.value.subscriptions || []).find(item => item.id === id);
+          const ok = await askConfirm({
+            title: '删除订阅',
+            body: `删除「${sub?.name || '这个订阅'}」后，它的节点不会再出现在生成结果里。这一步会立刻保存。`,
+            confirmLabel: '删除'
+          });
+          if (!ok) return;
           config.value.subscriptions = config.value.subscriptions.filter(s => s.id !== id);
-          const ok = await saveConfig(true);
-          if (ok) {
+          const saved = await saveConfig(true);
+          if (saved) {
             showToast('✅ 订阅源已删除并同步保存！');
           }
         };
@@ -8486,6 +8594,10 @@ function main(config, profileName) {
         };
 
         const refreshAllSubs = async () => {
+          if (isLocalWorkspace.value) {
+            showToast('本机模式不会把订阅链接发给服务器。流量和到期用的是浏览器里已经保存的记录。', 'warning');
+            return;
+          }
           refreshingSubs.value = true;
           try {
             const res = await fetch('/api/subscriptions/refresh', {
@@ -9214,7 +9326,12 @@ function main(config, profileName) {
 
         // 一键彻底抹除云端历史数据 (切换至纯本地离线时使用)
         const purgeCloudData = async () => {
-          if (!confirm('⚠️ 确认彻底抹除服务器上的云端配置数据？\n\n此操作将物理删除云端持久化加密文件。若您已保存在本地浏览器中，本地数据不会受影响。')) return;
+          const ok = await askConfirm({
+            title: '抹掉云端配置',
+            body: '这会从服务器上删除这份加密配置。浏览器里的本机副本还在。已经发出的订阅直链也会失效。',
+            confirmLabel: '抹掉云端配置'
+          });
+          if (!ok) return;
           purgingCloud.value = true;
           try {
             const res = await fetch('/api/config/purge', {
@@ -9304,6 +9421,8 @@ function main(config, profileName) {
             }
             config.value.shareToken = data.token || '';
             config.value.shareTokenExpiresAt = data.expiresAt || null;
+            shareQr.value = '';
+            if (!revoke && config.value.shareToken) await loadShareQr();
             showToast(revoke ? '只读链接已吊销' : '只读分享链接已生成');
           } catch (err) {
             showToast('分享链接没有生成', 'error');
@@ -9445,7 +9564,67 @@ function main(config, profileName) {
           dlAnchorElem.setAttribute("href", dataStr);
           dlAnchorElem.setAttribute("download", `subhub-config-${currentUser.value.username}-${new Date().toISOString().slice(0,10)}.json`);
           dlAnchorElem.click();
+          localStorage.setItem('subhub_backup_exported', '1');
+          backupExported.value = true;
           showToast('个人配置备份已导出！');
+        };
+        const loadShareQr = async () => {
+          if (!config.value.shareToken || !token.value || isLocalWorkspace.value) {
+            shareQr.value = '';
+            return;
+          }
+          try {
+            const res = await fetch('/api/config/share-qr', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token.value}`
+              },
+              body: JSON.stringify({ origin: window.location.origin })
+            });
+            if (!res.ok) {
+              shareQr.value = '';
+              return;
+            }
+            const svg = await res.text();
+            shareQr.value = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+          } catch {
+            shareQr.value = '';
+          }
+        };
+        const sendWebhookTest = async () => {
+          if (isLocalWorkspace.value) {
+            showToast('站外提醒只在云端模式下发送', 'warning');
+            return;
+          }
+          try {
+            const res = await fetch('/api/config/alert-webhook', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token.value}`
+              },
+              body: JSON.stringify({ url: config.value.alertWebhookUrl || '' })
+            });
+            const data = await res.json().catch(() => ({}));
+            showToast(res.ok ? '测试提醒已发出' : (data.error || '测试提醒没有发出'), res.ok ? 'success' : 'error');
+          } catch {
+            showToast('测试提醒没有发出', 'error');
+          }
+        };
+        const loadPublicVersion = async () => {
+          try {
+            const res = await fetch('/api/health');
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.version) {
+              versionInfo.value = {
+                ...versionInfo.value,
+                currentVersion: data.version,
+                latestVersion: versionInfo.value.latestVersion || data.version
+              };
+            }
+          } catch {}
         };
 
         // 导入个人配置 JSON
@@ -10614,6 +10793,7 @@ function main(config, profileName) {
         });
 
         onMounted(async () => {
+          loadPublicVersion();
           loadSystemSettings();
           // 1. 若本地为免登录访客模式，优先加载本地离线配置
           if (savedIsGuest) {
@@ -10634,6 +10814,7 @@ function main(config, profileName) {
               fetchServerBackups();
             }
             fetchVersionInfo(true, false); // 仅加载本地版本元信息，不自动发起远端检查
+            loadShareQr();
           }
 
           // 2. 后台静默校验 Session 有效性
@@ -10768,7 +10949,20 @@ function main(config, profileName) {
           regenerateToken,
           shareHours,
           shareSubUrl,
+          shareQr,
           issueShareToken,
+          isLocalWorkspace,
+          localRecordSummary,
+          showBackupReminder,
+          backupReminderDismissed,
+          confirmDialog,
+          settleConfirm,
+          selectedSubIds,
+          revealedSubUrls,
+          toggleSubSelection,
+          moveSubscription,
+          bulkSubscriptions,
+          sendWebhookTest,
           saveTokenExpiry,
           clearTokenExpiry,
           changePassword,

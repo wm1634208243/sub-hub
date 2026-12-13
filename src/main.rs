@@ -23,8 +23,8 @@ use api::config_handlers::{
     preview_rename_handler, purge_config_handler, refresh_subscriptions_handler,
     regenerate_token_handler, restore_config_history_handler, rules_preview_handler,
     run_subscription_auto_refresh_scheduler, save_config_handler, serve_rules_js_handler,
-    set_token_expiry_handler, subscription_refresh_status_handler, test_subscription_handler,
-    validate_config_handler,
+    set_token_expiry_handler, share_qr_handler, subscription_refresh_status_handler,
+    test_alert_webhook_handler, test_subscription_handler, validate_config_handler,
 };
 use api::convert_handlers::{universal_convert_handler, universal_convert_preview_handler};
 use api::sub_handlers::unified_sub_handler;
@@ -230,6 +230,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/config/purge", delete(purge_config_handler))
         .route("/api/regenerate-token", post(regenerate_token_handler))
         .route("/api/config/share-token", post(issue_share_token_handler))
+        .route("/api/config/share-qr", post(share_qr_handler))
+        .route(
+            "/api/config/alert-webhook",
+            post(test_alert_webhook_handler),
+        )
         .route("/api/set-token-expiry", post(set_token_expiry_handler))
         // Subscription Management APIs
         .route("/api/subscriptions/:id/nodes", get(inspect_nodes_handler))
