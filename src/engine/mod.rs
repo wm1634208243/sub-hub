@@ -1,4 +1,5 @@
 pub mod aggregator;
+pub mod alerts;
 pub mod compiler;
 pub mod crypto;
 pub mod fetcher;

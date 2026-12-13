@@ -1,4 +1,4 @@
-use crate::engine::protocol_parser::parse_node_link;
+use crate::engine::protocol_parser::classify_node_link;
 use crate::engine::renamer::is_announcement_node;
 use crate::models::ProxyNode;
 use base64::Engine;
@@ -19,6 +19,8 @@ pub struct FetchResult {
     pub source_type: String,
     pub updated_at: String,
     pub refresh_error: Option<String>,
+    pub import_dropped: usize,
+    pub import_notes: Vec<String>,
 }
 
 impl FetchResult {
@@ -138,6 +140,36 @@ async fn fetch_with_safe_redirects(initial_url: &str) -> Result<reqwest::Respons
     Err("上游订阅重定向失败".into())
 }
 
+/// POST a small JSON body to a public HTTPS endpoint. Redirects are refused so the body cannot hop.
+pub async fn post_public_json(url: &str, body: &serde_json::Value) -> Result<u16, String> {
+    let current = url::Url::parse(url).map_err(|_| "提醒地址 URL 格式无效".to_string())?;
+    if current.scheme() != "https" {
+        return Err("站外提醒只接受 HTTPS 地址".into());
+    }
+    crate::security::validate_subscription_url(current.as_str()).map_err(str::to_string)?;
+    let addresses = resolve_public_addresses(&current).await?;
+    let host = current
+        .host_str()
+        .ok_or_else(|| "提醒地址缺少主机名".to_string())?;
+    let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, &addresses)
+        .timeout(Duration::from_secs(8))
+        .user_agent("SubHub")
+        .build()
+        .map_err(|err| format!("创建提醒客户端失败: {err}"))?;
+    let response = client
+        .post(current)
+        .json(body)
+        .send()
+        .await
+        .map_err(|err| format!("站外提醒没有送到: {err}"))?;
+    if response.status().is_redirection() {
+        return Err("站外提醒地址不能再跳转".into());
+    }
+    Ok(response.status().as_u16())
+}
+
 impl SubscriptionFetcher {
     pub fn new() -> Self {
         Self {
@@ -244,12 +276,15 @@ impl SubscriptionFetcher {
 
         // Direct single/multiple node links (vless://, vmess://, trojan://, ss://, hy2://, tuic://, Base64)
         if !url.starts_with("http://") && !url.starts_with("https://") {
-            let nodes = parse_subscription_content(url, prefix);
-            if nodes.is_empty() {
-                return Err(
-                    "无法从输入的链接中解析出有效的代理节点，请检查节点链接格式是否正确".into(),
-                );
+            let parsed = parse_subscription_content(url, prefix);
+            if parsed.nodes.is_empty() {
+                return Err(parsed.notes.first().cloned().unwrap_or_else(|| {
+                    "无法从输入的链接中解析出有效的代理节点，请检查节点链接格式是否正确".into()
+                }));
             }
+            let nodes = parsed.nodes;
+            let import_dropped = parsed.dropped;
+            let import_notes = parsed.notes;
             let source_type = if nodes.len() == 1 {
                 format!("自建单节点 ({})", nodes[0].node_type.to_uppercase())
             } else {
@@ -263,6 +298,8 @@ impl SubscriptionFetcher {
                 source_type,
                 updated_at: chrono::Utc::now().to_rfc3339(),
                 refresh_error: None,
+                import_dropped,
+                import_notes,
             });
         }
 
@@ -327,7 +364,10 @@ impl SubscriptionFetcher {
 
         let body_text = String::from_utf8_lossy(&bytes).to_string();
         // Cache canonical names; the same URL can be configured with several prefixes.
-        let nodes = parse_subscription_content(&body_text, "");
+        let parsed = parse_subscription_content(&body_text, "");
+        let nodes = parsed.nodes;
+        let import_dropped = parsed.dropped;
+        let import_notes = parsed.notes;
         if nodes.is_empty() {
             return self
                 .stale_or_error(
@@ -347,6 +387,8 @@ impl SubscriptionFetcher {
             source_type,
             updated_at: chrono::Utc::now().to_rfc3339(),
             refresh_error: None,
+            import_dropped,
+            import_notes,
         };
 
         {
@@ -424,10 +466,39 @@ pub fn parse_user_info(header: &str) -> Option<serde_json::Value> {
     }))
 }
 
-pub fn parse_subscription_content(content: &str, prefix: &str) -> Vec<ProxyNode> {
+pub struct SubscriptionParse {
+    pub nodes: Vec<ProxyNode>,
+    pub dropped: usize,
+    pub notes: Vec<String>,
+}
+
+fn finish_parse(
+    mut nodes: Vec<ProxyNode>,
+    dropped: usize,
+    mut notes: Vec<String>,
+) -> SubscriptionParse {
+    for node in &mut nodes {
+        node.extra.remove("name");
+    }
+    notes.truncate(8);
+    SubscriptionParse {
+        nodes,
+        dropped,
+        notes,
+    }
+}
+
+fn remember_drop(notes: &mut Vec<String>, dropped: &mut usize, reason: String) {
+    *dropped += 1;
+    if notes.len() < 8 {
+        notes.push(reason);
+    }
+}
+
+pub fn parse_subscription_content(content: &str, prefix: &str) -> SubscriptionParse {
     let trimmed = content.trim();
     if trimmed.is_empty() {
-        return vec![];
+        return finish_parse(Vec::new(), 0, Vec::new());
     }
 
     // 1. Try parse as Clash YAML
@@ -438,21 +509,32 @@ pub fn parse_subscription_content(content: &str, prefix: &str) -> Vec<ProxyNode>
         if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(trimmed) {
             if let Some(proxies_arr) = val.get("proxies").and_then(|p| p.as_sequence()) {
                 let mut nodes = Vec::new();
+                let mut notes = Vec::new();
+                let mut dropped = 0usize;
                 for item in proxies_arr {
                     if let Ok(mut node) = serde_yaml::from_value::<ProxyNode>(item.clone()) {
-                        if !is_announcement_node(&node.name, &node.server, node.port) {
-                            if !prefix.is_empty() {
-                                node.name = format!("[{}] {}", prefix, node.name);
-                            }
-                            nodes.push(node);
+                        if is_announcement_node(&node.name, &node.server, node.port) {
+                            remember_drop(
+                                &mut notes,
+                                &mut dropped,
+                                format!("「{}」像是公告或占位节点，已跳过。", node.name),
+                            );
+                            continue;
                         }
+                        if !prefix.is_empty() {
+                            node.name = format!("[{}] {}", prefix, node.name);
+                        }
+                        nodes.push(node);
+                    } else {
+                        remember_drop(
+                            &mut notes,
+                            &mut dropped,
+                            "有一条 YAML 节点字段读不出来，已跳过。".into(),
+                        );
                     }
                 }
-                for n in &mut nodes {
-                    n.extra.remove("name");
-                }
-                if !nodes.is_empty() {
-                    return nodes;
+                if !nodes.is_empty() || dropped > 0 {
+                    return finish_parse(nodes, dropped, notes);
                 }
             }
         }
@@ -463,7 +545,7 @@ pub fn parse_subscription_content(content: &str, prefix: &str) -> Vec<ProxyNode>
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
             let sb_nodes = crate::engine::protocol_parser::parse_singbox_outbounds(&val, prefix);
             if !sb_nodes.is_empty() {
-                return sb_nodes;
+                return finish_parse(sb_nodes, 0, Vec::new());
             }
         }
     }
@@ -480,22 +562,31 @@ pub fn parse_subscription_content(content: &str, prefix: &str) -> Vec<ProxyNode>
     }
 
     let mut nodes = Vec::new();
+    let mut notes = Vec::new();
+    let mut dropped = 0usize;
     for line in target_text.lines() {
-        let l = line.trim();
-        if !l.is_empty() {
-            if let Some(node) = parse_node_link(l, prefix) {
-                if !is_announcement_node(&node.name, &node.server, node.port) {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        match classify_node_link(line, prefix) {
+            Ok(node) => {
+                if is_announcement_node(&node.name, &node.server, node.port) {
+                    remember_drop(
+                        &mut notes,
+                        &mut dropped,
+                        format!("「{}」像是公告或占位节点，已跳过。", node.name),
+                    );
+                } else {
                     nodes.push(node);
                 }
             }
+            Err(Some(reason)) => remember_drop(&mut notes, &mut dropped, reason),
+            Err(None) => {}
         }
     }
 
-    for n in &mut nodes {
-        n.extra.remove("name");
-    }
-
-    nodes
+    finish_parse(nodes, dropped, notes)
 }
 
 pub fn detect_source_type(sub_url: &str, body_text: &str, nodes: &[ProxyNode]) -> String {
@@ -617,6 +708,8 @@ mod tests {
             source_type: "test".into(),
             updated_at: "2026-12-04T00:00:00Z".into(),
             refresh_error: None,
+            import_dropped: 0,
+            import_notes: Vec::new(),
         };
         fetcher.cache.write().await.insert(
             cached.url.clone(),
@@ -661,6 +754,8 @@ mod tests {
                         source_type: "test".into(),
                         updated_at: String::new(),
                         refresh_error: None,
+                        import_dropped: 0,
+                        import_notes: Vec::new(),
                     },
                     cached_at: Instant::now(),
                 },

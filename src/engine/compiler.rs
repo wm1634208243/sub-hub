@@ -201,10 +201,10 @@ function main(config, profileName) {{
         config["proxy-groups"].push({{
           name: autoName,
           type: "url-test",
-          url: "http://cp.cloudflare.com/generate_204",
-          interval: 300,
-          tolerance: 50,
-          lazy: true,
+          url: {url_test_url_js},
+          interval: {url_test_interval},
+          tolerance: {url_test_tolerance},
+          lazy: {url_test_lazy},
           proxies: filtered
         }});
         existingGroupNames.add(autoName);
@@ -289,6 +289,15 @@ function main(config, profileName) {{
         sniffer_str = sniffer_str,
         geox_str = render_geox(&compiled.geox_url),
         providers_str = render_providers(&compiled.providers),
+        url_test_url_js = serde_json::to_string(&data.url_test_profile().url)
+            .unwrap_or_else(|_| "\"http://cp.cloudflare.com/generate_204\"".into()),
+        url_test_interval = data.url_test_profile().interval,
+        url_test_tolerance = data.url_test_profile().tolerance,
+        url_test_lazy = if data.url_test_profile().lazy {
+            "true"
+        } else {
+            "false"
+        },
     )
 }
 

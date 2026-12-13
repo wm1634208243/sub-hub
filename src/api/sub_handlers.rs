@@ -2,8 +2,9 @@ use crate::api::auth_handlers::AppState;
 use crate::api::config_handlers::{load_user_config, record_access_log};
 use crate::engine::aggregator::aggregate_clash_yaml_with_cache;
 use crate::engine::format_converter::{
-    convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json,
-    convert_to_surge_conf, convert_to_surge_list, describe_client_target, resolve_client_target,
+    convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json_with,
+    convert_to_surge_conf_with, convert_to_surge_list, describe_client_target,
+    resolve_client_target,
 };
 use axum::{
     extract::{ConnectInfo, Query, State},
@@ -89,7 +90,7 @@ pub async fn unified_sub_handler(
 
     for u in &users {
         let cfg = load_user_config(&state.config_dir, &u.username, &u.password_hash).await;
-        if cfg.subscription_token == token {
+        if cfg.subscription_token == token || cfg.share_link_matches(&token) {
             matched_user = Some(u.clone());
             matched_cfg = Some(cfg);
             break;
@@ -121,7 +122,7 @@ pub async fn unified_sub_handler(
                             "subhub_master_secret_fallback_v1",
                         )
                         .await;
-                        if cfg.subscription_token == token {
+                        if cfg.subscription_token == token || cfg.share_link_matches(&token) {
                             matched_cfg = Some(cfg);
                             break;
                         }
@@ -192,6 +193,25 @@ pub async fn unified_sub_handler(
         }
     }
 
+    let via_share = cfg.share_link_matches(&token);
+    if via_share && !cfg.share_link_active_at(chrono::Utc::now()) {
+        record_access_log(
+            &state.config_dir,
+            username,
+            &ip,
+            ua,
+            "🌐 订阅请求",
+            403,
+            "只读分享链接已到期",
+        )
+        .await;
+        return (
+            StatusCode::FORBIDDEN,
+            "只读分享链接已到期，请让对方重新生成",
+        )
+            .into_response();
+    }
+
     // Token Expiration Enforcement
     if let Some(exp_str) = &cfg.token_expires_at {
         let is_expired = if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp_str) {
@@ -217,11 +237,12 @@ pub async fn unified_sub_handler(
                 "Token 已过期失效被拦截",
             )
             .await;
-            return (
-                StatusCode::FORBIDDEN,
-                "该订阅 Token 已到期失效，请联系管理员续费或更新",
-            )
-                .into_response();
+            let message = if via_share {
+                "分享链接对应的订阅已到期"
+            } else {
+                "该订阅 Token 已到期失效，请联系管理员续费或更新"
+            };
+            return (StatusCode::FORBIDDEN, message).into_response();
         }
     }
 
@@ -249,7 +270,8 @@ pub async fn unified_sub_handler(
         Ok(agg) => {
             let mut res = match target {
                 "singbox" => {
-                    let json_str = convert_to_singbox_json(&agg.proxies);
+                    let json_str =
+                        convert_to_singbox_json_with(&agg.proxies, &cfg.url_test_profile());
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
@@ -267,7 +289,7 @@ pub async fn unified_sub_handler(
                         .unwrap()
                 }
                 "surge" => {
-                    let conf_str = convert_to_surge_conf(&agg.proxies);
+                    let conf_str = convert_to_surge_conf_with(&agg.proxies, &cfg.url_test_profile());
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")

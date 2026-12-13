@@ -8,7 +8,7 @@ use axum::extract::ConnectInfo;
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
-    response::{Json, Response},
+    response::{IntoResponse, Json, Response},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -163,6 +163,17 @@ pub async fn save_config_handler(
     let previous = load_user_config(&state.config_dir, &uname, &secret).await;
     payload.subscription_token = previous.subscription_token.clone();
     payload.token_expires_at = previous.token_expires_at.clone();
+    payload.share_token = previous.share_token.clone();
+    payload.share_token_expires_at = previous.share_token_expires_at.clone();
+    payload.alert_webhook_url = crate::engine::alerts::normalize_webhook_url(
+        &payload.alert_webhook_url,
+    )
+    .map_err(|error| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "error": error })),
+        )
+    })?;
     let _ = validate_generated_config(
         &payload,
         &state.fetcher,
@@ -457,6 +468,36 @@ async fn validate_generated_config(
     Ok((yaml, aggregated.duplicate_audit))
 }
 
+/// Split generated proxy groups into the groups a client lists and the
+/// per-country auto groups. Hidden url-test groups stay out of the policy list.
+fn summarize_proxy_groups(yaml: &serde_yaml::Value) -> (Vec<String>, Vec<String>) {
+    let mut policy_groups = Vec::new();
+    let mut region_groups = Vec::new();
+    let Some(groups) = yaml
+        .get("proxy-groups")
+        .and_then(|value| value.as_sequence())
+    else {
+        return (policy_groups, region_groups);
+    };
+    for group in groups {
+        let Some(name) = group.get("name").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        let hidden = group
+            .get("hidden")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let is_region = name.contains("· 自动切换") && !name.starts_with('⚡');
+        if is_region {
+            region_groups.push(name.to_string());
+        }
+        if !hidden && !is_region {
+            policy_groups.push(name.to_string());
+        }
+    }
+    (policy_groups, region_groups)
+}
+
 pub async fn validate_config_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -468,6 +509,8 @@ pub async fn validate_config_handler(
     // Preserve server-managed token fields; validation must not become a token update path.
     candidate.subscription_token = saved_cfg.subscription_token;
     candidate.token_expires_at = saved_cfg.token_expires_at;
+    candidate.share_token = saved_cfg.share_token;
+    candidate.share_token_expires_at = saved_cfg.share_token_expires_at;
 
     let (yaml, duplicate_audit) = validate_generated_config(
         &candidate,
@@ -506,6 +549,7 @@ pub async fn validate_config_handler(
         .get("rules")
         .and_then(serde_yaml::Value::as_sequence)
         .map_or(0, Vec::len);
+    let (policy_groups, region_groups) = summarize_proxy_groups(&yaml);
     let enabled_subscriptions = candidate
         .subscriptions
         .iter()
@@ -535,6 +579,8 @@ pub async fn validate_config_handler(
             "nodes": proxy_total,
             "proxyEntries": proxy_count,
             "proxyGroups": group_count,
+            "proxyGroupNames": policy_groups,
+            "regionGroups": region_groups,
             "rules": rule_count
         },
         "warnings": warnings,
@@ -636,6 +682,152 @@ pub async fn regenerate_token_handler(
     Ok(Json(
         serde_json::json!({ "success": true, "token": new_token }),
     ))
+}
+
+#[derive(Deserialize)]
+pub struct ShareTokenPayload {
+    #[serde(default)]
+    pub revoke: bool,
+    #[serde(default = "default_share_hours")]
+    pub hours: u32,
+}
+
+fn default_share_hours() -> u32 {
+    24
+}
+
+pub async fn issue_share_token_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<ShareTokenPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let mut cfg = load_user_config(&state.config_dir, &uname, &secret).await;
+    if payload.revoke {
+        cfg.share_token = None;
+        cfg.share_token_expires_at = None;
+    } else {
+        use rand::Rng;
+        let hours = payload.hours.clamp(1, 24 * 30);
+        let hex_suffix: String = (0..8)
+            .map(|_| format!("{:02x}", rand::thread_rng().gen::<u8>()))
+            .collect();
+        let expires = chrono::Utc::now() + chrono::Duration::hours(hours as i64);
+        cfg.share_token = Some(format!("share_{hex_suffix}"));
+        cfg.share_token_expires_at = Some(expires.to_rfc3339());
+    }
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "token": cfg.share_token,
+        "expiresAt": cfg.share_token_expires_at
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ShareQrPayload {
+    pub origin: String,
+}
+
+fn panel_origin(raw: &str) -> Result<String, &'static str> {
+    let parsed = url::Url::parse(raw.trim()).map_err(|_| "面板地址无效")?;
+    match parsed.origin() {
+        url::Origin::Tuple(scheme, host, port) if scheme == "https" || scheme == "http" => {
+            let host = host.to_string();
+            if crate::security::is_ssrf_forbidden_host(&host) {
+                return Err("二维码不能使用本机或内网地址");
+            }
+            let default_port =
+                (scheme == "https" && port == 443) || (scheme == "http" && port == 80);
+            if default_port {
+                Ok(format!("{scheme}://{host}"))
+            } else {
+                Ok(format!("{scheme}://{host}:{port}"))
+            }
+        }
+        _ => Err("二维码需要 http 或 https 面板地址"),
+    }
+}
+
+pub async fn share_qr_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<ShareQrPayload>,
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
+    use qrcode::render::svg;
+    use qrcode::QrCode;
+
+    let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let cfg = load_user_config(&state.config_dir, &uname, &secret).await;
+    let token = cfg
+        .share_token
+        .as_deref()
+        .filter(|token| !token.is_empty())
+        .ok_or((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "还没有只读分享链接" })),
+        ))?;
+    if !cfg.share_link_matches(token) || !cfg.share_link_active_at(chrono::Utc::now()) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "只读分享链接已到期" })),
+        ));
+    }
+    let origin = panel_origin(&payload.origin).map_err(|error| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": error })),
+        )
+    })?;
+    let link = format!("{origin}/api/sub?token={token}");
+    let code = QrCode::new(link.as_bytes()).map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "分享链接无法生成二维码" })),
+        )
+    })?;
+    let svg = code.render::<svg::Color>().min_dimensions(220, 220).build();
+    Ok((
+        [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
+        svg,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct WebhookTestPayload {
+    #[serde(default)]
+    pub url: String,
+}
+
+pub async fn test_alert_webhook_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<WebhookTestPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let cfg = load_user_config(&state.config_dir, &uname, &secret).await;
+    let url = if payload.url.trim().is_empty() {
+        cfg.alert_webhook_url.clone()
+    } else {
+        payload.url
+    };
+    crate::engine::alerts::send_test_webhook(&url)
+        .await
+        .map_err(|error| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": error })),
+            )
+        })?;
+    Ok(Json(serde_json::json!({ "success": true })))
 }
 
 #[derive(Deserialize)]
@@ -777,6 +969,54 @@ pub struct RefreshSubscriptionsPayload {
     pub subscription_id: Option<String>,
 }
 
+async fn remember_fetched_subscription(
+    state: &AppState,
+    username: &str,
+    subscription_id: &str,
+    fetched: &crate::engine::FetchResult,
+) {
+    let secret = {
+        let users = state.users.read().await;
+        match users
+            .iter()
+            .find(|user| user.username.eq_ignore_ascii_case(username))
+        {
+            Some(user) => user.password_hash.clone(),
+            None => return,
+        }
+    };
+    let mut cfg = load_user_config(&state.config_dir, username, &secret).await;
+    let Some(sub) = cfg
+        .subscriptions
+        .iter_mut()
+        .find(|sub| sub.id == subscription_id)
+    else {
+        return;
+    };
+    sub.nodes_count = Some(fetched.nodes.len());
+    sub.user_info = fetched.user_info.clone();
+    sub.source_type = Some(fetched.source_type.clone());
+    sub.updated_at = Some(fetched.updated_at.clone());
+    sub.import_dropped = Some(fetched.import_dropped);
+    sub.import_notes = fetched.import_notes.clone();
+    if let Some(error) = &fetched.refresh_error {
+        sub.status = Some("error".into());
+        sub.error = Some(error.clone());
+    } else {
+        sub.status = Some("online".into());
+        sub.error = None;
+    }
+    if save_user_config_to_disk(&state.config_dir, username, &cfg)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    if let Err(error) = crate::engine::alerts::dispatch_alerts(username, &cfg, false).await {
+        tracing::warn!("站外提醒没有发出: user={}, error={}", username, error);
+    }
+}
+
 fn auto_refresh_interval_seconds(interval_minutes: u32) -> Option<u64> {
     (interval_minutes > 0).then_some(interval_minutes.min(1440) as u64 * 60)
 }
@@ -789,9 +1029,28 @@ pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
 
     let mut ticker = tokio::time::interval(Duration::from_secs(30));
     let mut schedules: HashMap<String, (Instant, u32, u32)> = HashMap::new();
+    let mut alert_scan = 0u32;
     loop {
         ticker.tick().await;
         let users = state.users.read().await.clone();
+        alert_scan = alert_scan.wrapping_add(1);
+        if alert_scan % 60 == 1 {
+            for user in &users {
+                if user.disabled.unwrap_or(false) {
+                    continue;
+                }
+                let config =
+                    load_user_config(&state.config_dir, &user.username, &user.password_hash).await;
+                if config.alert_webhook_url.trim().is_empty() {
+                    continue;
+                }
+                if let Err(error) =
+                    crate::engine::alerts::dispatch_alerts(&user.username, &config, false).await
+                {
+                    tracing::warn!("站外提醒没有发出: user={}, error={}", user.username, error);
+                }
+            }
+        }
         let mut active_keys = HashSet::new();
         let mut due = Vec::new();
         let now = Instant::now();
@@ -905,6 +1164,8 @@ pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
             schedule.1 = interval_minutes;
             let (status, error, next_refresh) = match result {
                 Ok(result) if result.refresh_error.is_none() => {
+                    remember_fetched_subscription(&state, &username, &subscription_id, &result)
+                        .await;
                     schedule.2 = 0;
                     schedule.0 = Instant::now() + Duration::from_secs(interval_minutes as u64 * 60);
                     tracing::info!(
@@ -916,6 +1177,8 @@ pub async fn run_subscription_auto_refresh_scheduler(state: AppState) {
                     ("success", None, interval_minutes as u64 * 60)
                 }
                 Ok(result) => {
+                    remember_fetched_subscription(&state, &username, &subscription_id, &result)
+                        .await;
                     schedule.2 = schedule.2.saturating_add(1);
                     let backoff = (60u64.saturating_mul(1u64 << schedule.2.min(8)))
                         .min(interval_minutes as u64 * 60);
@@ -1014,6 +1277,8 @@ pub async fn refresh_subscriptions_handler(
                     sub.user_info = res.user_info;
                     sub.source_type = Some(res.source_type);
                     sub.updated_at = Some(res.updated_at);
+                    sub.import_dropped = Some(res.import_dropped);
+                    sub.import_notes = res.import_notes;
                     if let Some(error) = res.refresh_error {
                         failed_count += 1;
                         sub.status = Some("error".into());
@@ -1041,6 +1306,9 @@ pub async fn refresh_subscriptions_handler(
                 Json(serde_json::json!({ "error": e })),
             )
         })?;
+    if let Err(error) = crate::engine::alerts::dispatch_alerts(&uname, &cfg, false).await {
+        tracing::warn!("站外提醒没有发出: user={}, error={}", uname, error);
+    }
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -1178,6 +1446,10 @@ pub struct HealthTestPayload {
     pub timeout_ms: u64,
     #[serde(default, alias = "forceRefresh")]
     pub force_refresh: bool,
+    #[serde(default, alias = "probeLayer")]
+    pub probe_layer: Option<String>,
+    #[serde(default, alias = "probeUrl")]
+    pub probe_url: Option<String>,
 }
 
 fn default_timeout() -> u64 {
@@ -1252,8 +1524,26 @@ pub async fn nodes_health_handler(
     }
 
     let timeout_ms = payload.timeout_ms.clamp(250, 10_000);
-    let results =
-        crate::engine::aggregator::batch_test_proxies_health(&all_proxies, timeout_ms).await;
+    let mut probe_config = cfg.clone();
+    if let Some(layer) = payload.probe_layer.as_deref() {
+        probe_config.health_probe_layer = layer.to_string();
+    }
+    if let Some(url) = payload.probe_url.as_deref() {
+        probe_config.url_test_url = url.to_string();
+    }
+    let layer = if probe_config.probe_layer_is_http() {
+        crate::engine::aggregator::ProbeLayer::Http
+    } else {
+        crate::engine::aggregator::ProbeLayer::Tcp
+    };
+    let profile = probe_config.url_test_profile();
+    let results = crate::engine::aggregator::batch_test_proxies_health_layered(
+        &all_proxies,
+        timeout_ms,
+        layer,
+        &profile,
+    )
+    .await;
     state
         .fetcher
         .update_latency_scores(&all_proxies, &results)
@@ -1300,8 +1590,14 @@ pub async fn nodes_health_handler(
         }
     }
 
-    let alive_count = results.iter().filter(|r| r.alive).count();
+    let alive_count = results.iter().filter(|r| r.tcp_alive).count();
     let dead_count = results.len().saturating_sub(alive_count);
+    let usable_count = results.iter().filter(|r| r.usable == Some(true)).count();
+    let unusable_count = results.iter().filter(|r| r.usable == Some(false)).count();
+    let client_only_count = results
+        .iter()
+        .filter(|r| r.usability == "client-only" || r.usability == "not-tested")
+        .count();
     let average_latency = if alive_count == 0 {
         0
     } else {
@@ -1317,7 +1613,16 @@ pub async fn nodes_health_handler(
     Ok(Json(serde_json::json!({
         "success": true,
         "testedAt": tested_at,
-        "testMethod": "TCP connect to proxy server (not end-to-end proxy latency)",
+        "testMethod": if layer == crate::engine::aggregator::ProbeLayer::Http {
+            "TCP port, then an HTTP/SOCKS tunnel to the probe URL when the node type supports it"
+        } else {
+            "TCP connect to proxy server (not end-to-end proxy latency)"
+        },
+        "probeLayer": if layer == crate::engine::aggregator::ProbeLayer::Http { "http" } else { "tcp" },
+        "probeUrl": profile.url,
+        "usableCount": usable_count,
+        "unusableCount": unusable_count,
+        "clientOnlyCount": client_only_count,
         "total": results.len(),
         "totalNodes": results.len(),
         "aliveCount": alive_count,
@@ -2008,6 +2313,14 @@ mod tests {
             serde_json::from_value::<UserConfig>(serde_json::json!({ "deduplicateNodes": false }))
                 .unwrap();
         assert!(!opted_out.deduplicate_nodes);
+        assert_eq!(missing.quota_alert_percent, 80);
+        assert_eq!(missing.expire_alert_days, 7);
+        let custom = serde_json::from_value::<UserConfig>(
+            serde_json::json!({ "quotaAlertPercent": 90, "expireAlertDays": 3 }),
+        )
+        .unwrap();
+        assert_eq!(custom.quota_alert_percent, 90);
+        assert_eq!(custom.expire_alert_days, 3);
     }
 
     #[test]
@@ -2034,6 +2347,37 @@ mod tests {
             .get("rules")
             .and_then(serde_yaml::Value::as_sequence)
             .is_some());
+        let (policy_groups, region_groups) = summarize_proxy_groups(&yaml);
+        assert!(policy_groups.iter().any(|name| name == "🚀 节点选择"));
+        assert!(region_groups.is_empty());
+    }
+
+    #[test]
+    fn summarize_proxy_groups_splits_region_groups_and_skips_hidden() {
+        let yaml: serde_yaml::Value = serde_yaml::from_str(
+            r#"
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+  - name: "⚡ 自动优选 · 自动切换"
+    type: url-test
+    hidden: true
+  - name: "🇭🇰 香港 · 自动切换"
+    type: url-test
+  - name: "🌐 未识别 · 自动切换"
+    type: url-test
+"#,
+        )
+        .unwrap();
+        let (policy_groups, region_groups) = summarize_proxy_groups(&yaml);
+        assert_eq!(policy_groups, vec!["🚀 节点选择".to_string()]);
+        assert_eq!(
+            region_groups,
+            vec![
+                "🇭🇰 香港 · 自动切换".to_string(),
+                "🌐 未识别 · 自动切换".to_string()
+            ]
+        );
     }
 
     #[tokio::test]
@@ -2158,6 +2502,8 @@ mod tests {
                 source_type: None,
                 user_info: None,
                 updated_at: None,
+                import_dropped: None,
+                import_notes: Vec::new(),
             });
         crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg)
             .await
@@ -2240,6 +2586,8 @@ mod tests {
                 source_type: None,
                 user_info: None,
                 updated_at: None,
+                import_dropped: None,
+                import_notes: Vec::new(),
             });
         crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg)
             .await
