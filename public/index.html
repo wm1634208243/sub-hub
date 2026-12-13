@@ -474,6 +474,31 @@
       border: 1px solid rgba(100, 116, 139, 0.32);
       background: rgba(2, 6, 23, 0.35);
     }
+    .sub-drag-handle {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.65rem;
+      height: 1.65rem;
+      border-radius: 0.5rem;
+      border: 1px solid rgba(100, 116, 139, 0.28);
+      background: rgba(2, 6, 23, 0.45);
+      color: #64748b;
+      cursor: grab;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-drag: element;
+    }
+    .sub-drag-handle:active {
+      cursor: grabbing;
+    }
+    .sub-card-dragging {
+      opacity: 0.55;
+    }
+    .sub-card-drag-over {
+      box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.45);
+    }
     .sub-region-select {
       min-height: 1.9rem;
       max-width: 16rem;
@@ -1366,12 +1391,33 @@
               <div 
                 v-for="(sub, subIndex) in sortedSubscriptions" 
                 :key="sub.id"
-                :class="sub.enabled !== false ? 'border-slate-800 bg-slate-900 shadow-xl' : 'border-slate-800/60 bg-slate-950/70 opacity-65 grayscale-[25%] shadow-none'"
+                :class="[
+                  sub.enabled !== false ? 'border-slate-800 bg-slate-900 shadow-xl' : 'border-slate-800/60 bg-slate-950/70 opacity-65 grayscale-[25%] shadow-none',
+                  dragSubId === sub.id ? 'sub-card-dragging' : '',
+                  dragOverSubId === sub.id ? 'sub-card-drag-over' : ''
+                ]"
                 class="border rounded-2xl p-5 flex flex-col justify-between gap-3.5 transition-all"
+                @dragover.prevent="onSubDragOver(sub.id, $event)"
+                @dragleave="onSubDragLeave(sub.id)"
+                @drop.prevent="onSubDrop(sub.id, $event)"
               >
                 <div class="sub-card-head">
                   <div class="sub-card-title-row">
                     <label class="flex items-center gap-2 min-w-0">
+                      <span
+                        class="sub-drag-handle"
+                        draggable="true"
+                        title="拖拽排序（桌面端）；手机上请用上移/下移"
+                        aria-label="拖拽排序"
+                        @dragstart.stop="onSubDragStart(sub.id, $event)"
+                        @dragend.stop="onSubDragEnd"
+                      >
+                        <svg class="w-3.5 h-3.5 pointer-events-none" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+                          <circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/>
+                          <circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/>
+                          <circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/>
+                        </svg>
+                      </span>
                       <input type="checkbox" class="accent-cyan-400" :checked="!!selectedSubIds[sub.id]" @change="toggleSubSelection(sub.id, $event.target.checked)" />
                       <h4 class="sub-card-name" :title="sub.name">{{ sub.name }}</h4>
                     </label>
@@ -4309,9 +4355,6 @@
                 <div>
                   <h3 class="text-base font-bold text-white flex items-center gap-2">
                     <span>数据存储与隐私模式（双轨制架构）</span>
-                    <span class="text-[10px] font-mono bg-cyan-950 text-cyan-400 border border-cyan-500/30 px-2 py-0.5 rounded-full">
-                      Dual-Track Storage
-                    </span>
                   </h3>
                   <p class="text-xs text-slate-400">支持「云端托管同步模式」与「纯浏览器本地离线模式」自由无缝切换</p>
                 </div>
@@ -5794,7 +5837,7 @@
             <div class="h-6 w-px bg-slate-800"></div>
             <div>
               <span class="text-[10px] sm:text-[11px] text-slate-500 block">Git 提交</span>
-              <span class="text-slate-400 font-mono text-[10px] sm:text-[11px]">{{ versionInfo.commitHash ? '#' + versionInfo.commitHash : 'Release' }}</span>
+              <span class="text-slate-400 font-mono text-[10px] sm:text-[11px]">{{ versionInfo.commitHash ? '#' + versionInfo.commitHash : '正式版' }}</span>
             </div>
           </div>
 
@@ -7785,14 +7828,48 @@ function main(config, profileName) {
         const toggleSubSelection = (id, checked) => {
           selectedSubIds.value = { ...selectedSubIds.value, [id]: !!checked };
         };
+        const reorderSubscription = (fromIndex, toIndex) => {
+          const list = config.value.subscriptions || [];
+          if (fromIndex < 0 || toIndex < 0 || fromIndex >= list.length || toIndex >= list.length || fromIndex === toIndex) return;
+          const [item] = list.splice(fromIndex, 1);
+          list.splice(toIndex, 0, item);
+          markDirty();
+        };
         const moveSubscription = (id, delta) => {
           const list = config.value.subscriptions || [];
           const index = list.findIndex(sub => sub.id === id);
-          const next = index + delta;
-          if (index < 0 || next < 0 || next >= list.length) return;
-          const [item] = list.splice(index, 1);
-          list.splice(next, 0, item);
-          markDirty();
+          reorderSubscription(index, index + delta);
+        };
+        const dragSubId = ref(null);
+        const dragOverSubId = ref(null);
+        const onSubDragStart = (id, event) => {
+          dragSubId.value = id;
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', String(id));
+          }
+        };
+        const onSubDragEnd = () => {
+          dragSubId.value = null;
+          dragOverSubId.value = null;
+        };
+        const onSubDragOver = (id, event) => {
+          event.preventDefault();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+          if (dragSubId.value && dragSubId.value !== id) dragOverSubId.value = id;
+        };
+        const onSubDragLeave = (id) => {
+          if (dragOverSubId.value === id) dragOverSubId.value = null;
+        };
+        const onSubDrop = (targetId, event) => {
+          event.preventDefault();
+          const sourceId = dragSubId.value || (event.dataTransfer && event.dataTransfer.getData('text/plain'));
+          onSubDragEnd();
+          if (!sourceId || String(sourceId) === String(targetId)) return;
+          const list = config.value.subscriptions || [];
+          const from = list.findIndex(s => String(s.id) === String(sourceId));
+          const to = list.findIndex(s => String(s.id) === String(targetId));
+          reorderSubscription(from, to);
         };
         const bulkSubscriptions = async (enabled) => {
           const list = config.value.subscriptions || [];
@@ -8904,7 +8981,12 @@ function main(config, profileName) {
               showToast('版本序号无效', 'error');
               return;
             }
-            if (!confirm(`确定恢复到 ${new Date(data.history[index].savedAt).toLocaleString()}？当前配置会自动进入历史记录。`)) return;
+            const okRestore = await askConfirm({
+              title: '恢复历史配置',
+              body: `确定恢复到 ${new Date(data.history[index].savedAt).toLocaleString()}？当前配置会自动进入历史记录。`,
+              confirmLabel: '恢复'
+            });
+            if (!okRestore) return;
             const restored = await fetch('/api/config/history/restore', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token.value}` },
@@ -8923,7 +9005,12 @@ function main(config, profileName) {
 
         // 放弃未保存修改并还原至上次保存的配置
         const discardUnsavedChanges = async () => {
-          if (!confirm('确定放弃当前所有未保存的修改，还原至上次保存的设置吗？')) return;
+          const okDiscard = await askConfirm({
+            title: '放弃未保存修改',
+            body: '确定放弃当前所有未保存的修改，还原至上次保存的设置吗？',
+            confirmLabel: '放弃修改'
+          });
+          if (!okDiscard) return;
           await loadConfig();
           showToast('已成功还原至修改前设置！');
         };
@@ -9126,7 +9213,12 @@ function main(config, profileName) {
             showToast('找不到后出现的那条订阅', 'error');
             return;
           }
-          if (!confirm(`停用订阅「${sub.name}」？它独有的节点也会一起停用，不只是重复的那几条。`)) return;
+          const okDisableDup = await askConfirm({
+            title: '停用订阅',
+            body: `停用订阅「${sub.name}」？它独有的节点也会一起停用，不只是重复的那几条。`,
+            confirmLabel: '停用'
+          });
+          if (!okDisableDup) return;
           sub.enabled = false;
           await toggleSubEnabled(sub);
         };
@@ -9404,7 +9496,14 @@ function main(config, profileName) {
           return `${origin}/api/sub?token=${config.value.shareToken}`;
         });
         const issueShareToken = async (revoke) => {
-          if (revoke && !confirm('吊销后，这条只读链接会马上不能下载配置。')) return;
+          if (revoke) {
+            const okRevoke = await askConfirm({
+              title: '吊销只读分享链接',
+              body: '吊销后，这条只读链接会马上不能下载配置。',
+              confirmLabel: '吊销'
+            });
+            if (!okRevoke) return;
+          }
           try {
             const res = await fetch('/api/config/share-token', {
               method: 'POST',
@@ -9430,7 +9529,12 @@ function main(config, profileName) {
         };
 
         const regenerateToken = async () => {
-          if (!confirm('轮换后，你自己的订阅直链会马上失效，客户端要换成新链接。已经发出的只读分享链接不受这次轮换影响。')) return;
+          const okRotate = await askConfirm({
+            title: '轮换订阅直链',
+            body: '轮换后，你自己的订阅直链会马上失效，客户端要换成新链接。已经发出的只读分享链接不受这次轮换影响。',
+            confirmLabel: '轮换'
+          });
+          if (!okRotate) return;
           try {
             const res = await fetch('/api/regenerate-token', {
               method: 'POST',
@@ -9699,7 +9803,12 @@ function main(config, profileName) {
               const userCount = snapshot.stats?.userCount || snapshot.users?.length || 0;
               const configCount = snapshot.stats?.configCount || Object.keys(snapshot.configs || {}).length || 0;
 
-              if (!confirm(`⚠️ 确认还原系统全量快照？\n\n快照详情：\n- 包含注册用户：${userCount} 个\n- 包含独立配置：${configCount} 份\n- 导出时间：${snapshot.exportedAt || '未知'}\n\n点击【确定】将合并还原数据并立即生效。`)) {
+              const okImportSnap = await askConfirm({
+                title: '还原系统全量快照',
+                body: `⚠️ 确认还原系统全量快照？\n\n快照详情：\n- 包含注册用户：${userCount} 个\n- 包含独立配置：${configCount} 份\n- 导出时间：${snapshot.exportedAt || '未知'}\n\n将合并还原数据并立即生效。`,
+                confirmLabel: '还原'
+              });
+              if (!okImportSnap) {
                 return;
               }
 
@@ -9752,7 +9861,12 @@ function main(config, profileName) {
 
         const batchDeleteSelectedBackups = async () => {
           if (selectedBackups.value.length === 0) return;
-          if (!confirm(`⚠️ 确认批量删除选中的【${selectedBackups.value.length}】份快照文件？删除后不可恢复！`)) return;
+          const okBatchDel = await askConfirm({
+            title: '批量删除快照',
+            body: `⚠️ 确认批量删除选中的【${selectedBackups.value.length}】份快照文件？删除后不可恢复！`,
+            confirmLabel: '删除'
+          });
+          if (!okBatchDel) return;
           batchDeletingBackups.value = true;
           try {
             const res = await fetch('/api/admin/backups/batch-delete', {
@@ -9780,7 +9894,12 @@ function main(config, profileName) {
 
         const clearAllServerBackups = async () => {
           if (serverBackups.value.length === 0) return;
-          if (!confirm(`🚨 危险操作：确认一键【清空全部 ${serverBackups.value.length} 份】服务器快照？\n\n清空后所有备份归档将被物理抹除且无法恢复！`)) return;
+          const okClearAll = await askConfirm({
+            title: '清空全部服务器快照',
+            body: `🚨 危险操作：确认一键【清空全部 ${serverBackups.value.length} 份】服务器快照？\n\n清空后所有备份归档将被物理抹除且无法恢复！`,
+            confirmLabel: '清空全部'
+          });
+          if (!okClearAll) return;
           batchDeletingBackups.value = true;
           try {
             const res = await fetch('/api/admin/backups/clear-all', {
@@ -9871,7 +9990,12 @@ function main(config, profileName) {
         };
 
         const restoreServerBackup = async (filename) => {
-          if (!confirm(`⚠️ 确认从服务器端快照【${filename}】还原全站数据？\n\n还原后将立即加载该快照中的所有账号与配置！`)) {
+          const okRestoreFile = await askConfirm({
+            title: '从快照还原全站',
+            body: `⚠️ 确认从服务器端快照【${filename}】还原全站数据？\n\n还原后将立即加载该快照中的所有账号与配置！`,
+            confirmLabel: '还原'
+          });
+          if (!okRestoreFile) {
             return;
           }
           try {
@@ -9896,7 +10020,12 @@ function main(config, profileName) {
         };
 
         const deleteServerBackup = async (filename) => {
-          if (!confirm(`确定删除备份文件【${filename}】吗？删除后不可恢复。`)) return;
+          const okDelBackup = await askConfirm({
+            title: '删除备份快照',
+            body: `确定删除备份文件【${filename}】吗？删除后不可恢复。`,
+            confirmLabel: '删除'
+          });
+          if (!okDelBackup) return;
           try {
             const res = await fetch(`/api/admin/backups/${encodeURIComponent(filename)}`, {
               method: 'DELETE',
@@ -9955,7 +10084,12 @@ function main(config, profileName) {
         };
 
         const clearLogs = async () => {
-          if (!confirm('确定要清空所有日志记录吗？')) return;
+          const okClearLogs = await askConfirm({
+            title: '清空日志',
+            body: '确定要清空所有日志记录吗？',
+            confirmLabel: '清空'
+          });
+          if (!okClearLogs) return;
           try {
             const res = await fetch('/api/access-log/clear', {
               method: 'POST',
@@ -10015,7 +10149,12 @@ function main(config, profileName) {
         };
 
         const deleteUser = async (uName) => {
-          if (!confirm(`确定删除用户【${uName}】及其所有专属配置吗？此操作无法恢复！`)) return;
+          const okDelUser = await askConfirm({
+            title: '删除用户',
+            body: `确定删除用户【${uName}】及其所有专属配置吗？此操作无法恢复！`,
+            confirmLabel: '删除'
+          });
+          if (!okDelUser) return;
           try {
             const res = await fetch(`/api/admin/users/${encodeURIComponent(uName)}`, {
               method: 'DELETE',
@@ -10090,7 +10229,12 @@ function main(config, profileName) {
         };
 
         const resetUserConfig = async (uName) => {
-          if (!confirm(`确定要清空重置用户【${uName}】的全部订阅与节点数据吗？此操作不可逆！`)) return;
+          const okResetCfg = await askConfirm({
+            title: '重置用户配置',
+            body: `确定要清空重置用户【${uName}】的全部订阅与节点数据吗？此操作不可逆！`,
+            confirmLabel: '重置'
+          });
+          if (!okResetCfg) return;
           try {
             const res = await fetch(`/api/admin/users/${encodeURIComponent(uName)}/reset-config`, {
               method: 'POST',
@@ -10196,7 +10340,12 @@ function main(config, profileName) {
         };
 
         const unbanUser = async (u) => {
-          if (!confirm(`确定要立即解禁并恢复用户【${u.username}】吗？\n\n解禁后：\n1. 该用户可正常登录 Web 管理端\n2. 客户端订阅将立即恢复正常下发`)) {
+          const okUnban = await askConfirm({
+            title: '解禁用户',
+            body: `确定要立即解禁并恢复用户【${u.username}】吗？\n\n解禁后：\n1. 该用户可正常登录 Web 管理端\n2. 客户端订阅将立即恢复正常下发`,
+            confirmLabel: '解禁'
+          });
+          if (!okUnban) {
             return;
           }
           try {
@@ -10323,7 +10472,12 @@ function main(config, profileName) {
         };
 
         const clearSystemDomain = async () => {
-          if (!confirm('确定要解除域名绑定并回退至默认 IP 直连吗？')) return;
+          const okClearDomain = await askConfirm({
+            title: '解除域名绑定',
+            body: '确定要解除域名绑定并回退至默认 IP 直连吗？',
+            confirmLabel: '解除绑定'
+          });
+          if (!okClearDomain) return;
           domainInput.value = '';
           dnsTestResult.value = null;
           await saveSystemDomainSettings();
@@ -10961,6 +11115,13 @@ function main(config, profileName) {
           revealedSubUrls,
           toggleSubSelection,
           moveSubscription,
+          dragSubId,
+          dragOverSubId,
+          onSubDragStart,
+          onSubDragEnd,
+          onSubDragOver,
+          onSubDragLeave,
+          onSubDrop,
           bulkSubscriptions,
           sendWebhookTest,
           saveTokenExpiry,
