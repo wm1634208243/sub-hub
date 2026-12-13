@@ -1569,7 +1569,7 @@ pub async fn batch_test_proxies_health_layered(
                         None,
                     )
                 } else if let Some((host, port)) = destination.as_ref() {
-                    match try_proxy_tunnel(&proxy, host, port, timeout_ms).await {
+                    match try_proxy_tunnel(&proxy, host, *port, timeout_ms).await {
                         Ok(()) => (Some(true), "open", "proxy-tunnel", None),
                         Err(err) => (Some(false), "closed", "proxy-tunnel", Some(err)),
                     }
