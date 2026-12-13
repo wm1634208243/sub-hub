@@ -42,6 +42,54 @@ fn default_quota_alert_percent() -> u8 {
 fn default_expire_alert_days() -> u16 {
     7
 }
+fn default_probe_url() -> String {
+    "http://cp.cloudflare.com/generate_204".into()
+}
+fn default_url_test_interval() -> u32 {
+    300
+}
+fn default_url_test_tolerance() -> u32 {
+    50
+}
+fn default_probe_layer() -> String {
+    "tcp".into()
+}
+fn default_dead_action() -> String {
+    "drop".into()
+}
+
+/// Preferred url-test values written into generated client groups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlTestProfile {
+    pub url: String,
+    pub interval: u32,
+    pub tolerance: u32,
+    pub lazy: bool,
+}
+
+impl Default for UrlTestProfile {
+    fn default() -> Self {
+        Self {
+            url: default_probe_url(),
+            interval: default_url_test_interval(),
+            tolerance: default_url_test_tolerance(),
+            lazy: true,
+        }
+    }
+}
+
+impl UrlTestProfile {
+    pub fn clash_args(&self) -> String {
+        format!(
+            "url={}, interval={}, tolerance={}",
+            self.url, self.interval, self.tolerance
+        )
+    }
+
+    pub fn interval_label(&self) -> String {
+        format!("{}s", self.interval)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomRenameRule {
@@ -158,6 +206,23 @@ pub struct UserConfig {
     /// Panel warns when a subscription expires within this many days.
     #[serde(default = "default_expire_alert_days")]
     pub expire_alert_days: u16,
+    /// `tcp` checks that the port accepts a connection. `http` also asks HTTP/SOCKS nodes to open the probe URL.
+    #[serde(default = "default_probe_layer")]
+    pub health_probe_layer: String,
+    /// `drop` removes failed nodes when the dead-node filter is on. `mark` keeps them with a warning prefix.
+    #[serde(default = "default_dead_action")]
+    pub dead_node_action: String,
+    /// Skip the server probe while generating, even if filter or sort is enabled.
+    #[serde(default)]
+    pub fast_generate: bool,
+    #[serde(default = "default_probe_url")]
+    pub url_test_url: String,
+    #[serde(default = "default_url_test_interval")]
+    pub url_test_interval: u32,
+    #[serde(default = "default_url_test_tolerance")]
+    pub url_test_tolerance: u32,
+    #[serde(default = "default_true")]
+    pub url_test_lazy: bool,
     #[serde(default = "default_2000")]
     pub latency_timeout_ms: u32,
     #[serde(default)]
@@ -414,6 +479,50 @@ fn default_fallback_dns() -> Vec<String> {
     ]
 }
 
+impl UserConfig {
+    pub fn url_test_profile(&self) -> UrlTestProfile {
+        let mut profile = UrlTestProfile::default();
+        profile.url = sanitize_probe_url(&self.url_test_url);
+        let interval = if self.url_test_interval == 0 {
+            300
+        } else {
+            self.url_test_interval
+        };
+        profile.interval = interval.clamp(60, 3600);
+        profile.tolerance = self.url_test_tolerance.min(2000);
+        profile.lazy = self.url_test_lazy;
+        profile
+    }
+
+    pub fn probe_layer_is_http(&self) -> bool {
+        self.health_probe_layer.eq_ignore_ascii_case("http")
+    }
+
+    pub fn marks_dead_nodes(&self) -> bool {
+        self.dead_node_action.eq_ignore_ascii_case("mark")
+    }
+}
+
+pub fn sanitize_probe_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 200 {
+        return default_probe_url();
+    }
+    let Ok(url) = url::Url::parse(trimmed) else {
+        return default_probe_url();
+    };
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return default_probe_url();
+    }
+    if url.host_str().filter(|host| !host.is_empty()).is_none() {
+        return default_probe_url();
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return default_probe_url();
+    }
+    trimmed.to_string()
+}
+
 impl Default for UserConfig {
     fn default() -> Self {
         UserConfig {
@@ -452,6 +561,13 @@ impl Default for UserConfig {
             deduplicate_nodes: true,
             quota_alert_percent: default_quota_alert_percent(),
             expire_alert_days: default_expire_alert_days(),
+            health_probe_layer: default_probe_layer(),
+            dead_node_action: default_dead_action(),
+            fast_generate: false,
+            url_test_url: default_probe_url(),
+            url_test_interval: default_url_test_interval(),
+            url_test_tolerance: default_url_test_tolerance(),
+            url_test_lazy: true,
             latency_timeout_ms: 2000,
             custom_rename_rules: vec![],
             auto_test_scope: default_all(),
@@ -478,6 +594,41 @@ impl Default for UserConfig {
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+
+    #[test]
+    fn missing_speedtest_fields_keep_tcp_drop_and_default_url_test() {
+        let cfg = serde_json::from_value::<UserConfig>(serde_json::json!({})).unwrap();
+        assert_eq!(cfg.health_probe_layer, "tcp");
+        assert_eq!(cfg.dead_node_action, "drop");
+        assert!(!cfg.fast_generate);
+        assert!(cfg.url_test_lazy);
+        let profile = cfg.url_test_profile();
+        assert_eq!(profile.url, "http://cp.cloudflare.com/generate_204");
+        assert_eq!(profile.interval, 300);
+        assert_eq!(profile.tolerance, 50);
+        assert!(profile.lazy);
+        let custom = UserConfig {
+            url_test_url: "javascript:alert(1)".into(),
+            url_test_interval: 10,
+            url_test_tolerance: 9000,
+            health_probe_layer: "HTTP".into(),
+            dead_node_action: "mark".into(),
+            fast_generate: true,
+            ..UserConfig::default()
+        };
+        assert_eq!(
+            custom.url_test_profile().url,
+            "http://cp.cloudflare.com/generate_204"
+        );
+        assert_eq!(custom.url_test_profile().interval, 60);
+        assert_eq!(custom.url_test_profile().tolerance, 2000);
+        assert!(custom.probe_layer_is_http());
+        assert!(custom.marks_dead_nodes());
+        assert_eq!(
+            sanitize_probe_url("https://www.gstatic.com/generate_204"),
+            "https://www.gstatic.com/generate_204"
+        );
+    }
 
     #[test]
     fn patch_keeps_unspecified_registration_flag() {

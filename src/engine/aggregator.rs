@@ -4,7 +4,7 @@ use crate::engine::renamer::{
     detect_node_primary_region, format_node_name, OTHER_REGION, REGION_FLAGS,
 };
 use crate::engine::ruleset::{allow_process_rules_for_platforms, build_rules, RuleBuildOptions};
-use crate::models::{ProxyNode, ScenarioPoolConfig, UserConfig};
+use crate::models::{ProxyNode, ScenarioPoolConfig, UrlTestProfile, UserConfig};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -346,16 +346,30 @@ pub async fn aggregate_clash_yaml_with_cache(
         }
     }
 
-    if config.enable_latency_sort || config.enable_dead_node_filter {
-        let health =
-            batch_test_proxies_health(&all_proxies, config.latency_timeout_ms as u64).await;
+    if !config.fast_generate && (config.enable_latency_sort || config.enable_dead_node_filter) {
+        let layer = if config.probe_layer_is_http() {
+            ProbeLayer::Http
+        } else {
+            ProbeLayer::Tcp
+        };
+        let profile = config.url_test_profile();
+        let health = batch_test_proxies_health_layered(
+            &all_proxies,
+            config.latency_timeout_ms as u64,
+            layer,
+            &profile,
+        )
+        .await;
         let scores = fetcher.update_latency_scores(&all_proxies, &health).await;
         let mut offline = vec![false; all_proxies.len()];
         for probe in &health {
-            offline[probe.proxy_index] = !probe.alive;
+            offline[probe.proxy_index] = probe_failed(probe, layer);
+        }
+        if config.enable_dead_node_filter && config.marks_dead_nodes() {
+            mark_failed_nodes(&mut all_proxies, &offline, &mut sub_group_map);
         }
         let mut indexed: Vec<_> = all_proxies.into_iter().enumerate().collect();
-        if config.enable_dead_node_filter {
+        if config.enable_dead_node_filter && !config.marks_dead_nodes() {
             indexed.retain(|(i, _)| !offline[*i]);
         }
         if config.enable_latency_sort {
@@ -376,6 +390,8 @@ pub async fn aggregate_clash_yaml_with_cache(
             }
         }
     }
+
+    let url_test = config.url_test_profile();
 
     let mut final_proxies = Vec::new();
 
@@ -621,42 +637,21 @@ pub async fn aggregate_clash_yaml_with_cache(
     }));
 
     // 3.3 ⚡ 全局自动优选 (从主界面卡片隐藏，收纳于「🚀 节点选择」内)
-    proxy_groups.push(serde_json::json!({
-        "name": auto_selector_name,
-        "type": "url-test",
-        "hidden": true,
-        "url": "http://cp.cloudflare.com/generate_204",
-        "interval": 300,
-        "tolerance": 50,
-        "lazy": true,
-        "proxies": final_auto_test_proxies
-    }));
+    proxy_groups.push(url_test_group(
+        auto_selector_name,
+        &final_auto_test_proxies,
+        &url_test,
+        true,
+    ));
 
     // 3.4 各订阅源专属自动优选组 (从主界面卡片隐藏，收纳于「🚀 节点选择」内)
     for (auto_name, nodes) in &sub_auto_groups {
-        proxy_groups.push(serde_json::json!({
-            "name": auto_name,
-            "type": "url-test",
-            "hidden": true,
-            "url": "http://cp.cloudflare.com/generate_204",
-            "interval": 300,
-            "tolerance": 50,
-            "lazy": true,
-            "proxies": nodes
-        }));
+        proxy_groups.push(url_test_group(auto_name, nodes, &url_test, true));
     }
 
     // 按地区展示自动测速组，同时提供给主选择器和场景策略组使用。
     for (auto_name, nodes) in &region_auto_groups {
-        proxy_groups.push(serde_json::json!({
-            "name": auto_name,
-            "type": "url-test",
-            "url": "http://cp.cloudflare.com/generate_204",
-            "interval": 300,
-            "tolerance": 50,
-            "lazy": true,
-            "proxies": nodes
-        }));
+        proxy_groups.push(url_test_group(auto_name, nodes, &url_test, false));
     }
 
     // 独立展示手动选线大类，同时保留它作为主选择器的可选模式。
@@ -708,6 +703,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             main_proxy_group,
             &selectable_node_names,
             &node_region_map,
+            &url_test,
         );
     }
     if config.enable_media_group {
@@ -720,6 +716,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             main_proxy_group,
             &selectable_node_names,
             &node_region_map,
+            &url_test,
         );
     }
     if config.enable_telegram_group {
@@ -732,6 +729,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             main_proxy_group,
             &selectable_node_names,
             &node_region_map,
+            &url_test,
         );
     }
     if config.enable_game_group {
@@ -746,6 +744,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             main_proxy_group,
             &selectable_node_names,
             &node_region_map,
+            &url_test,
         );
     }
     if config.enable_apple_group {
@@ -1193,6 +1192,7 @@ fn push_scenario_group(
     main_proxy_group: &str,
     node_names: &[String],
     region_map: &HashMap<String, String>,
+    url_test: &UrlTestProfile,
 ) {
     if !pool.enabled {
         proxy_groups.push(serde_json::json!({
@@ -1214,15 +1214,7 @@ fn push_scenario_group(
         return;
     }
 
-    proxy_groups.push(serde_json::json!({
-        "name": auto_name,
-        "type": "url-test",
-        "url": "http://cp.cloudflare.com/generate_204",
-        "interval": 300,
-        "tolerance": 50,
-        "lazy": true,
-        "proxies": filtered
-    }));
+    proxy_groups.push(url_test_group(auto_name, &filtered, url_test, false));
 
     let mut proxies = Vec::new();
     proxies.push(main_proxy_group.to_string());
@@ -1259,6 +1251,12 @@ pub fn format_bytes_human(bytes: u64) -> String {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbeLayer {
+    Tcp,
+    Http,
+}
+
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbeResult {
@@ -1266,14 +1264,245 @@ pub struct ProbeResult {
     pub name: String,
     pub server: String,
     pub port: u16,
+    /// Port accepted a TCP connection. This is not proxy usability.
     pub alive: bool,
+    pub tcp_alive: bool,
+    /// `Some` only when this node type can be asked to open the probe URL.
+    pub usable: Option<bool>,
+    /// `not-tested`, `client-only`, `open`, `closed`, or `unreachable`.
+    pub usability: &'static str,
     pub latency: u64,
     pub error: Option<String>,
     pub test_method: &'static str,
     pub test_target: String,
 }
 
+pub fn probe_failed(probe: &ProbeResult, layer: ProbeLayer) -> bool {
+    if !probe.tcp_alive {
+        return true;
+    }
+    layer == ProbeLayer::Http && probe.usable == Some(false)
+}
+
+fn url_test_group(
+    name: &str,
+    proxies: &[String],
+    profile: &UrlTestProfile,
+    hidden: bool,
+) -> serde_json::Value {
+    let mut value = serde_json::json!({
+        "name": name,
+        "type": "url-test",
+        "url": profile.url,
+        "interval": profile.interval,
+        "tolerance": profile.tolerance,
+        "lazy": profile.lazy,
+        "proxies": proxies,
+    });
+    if hidden {
+        if let Some(object) = value.as_object_mut() {
+            object.insert("hidden".into(), serde_json::json!(true));
+        }
+    }
+    value
+}
+
+fn mark_failed_nodes(
+    proxies: &mut [ProxyNode],
+    offline: &[bool],
+    sub_group_map: &mut [(String, Vec<String>)],
+) {
+    let mut used: HashSet<String> = proxies.iter().map(|node| node.name.clone()).collect();
+    let mut renamed = HashMap::new();
+    for (index, node) in proxies.iter_mut().enumerate() {
+        if !offline.get(index).copied().unwrap_or(false) || node.name.starts_with("⚠️ ") {
+            continue;
+        }
+        let mut next = format!("⚠️ {}", node.name);
+        if used.contains(&next) {
+            next = format!("⚠️ {} · {}", node.name, node.port);
+        }
+        used.remove(&node.name);
+        used.insert(next.clone());
+        renamed.insert(node.name.clone(), next.clone());
+        node.name = next;
+    }
+    for (_, names) in sub_group_map {
+        for name in names.iter_mut() {
+            if let Some(next) = renamed.get(name) {
+                *name = next.clone();
+            }
+        }
+    }
+}
+
+fn probe_destination(raw: &str) -> Option<(String, u16)> {
+    let url = url::Url::parse(raw).ok()?;
+    let host = url.host_str()?.to_string();
+    let port = url
+        .port()
+        .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
+    Some((host, port))
+}
+
+fn extra_string(node: &ProxyNode, key: &str) -> Option<String> {
+    node.extra
+        .get(key)
+        .and_then(|value| value.as_str())
+        .map(|value| value.to_string())
+        .filter(|value| !value.is_empty())
+}
+
+async fn try_proxy_tunnel(
+    proxy: &ProxyNode,
+    host: &str,
+    port: u16,
+    timeout_ms: u64,
+) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+    use tokio::time::{timeout, Duration};
+
+    let limit = Duration::from_millis(timeout_ms.max(1));
+    let mut stream = timeout(limit, TcpStream::connect((proxy.server.as_str(), proxy.port)))
+        .await
+        .map_err(|_| "可用性探测超时".to_string())?
+        .map_err(|err| format!("连不上代理端口: {err}"))?;
+    let username = extra_string(proxy, "username");
+    let password = proxy
+        .password
+        .clone()
+        .or_else(|| extra_string(proxy, "password"));
+    let kind = proxy.node_type.to_ascii_lowercase();
+    if kind == "http" {
+        let request = http_connect_request(host, port, username.as_deref(), password.as_deref());
+        timeout(limit, stream.write_all(request.as_bytes()))
+            .await
+            .map_err(|_| "写入超时".to_string())?
+            .map_err(|err| err.to_string())?;
+        let mut buf = [0u8; 512];
+        let read = timeout(limit, stream.read(&mut buf))
+            .await
+            .map_err(|_| "读取超时".to_string())?
+            .map_err(|err| err.to_string())?;
+        let text = String::from_utf8_lossy(&buf[..read]);
+        let status = text.split_whitespace().nth(1).unwrap_or("");
+        if status == "200" {
+            Ok(())
+        } else {
+            Err(format!(
+                "代理没有打开隧道: {}",
+                text.lines().next().unwrap_or("空响应")
+            ))
+        }
+    } else {
+        let has_auth = username.is_some() || password.is_some();
+        timeout(limit, stream.write_all(&socks5_greeting(has_auth)))
+            .await
+            .map_err(|_| "写入超时".to_string())?
+            .map_err(|err| err.to_string())?;
+        let mut reply = [0u8; 2];
+        timeout(limit, stream.read_exact(&mut reply))
+            .await
+            .map_err(|_| "读取超时".to_string())?
+            .map_err(|err| err.to_string())?;
+        if reply[0] != 0x05 || (has_auth && reply[1] != 0x02) || (!has_auth && reply[1] != 0x00) {
+            return Err("SOCKS 握手失败".into());
+        }
+        if has_auth {
+            let user = username.unwrap_or_default();
+            let pass = password.unwrap_or_default();
+            if user.len() > 255 || pass.len() > 255 {
+                return Err("SOCKS 账号过长".into());
+            }
+            let mut auth = vec![0x01, user.len() as u8];
+            auth.extend_from_slice(user.as_bytes());
+            auth.push(pass.len() as u8);
+            auth.extend_from_slice(pass.as_bytes());
+            timeout(limit, stream.write_all(&auth))
+                .await
+                .map_err(|_| "写入超时".to_string())?
+                .map_err(|err| err.to_string())?;
+            let mut auth_reply = [0u8; 2];
+            timeout(limit, stream.read_exact(&mut auth_reply))
+                .await
+                .map_err(|_| "读取超时".to_string())?
+                .map_err(|err| err.to_string())?;
+            if auth_reply[1] != 0x00 {
+                return Err("SOCKS 认证失败".into());
+            }
+        }
+        let packet = socks5_connect_packet(host, port);
+        timeout(limit, stream.write_all(&packet))
+            .await
+            .map_err(|_| "写入超时".to_string())?
+            .map_err(|err| err.to_string())?;
+        let mut connect_reply = [0u8; 2];
+        timeout(limit, stream.read_exact(&mut connect_reply))
+            .await
+            .map_err(|_| "读取超时".to_string())?
+            .map_err(|err| err.to_string())?;
+        if connect_reply[1] == 0x00 {
+            Ok(())
+        } else {
+            Err(format!("SOCKS 没能连上测速地址 ({})", connect_reply[1]))
+        }
+    }
+}
+
+pub fn http_connect_request(
+    host: &str,
+    port: u16,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> String {
+    use base64::Engine;
+    let mut request = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n");
+    if let (Some(user), Some(pass)) = (username.filter(|v| !v.is_empty()), password) {
+        let raw = format!("{user}:{pass}");
+        let token = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            raw.as_bytes(),
+        );
+        request.push_str(&format!("Proxy-Authorization: Basic {token}\r\n"));
+    }
+    request.push_str("Proxy-Connection: close\r\n\r\n");
+    request
+}
+
+pub fn socks5_greeting(has_auth: bool) -> Vec<u8> {
+    if has_auth {
+        vec![0x05, 0x01, 0x02]
+    } else {
+        vec![0x05, 0x01, 0x00]
+    }
+}
+
+pub fn socks5_connect_packet(host: &str, port: u16) -> Vec<u8> {
+    let host_bytes = host.as_bytes();
+    let mut packet = vec![0x05, 0x01, 0x00, 0x03, host_bytes.len() as u8];
+    packet.extend_from_slice(host_bytes);
+    packet.push((port >> 8) as u8);
+    packet.push((port & 0xff) as u8);
+    packet
+}
+
 pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -> Vec<ProbeResult> {
+    batch_test_proxies_health_layered(
+        proxies,
+        timeout_ms,
+        ProbeLayer::Tcp,
+        &UrlTestProfile::default(),
+    )
+    .await
+}
+
+pub async fn batch_test_proxies_health_layered(
+    proxies: &[ProxyNode],
+    timeout_ms: u64,
+    layer: ProbeLayer,
+    profile: &UrlTestProfile,
+) -> Vec<ProbeResult> {
     use futures::stream::{self, StreamExt};
     use std::time::Instant;
     use tokio::net::{lookup_host, TcpStream};
@@ -1292,8 +1521,11 @@ pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -
         .map(|(i, p)| (i, p.clone()))
         .collect();
 
+    let destination = probe_destination(&profile.url);
     let mut results = stream::iter(targets)
-        .map(|(index, proxy)| async move {
+        .map(|(index, proxy)| {
+            let destination = destination.clone();
+            async move {
             let started = Instant::now();
             let test = async {
                 let mut addresses = lookup_host((proxy.server.as_str(), proxy.port))
@@ -1309,7 +1541,7 @@ pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -
                 Err(last_error.unwrap_or_else(|| "DNS 未返回可连接地址".into()))
             };
 
-            let (alive, error) = match timeout(Duration::from_millis(timeout_ms.max(1)), test).await
+            let (alive, tcp_error) = match timeout(Duration::from_millis(timeout_ms.max(1)), test).await
             {
                 Ok(Ok(())) => (true, None),
                 Ok(Err(error)) => (false, Some(format!("TCP 连接失败: {}", error))),
@@ -1320,16 +1552,48 @@ pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -
             } else {
                 0
             };
+            let kind = proxy.node_type.to_ascii_lowercase();
+            let can_tunnel = matches!(kind.as_str(), "http" | "socks5" | "socks");
+            let (usable, usability, test_method, error) = if !alive {
+                (None, "unreachable", "tcp-connect", tcp_error)
+            } else if layer == ProbeLayer::Tcp || !can_tunnel {
+                (
+                    None,
+                    if layer == ProbeLayer::Tcp {
+                        "not-tested"
+                    } else {
+                        "client-only"
+                    },
+                    "tcp-connect",
+                    None,
+                )
+            } else if let Some((host, port)) = destination.as_ref() {
+                match try_proxy_tunnel(&proxy, host, port, timeout_ms).await {
+                    Ok(()) => (Some(true), "open", "proxy-tunnel", None),
+                    Err(err) => (Some(false), "closed", "proxy-tunnel", Some(err)),
+                }
+            } else {
+                (
+                    Some(false),
+                    "closed",
+                    "proxy-tunnel",
+                    Some("测速地址无效".into()),
+                )
+            };
             ProbeResult {
                 proxy_index: index,
                 test_target: format!("{}:{}", proxy.server, proxy.port),
-                test_method: "tcp-connect",
+                test_method,
                 name: proxy.name,
                 server: proxy.server,
                 port: proxy.port,
                 alive,
+                tcp_alive: alive,
+                usable,
+                usability,
                 latency,
                 error,
+            }
             }
         })
         .buffer_unordered(64)
@@ -1442,6 +1706,54 @@ pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tcp_failure_drops_a_node_and_http_failure_drops_only_on_the_http_layer() {
+        let closed = ProbeResult {
+            proxy_index: 0,
+            name: "n".into(),
+            server: "1.1.1.1".into(),
+            port: 443,
+            alive: false,
+            tcp_alive: false,
+            usable: None,
+            usability: "unreachable",
+            latency: 0,
+            error: None,
+            test_method: "tcp-connect",
+            test_target: "1.1.1.1:443".into(),
+        };
+        assert!(probe_failed(&closed, ProbeLayer::Tcp));
+        let tunnel_closed = ProbeResult {
+            tcp_alive: true,
+            alive: true,
+            usable: Some(false),
+            usability: "closed",
+            ..closed
+        };
+        assert!(!probe_failed(&tunnel_closed, ProbeLayer::Tcp));
+        assert!(probe_failed(&tunnel_closed, ProbeLayer::Http));
+        let client_only = ProbeResult {
+            usable: None,
+            usability: "client-only",
+            ..tunnel_closed
+        };
+        assert!(!probe_failed(&client_only, ProbeLayer::Http));
+    }
+
+    #[test]
+    fn tunnel_requests_describe_the_probe_target() {
+        let request = http_connect_request("cp.cloudflare.com", 80, Some("ada"), Some("secret"));
+        assert!(request.starts_with("CONNECT cp.cloudflare.com:80 HTTP/1.1\r\n"));
+        assert!(request.contains("Proxy-Authorization: Basic "));
+        assert_eq!(socks5_greeting(false), vec![0x05, 0x01, 0x00]);
+        assert_eq!(socks5_greeting(true), vec![0x05, 0x01, 0x02]);
+        let packet = socks5_connect_packet("example.com", 443);
+        assert_eq!(packet[0], 0x05);
+        assert_eq!(packet[3], 0x03);
+        assert_eq!(packet[4], b"example.com".len() as u8);
+        assert_eq!(&packet[packet.len() - 2..], &[0x01, 0xbb]);
+    }
 
     #[test]
     fn ranking_never_uses_a_stale_fast_score_for_an_offline_node() {

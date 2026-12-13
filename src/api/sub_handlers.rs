@@ -2,8 +2,9 @@ use crate::api::auth_handlers::AppState;
 use crate::api::config_handlers::{load_user_config, record_access_log};
 use crate::engine::aggregator::aggregate_clash_yaml_with_cache;
 use crate::engine::format_converter::{
-    convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json,
-    convert_to_surge_conf, convert_to_surge_list, describe_client_target, resolve_client_target,
+    convert_to_base64, convert_to_shadowrocket_config, convert_to_singbox_json_with,
+    convert_to_surge_conf_with, convert_to_surge_list, describe_client_target,
+    resolve_client_target,
 };
 use axum::{
     extract::{ConnectInfo, Query, State},
@@ -249,7 +250,8 @@ pub async fn unified_sub_handler(
         Ok(agg) => {
             let mut res = match target {
                 "singbox" => {
-                    let json_str = convert_to_singbox_json(&agg.proxies);
+                    let json_str =
+                        convert_to_singbox_json_with(&agg.proxies, &cfg.url_test_profile());
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
@@ -267,7 +269,7 @@ pub async fn unified_sub_handler(
                         .unwrap()
                 }
                 "surge" => {
-                    let conf_str = convert_to_surge_conf(&agg.proxies);
+                    let conf_str = convert_to_surge_conf_with(&agg.proxies, &cfg.url_test_profile());
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")

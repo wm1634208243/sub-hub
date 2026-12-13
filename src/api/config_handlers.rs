@@ -1211,6 +1211,10 @@ pub struct HealthTestPayload {
     pub timeout_ms: u64,
     #[serde(default, alias = "forceRefresh")]
     pub force_refresh: bool,
+    #[serde(default, alias = "probeLayer")]
+    pub probe_layer: Option<String>,
+    #[serde(default, alias = "probeUrl")]
+    pub probe_url: Option<String>,
 }
 
 fn default_timeout() -> u64 {
@@ -1285,8 +1289,26 @@ pub async fn nodes_health_handler(
     }
 
     let timeout_ms = payload.timeout_ms.clamp(250, 10_000);
-    let results =
-        crate::engine::aggregator::batch_test_proxies_health(&all_proxies, timeout_ms).await;
+    let mut probe_config = cfg.clone();
+    if let Some(layer) = payload.probe_layer.as_deref() {
+        probe_config.health_probe_layer = layer.to_string();
+    }
+    if let Some(url) = payload.probe_url.as_deref() {
+        probe_config.url_test_url = url.to_string();
+    }
+    let layer = if probe_config.probe_layer_is_http() {
+        crate::engine::aggregator::ProbeLayer::Http
+    } else {
+        crate::engine::aggregator::ProbeLayer::Tcp
+    };
+    let profile = probe_config.url_test_profile();
+    let results = crate::engine::aggregator::batch_test_proxies_health_layered(
+        &all_proxies,
+        timeout_ms,
+        layer,
+        &profile,
+    )
+    .await;
     state
         .fetcher
         .update_latency_scores(&all_proxies, &results)
@@ -1333,8 +1355,14 @@ pub async fn nodes_health_handler(
         }
     }
 
-    let alive_count = results.iter().filter(|r| r.alive).count();
+    let alive_count = results.iter().filter(|r| r.tcp_alive).count();
     let dead_count = results.len().saturating_sub(alive_count);
+    let usable_count = results.iter().filter(|r| r.usable == Some(true)).count();
+    let unusable_count = results.iter().filter(|r| r.usable == Some(false)).count();
+    let client_only_count = results
+        .iter()
+        .filter(|r| r.usability == "client-only" || r.usability == "not-tested")
+        .count();
     let average_latency = if alive_count == 0 {
         0
     } else {
@@ -1350,7 +1378,16 @@ pub async fn nodes_health_handler(
     Ok(Json(serde_json::json!({
         "success": true,
         "testedAt": tested_at,
-        "testMethod": "TCP connect to proxy server (not end-to-end proxy latency)",
+        "testMethod": if layer == crate::engine::aggregator::ProbeLayer::Http {
+            "TCP port, then an HTTP/SOCKS tunnel to the probe URL when the node type supports it"
+        } else {
+            "TCP connect to proxy server (not end-to-end proxy latency)"
+        },
+        "probeLayer": if layer == crate::engine::aggregator::ProbeLayer::Http { "http" } else { "tcp" },
+        "probeUrl": profile.url,
+        "usableCount": usable_count,
+        "unusableCount": unusable_count,
+        "clientOnlyCount": client_only_count,
         "total": results.len(),
         "totalNodes": results.len(),
         "aliveCount": alive_count,
