@@ -163,6 +163,8 @@ pub async fn save_config_handler(
     let previous = load_user_config(&state.config_dir, &uname, &secret).await;
     payload.subscription_token = previous.subscription_token.clone();
     payload.token_expires_at = previous.token_expires_at.clone();
+    payload.share_token = previous.share_token.clone();
+    payload.share_token_expires_at = previous.share_token_expires_at.clone();
     let _ = validate_generated_config(
         &payload,
         &state.fetcher,
@@ -498,6 +500,8 @@ pub async fn validate_config_handler(
     // Preserve server-managed token fields; validation must not become a token update path.
     candidate.subscription_token = saved_cfg.subscription_token;
     candidate.token_expires_at = saved_cfg.token_expires_at;
+    candidate.share_token = saved_cfg.share_token;
+    candidate.share_token_expires_at = saved_cfg.share_token_expires_at;
 
     let (yaml, duplicate_audit) = validate_generated_config(
         &candidate,
@@ -669,6 +673,53 @@ pub async fn regenerate_token_handler(
     Ok(Json(
         serde_json::json!({ "success": true, "token": new_token }),
     ))
+}
+
+#[derive(Deserialize)]
+pub struct ShareTokenPayload {
+    #[serde(default)]
+    pub revoke: bool,
+    #[serde(default = "default_share_hours")]
+    pub hours: u32,
+}
+
+fn default_share_hours() -> u32 {
+    24
+}
+
+pub async fn issue_share_token_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<ShareTokenPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let mut cfg = load_user_config(&state.config_dir, &uname, &secret).await;
+    if payload.revoke {
+        cfg.share_token = None;
+        cfg.share_token_expires_at = None;
+    } else {
+        use rand::Rng;
+        let hours = payload.hours.clamp(1, 24 * 30);
+        let hex_suffix: String = (0..8)
+            .map(|_| format!("{:02x}", rand::thread_rng().gen::<u8>()))
+            .collect();
+        let expires = chrono::Utc::now() + chrono::Duration::hours(hours as i64);
+        cfg.share_token = Some(format!("share_{hex_suffix}"));
+        cfg.share_token_expires_at = Some(expires.to_rfc3339());
+    }
+    save_user_config_to_disk(&state.config_dir, &uname, &cfg)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "token": cfg.share_token,
+        "expiresAt": cfg.share_token_expires_at
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1047,6 +1098,8 @@ pub async fn refresh_subscriptions_handler(
                     sub.user_info = res.user_info;
                     sub.source_type = Some(res.source_type);
                     sub.updated_at = Some(res.updated_at);
+                    sub.import_dropped = Some(res.import_dropped);
+                    sub.import_notes = res.import_notes;
                     if let Some(error) = res.refresh_error {
                         failed_count += 1;
                         sub.status = Some("error".into());
@@ -2267,6 +2320,8 @@ proxy-groups:
                 source_type: None,
                 user_info: None,
                 updated_at: None,
+                import_dropped: None,
+                import_notes: Vec::new(),
             });
         crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg)
             .await
@@ -2349,6 +2404,8 @@ proxy-groups:
                 source_type: None,
                 user_info: None,
                 updated_at: None,
+                import_dropped: None,
+                import_notes: Vec::new(),
             });
         crate::api::auth_handlers::save_user_config_to_disk(config_dir_str, "admin", &admin_cfg)
             .await

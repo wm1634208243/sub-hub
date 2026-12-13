@@ -22,9 +22,113 @@ pub fn parse_node_link(link: &str, prefix: &str) -> Option<ProxyNode> {
         parse_hysteria2(raw, prefix)
     } else if raw.starts_with("tuic://") {
         parse_tuic(raw, prefix)
+    } else if raw.starts_with("anytls://") {
+        parse_anytls(raw, prefix)
+    } else if raw.starts_with("socks5://") || raw.starts_with("socks://") {
+        parse_socks(raw, prefix)
+    } else if raw.starts_with("http://") || raw.starts_with("https://") {
+        parse_http_proxy(raw, prefix)
     } else {
         None
     }
+}
+
+pub fn classify_node_link(link: &str, prefix: &str) -> Result<ProxyNode, Option<String>> {
+    let raw = link.trim();
+    if raw.is_empty() || raw.starts_with('#') || raw.starts_with("//") {
+        return Err(None);
+    }
+    if let Some(node) = parse_node_link(raw, prefix) {
+        return Ok(node);
+    }
+    Err(drop_reason(raw))
+}
+
+fn drop_reason(raw: &str) -> Option<String> {
+    let Some((scheme, _)) = raw.split_once("://") else {
+        return None;
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    let reason = match scheme.as_str() {
+        "vless" | "vmess" | "trojan" | "ss" | "hysteria2" | "hy2" | "tuic" | "anytls"
+        | "socks" | "socks5" => "这条链接格式不完整，没有导入。".to_string(),
+        "ssr" => "SSR 不导入。请让机场改成 SS、VLESS 或 Trojan。".to_string(),
+        "hysteria" => "Hysteria1 不导入。请换成 hysteria2:// 链接。".to_string(),
+        "wireguard" | "wg" => "WireGuard 不进订阅。请在客户端单独导入配置。".to_string(),
+        "http" | "https" => {
+            "这行是网页地址，不是节点。HTTP 代理要写成 http://账号:密码@主机:端口。".to_string()
+        }
+        other => format!(
+            "不认识的协议 {other}。能导入的是 vless、vmess、trojan、ss、hysteria2、tuic、anytls、socks5、http。"
+        ),
+    };
+    Some(reason)
+}
+
+fn parse_anytls(link: &str, prefix: &str) -> Option<ProxyNode> {
+    let mut node = parse_trojan(link, prefix)?;
+    node.node_type = "anytls".into();
+    Some(node)
+}
+
+fn parse_socks(link: &str, prefix: &str) -> Option<ProxyNode> {
+    let url = Url::parse(link).ok()?;
+    let server = url.host_str()?.to_string();
+    let port = url.port().unwrap_or(1080);
+    let tag = url
+        .fragment()
+        .map(|f| percent_decode_str(f).decode_utf8_lossy().to_string())
+        .unwrap_or_default();
+    let mut node = ProxyNode {
+        name: build_name(&tag, prefix),
+        node_type: "socks5".into(),
+        server,
+        port,
+        password: url.password().map(|value| value.to_string()),
+        udp: Some(true),
+        raw_name: Some(tag),
+        ..Default::default()
+    };
+    if !url.username().is_empty() {
+        node.extra.insert(
+            "username".into(),
+            serde_json::Value::String(percent_decode_str(url.username()).decode_utf8_lossy().to_string()),
+        );
+    }
+    Some(node)
+}
+
+fn parse_http_proxy(link: &str, prefix: &str) -> Option<ProxyNode> {
+    let url = Url::parse(link).ok()?;
+    if url.username().is_empty() && url.password().is_none() {
+        return None;
+    }
+    let server = url.host_str()?.to_string();
+    let port = url
+        .port()
+        .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
+    let tag = url
+        .fragment()
+        .map(|f| percent_decode_str(f).decode_utf8_lossy().to_string())
+        .unwrap_or_else(|| "HTTP".into());
+    let mut node = ProxyNode {
+        name: build_name(&tag, prefix),
+        node_type: "http".into(),
+        server,
+        port,
+        password: url.password().map(|value| value.to_string()),
+        udp: Some(false),
+        tls: Some(url.scheme() == "https"),
+        raw_name: Some(tag),
+        ..Default::default()
+    };
+    if !url.username().is_empty() {
+        node.extra.insert(
+            "username".into(),
+            serde_json::Value::String(percent_decode_str(url.username()).decode_utf8_lossy().to_string()),
+        );
+    }
+    Some(node)
 }
 
 fn build_name(raw_name: &str, prefix: &str) -> String {
@@ -538,5 +642,36 @@ mod tests {
         assert_eq!(nodes[1].node_type, "ss");
         assert_eq!(nodes[1].port, 8388);
         assert_eq!(nodes[1].cipher, Some("aes-256-gcm".into()));
+    }
+
+    #[test]
+    fn socks_http_and_anytls_import_while_old_protocols_explain_the_drop() {
+        let socks = classify_node_link("socks5://ada:secret@10.0.0.8:1080#家用", "").unwrap();
+        assert_eq!(socks.node_type, "socks5");
+        assert_eq!(socks.server, "10.0.0.8");
+        assert_eq!(socks.extra.get("username").and_then(|v| v.as_str()), Some("ada"));
+        let http = classify_node_link("http://ada:secret@10.0.0.9:8080#网页", "").unwrap();
+        assert_eq!(http.node_type, "http");
+        assert_eq!(http.port, 8080);
+        let anytls = classify_node_link(
+            "anytls://secret@edge.example:443?sni=www.cloudflare.com#边缘",
+            "",
+        )
+        .unwrap();
+        assert_eq!(anytls.node_type, "anytls");
+        assert_eq!(anytls.sni.as_deref(), Some("www.cloudflare.com"));
+        assert_eq!(
+            classify_node_link("ssr://abc", "").unwrap_err().as_deref(),
+            Some("SSR 不导入。请让机场改成 SS、VLESS 或 Trojan。")
+        );
+        assert_eq!(
+            classify_node_link("hysteria://host:443", "").unwrap_err().as_deref(),
+            Some("Hysteria1 不导入。请换成 hysteria2:// 链接。")
+        );
+        assert!(classify_node_link("https://example.com/sub", "")
+            .unwrap_err()
+            .unwrap()
+            .contains("网页地址"));
+        assert!(classify_node_link("# comment", "").unwrap_err().is_none());
     }
 }

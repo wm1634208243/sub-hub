@@ -20,7 +20,8 @@ use api::config_handlers::{
     admin_save_backup_settings_handler, clear_access_logs_handler, compile_transient_handler,
     get_access_logs_handler, get_config_handler, get_config_history_handler, inspect_nodes_handler,
     nodes_health_handler, preview_config_handler, preview_rename_handler, purge_config_handler,
-    refresh_subscriptions_handler, regenerate_token_handler, restore_config_history_handler,
+    issue_share_token_handler, refresh_subscriptions_handler, regenerate_token_handler,
+    restore_config_history_handler,
     rules_preview_handler, run_subscription_auto_refresh_scheduler, save_config_handler,
     serve_rules_js_handler, set_token_expiry_handler, subscription_refresh_status_handler,
     test_subscription_handler, validate_config_handler,
@@ -228,6 +229,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/config/purge", delete(purge_config_handler))
         .route("/api/regenerate-token", post(regenerate_token_handler))
+        .route("/api/config/share-token", post(issue_share_token_handler))
         .route("/api/set-token-expiry", post(set_token_expiry_handler))
         // Subscription Management APIs
         .route("/api/subscriptions/:id/nodes", get(inspect_nodes_handler))

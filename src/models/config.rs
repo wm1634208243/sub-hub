@@ -28,6 +28,10 @@ pub struct SubscriptionItem {
     pub user_info: Option<serde_json::Value>,
     #[serde(default)]
     pub updated_at: Option<String>,
+    #[serde(default)]
+    pub import_dropped: Option<usize>,
+    #[serde(default)]
+    pub import_notes: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -223,6 +227,11 @@ pub struct UserConfig {
     pub url_test_tolerance: u32,
     #[serde(default = "default_true")]
     pub url_test_lazy: bool,
+    /// Read-only subscription token. It can download a config and cannot open the panel.
+    #[serde(default)]
+    pub share_token: Option<String>,
+    #[serde(default)]
+    pub share_token_expires_at: Option<String>,
     #[serde(default = "default_2000")]
     pub latency_timeout_ms: u32,
     #[serde(default)]
@@ -501,6 +510,21 @@ impl UserConfig {
     pub fn marks_dead_nodes(&self) -> bool {
         self.dead_node_action.eq_ignore_ascii_case("mark")
     }
+
+    pub fn share_link_matches(&self, token: &str) -> bool {
+        self.share_token.as_deref() == Some(token)
+    }
+
+    pub fn share_link_active_at(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        let Some(exp) = self.share_token_expires_at.as_deref() else {
+            return false;
+        };
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp) {
+            now < dt
+        } else {
+            false
+        }
+    }
 }
 
 pub fn sanitize_probe_url(raw: &str) -> String {
@@ -568,6 +592,8 @@ impl Default for UserConfig {
             url_test_interval: default_url_test_interval(),
             url_test_tolerance: default_url_test_tolerance(),
             url_test_lazy: true,
+            share_token: None,
+            share_token_expires_at: None,
             latency_timeout_ms: 2000,
             custom_rename_rules: vec![],
             auto_test_scope: default_all(),
@@ -624,6 +650,14 @@ mod settings_tests {
         assert_eq!(custom.url_test_profile().tolerance, 2000);
         assert!(custom.probe_layer_is_http());
         assert!(custom.marks_dead_nodes());
+        let mut shared = UserConfig::default();
+        shared.share_token = Some("share_abc".into());
+        shared.share_token_expires_at = Some("2099-01-01T00:00:00Z".into());
+        assert!(shared.share_link_matches("share_abc"));
+        assert!(!shared.share_link_matches("rulehub_other"));
+        assert!(shared.share_link_active_at(chrono::Utc::now()));
+        shared.share_token_expires_at = Some("2000-01-01T00:00:00Z".into());
+        assert!(!shared.share_link_active_at(chrono::Utc::now()));
         assert_eq!(
             sanitize_probe_url("https://www.gstatic.com/generate_204"),
             "https://www.gstatic.com/generate_204"
