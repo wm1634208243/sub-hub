@@ -1898,6 +1898,8 @@ mod tests {
             source_type: None,
             user_info: None,
             updated_at: None,
+            import_dropped: None,
+            import_notes: Vec::new(),
         })
         .collect();
 
@@ -2037,6 +2039,8 @@ mod tests {
             source_type: None,
             user_info: None,
             updated_at: None,
+            import_dropped: None,
+            import_notes: Vec::new(),
         }];
 
         let result = aggregate_clash_yaml(&config, &SubscriptionFetcher::new())
@@ -2095,6 +2099,8 @@ mod tests {
                 "expire": 1788060000000_u64
             })),
             updated_at: None,
+            import_dropped: None,
+            import_notes: Vec::new(),
         }];
 
         let fetcher = SubscriptionFetcher::new();

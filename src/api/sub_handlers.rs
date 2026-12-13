@@ -205,7 +205,11 @@ pub async fn unified_sub_handler(
             "只读分享链接已到期",
         )
         .await;
-        return (StatusCode::FORBIDDEN, "只读分享链接已到期，请让对方重新生成").into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            "只读分享链接已到期，请让对方重新生成",
+        )
+            .into_response();
     }
 
     // Token Expiration Enforcement

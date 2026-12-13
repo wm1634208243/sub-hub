@@ -442,7 +442,11 @@ pub struct SubscriptionParse {
     pub notes: Vec<String>,
 }
 
-fn finish_parse(mut nodes: Vec<ProxyNode>, dropped: usize, mut notes: Vec<String>) -> SubscriptionParse {
+fn finish_parse(
+    mut nodes: Vec<ProxyNode>,
+    dropped: usize,
+    mut notes: Vec<String>,
+) -> SubscriptionParse {
     for node in &mut nodes {
         node.extra.remove("name");
     }

@@ -92,7 +92,11 @@ fn parse_socks(link: &str, prefix: &str) -> Option<ProxyNode> {
     if !url.username().is_empty() {
         node.extra.insert(
             "username".into(),
-            serde_json::Value::String(percent_decode_str(url.username()).decode_utf8_lossy().to_string()),
+            serde_json::Value::String(
+                percent_decode_str(url.username())
+                    .decode_utf8_lossy()
+                    .to_string(),
+            ),
         );
     }
     Some(node)
@@ -125,7 +129,11 @@ fn parse_http_proxy(link: &str, prefix: &str) -> Option<ProxyNode> {
     if !url.username().is_empty() {
         node.extra.insert(
             "username".into(),
-            serde_json::Value::String(percent_decode_str(url.username()).decode_utf8_lossy().to_string()),
+            serde_json::Value::String(
+                percent_decode_str(url.username())
+                    .decode_utf8_lossy()
+                    .to_string(),
+            ),
         );
     }
     Some(node)
@@ -649,7 +657,10 @@ mod tests {
         let socks = classify_node_link("socks5://ada:secret@10.0.0.8:1080#家用", "").unwrap();
         assert_eq!(socks.node_type, "socks5");
         assert_eq!(socks.server, "10.0.0.8");
-        assert_eq!(socks.extra.get("username").and_then(|v| v.as_str()), Some("ada"));
+        assert_eq!(
+            socks.extra.get("username").and_then(|v| v.as_str()),
+            Some("ada")
+        );
         let http = classify_node_link("http://ada:secret@10.0.0.9:8080#网页", "").unwrap();
         assert_eq!(http.node_type, "http");
         assert_eq!(http.port, 8080);
@@ -665,7 +676,9 @@ mod tests {
             Some("SSR 不导入。请让机场改成 SS、VLESS 或 Trojan。")
         );
         assert_eq!(
-            classify_node_link("hysteria://host:443", "").unwrap_err().as_deref(),
+            classify_node_link("hysteria://host:443", "")
+                .unwrap_err()
+                .as_deref(),
             Some("Hysteria1 不导入。请换成 hysteria2:// 链接。")
         );
         assert!(classify_node_link("https://example.com/sub", "")
