@@ -549,6 +549,35 @@
       color: #cbd5e1;
       background: rgba(2, 6, 23, 0.45);
     }
+
+    .alert-banner {
+      border: 1px solid rgba(251, 191, 36, 0.38);
+      background: rgba(120, 53, 15, 0.28);
+      border-radius: 1rem;
+      padding: 0.9rem 1rem;
+    }
+    .alert-banner.critical {
+      border-color: rgba(244, 63, 94, 0.5);
+      background: rgba(136, 19, 55, 0.22);
+    }
+    .alert-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem 0.75rem;
+      padding-top: 0.6rem;
+      margin-top: 0.6rem;
+      border-top: 1px solid rgba(251, 191, 36, 0.16);
+    }
+    .alert-banner input[type="number"] {
+      width: 3.4rem;
+      margin-left: 0.3rem;
+      padding: 0.2rem 0.35rem;
+      text-align: center;
+      background: rgba(2, 6, 23, 0.65);
+      color: #f8fafc;
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased selection:bg-cyan-500 selection:text-slate-950">
@@ -946,6 +975,40 @@
 
           <p class="text-xs text-slate-400 leading-relaxed">保存后客户端会看到 {{ plannedVisibleGroups.filter(name => !String(name).includes('自动切换')).join('、') }}。有节点的国家各有一个自动切换组，认不出国家的进「未识别」。</p>
 
+          <section
+            v-if="trafficAlerts.length"
+            class="alert-banner"
+            :class="{ critical: trafficAlerts.some(item => item.level === 'critical') }"
+            aria-label="订阅提醒"
+          >
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 class="text-sm font-bold text-amber-100">订阅提醒</h2>
+                <p class="text-xs text-amber-100/70 mt-1 leading-relaxed">这些订阅快到期，或者流量已经用过提醒线。改数字只影响这里的提醒，不会改机场套餐。</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-3 text-xs text-amber-100/80">
+                <label>流量超过
+                  <input type="number" min="50" max="100" class="rounded border border-amber-500/30" :value="quotaAlertPercent" @change="setQuotaAlert" />
+                  %
+                </label>
+                <label>
+                  <input type="number" min="1" max="60" class="rounded border border-amber-500/30" :value="expireAlertDays" @change="setExpireAlert" />
+                  天内到期
+                </label>
+              </div>
+            </div>
+            <div v-for="alert in trafficAlerts" :key="alert.key" class="alert-row">
+              <div class="min-w-0">
+                <p class="text-sm font-semibold text-white">{{ alert.title }}</p>
+                <p class="text-xs text-amber-100/80 mt-0.5">{{ alert.detail }}</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" @click="openEditSubModal(alert.sub)" class="px-2.5 py-1 rounded-lg border border-amber-400/40 text-xs text-amber-100 hover:bg-amber-500/10">编辑订阅</button>
+                <button type="button" @click="dismissAlert(alert.key)" class="px-2.5 py-1 rounded-lg text-xs text-amber-100/70 hover:text-white">这次先不看</button>
+              </div>
+            </div>
+          </section>
+
           <!-- 云端托管模式：专属全格式聚合直链 Banner -->
           <div v-if="storageMode === 'cloud' && !currentUser.isGuest" class="bg-gradient-to-r from-slate-900 via-slate-900 to-slate-850 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-3.5">
             <!-- 标题与状态行 -->
@@ -1234,6 +1297,17 @@
                 ></div>
               </div>
             </div>
+            <div class="flex flex-wrap items-center gap-3 text-xs text-slate-400 pt-1">
+              <span>提醒线</span>
+              <label>流量超过
+                <input type="number" min="50" max="100" :value="quotaAlertPercent" @change="setQuotaAlert" class="w-14 ml-1 px-1 py-0.5 rounded border border-slate-700 bg-slate-950 text-white text-center" />
+                %
+              </label>
+              <label>
+                <input type="number" min="1" max="60" :value="expireAlertDays" @change="setExpireAlert" class="w-14 px-1 py-0.5 rounded border border-slate-700 bg-slate-950 text-white text-center" />
+                天内到期
+              </label>
+            </div>
           </div>
 
           <!-- 订阅源列表 -->
@@ -1291,12 +1365,10 @@
                     <span v-else-if="sub.status === 'error'" :title="sub.error || '上游订阅响应错误'" class="text-[11px] bg-rose-500/10 text-rose-400 px-2 py-0.5 rounded-full border border-rose-500/20">错误</span>
                     <span v-else class="text-[11px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/20 font-mono">{{ sub.nodesCount || 0 }} 节点</span>
                   </div>
-                  <div v-if="subscriptionRefreshStatuses[sub.id]" class="sub-card-refresh">
-                    <span>最近刷新 {{ subscriptionRefreshStatuses[sub.id].lastRefreshAt ? formatFullTime(subscriptionRefreshStatuses[sub.id].lastRefreshAt) : '暂无' }}</span>
-                    <span v-if="subscriptionRefreshStatuses[sub.id].nextRefreshAt">下次 {{ formatFullTime(subscriptionRefreshStatuses[sub.id].nextRefreshAt) }}</span>
-                    <span :class="subscriptionRefreshStatuses[sub.id].status === 'success' ? 'text-emerald-400' : subscriptionRefreshStatuses[sub.id].status === 'stale' || subscriptionRefreshStatuses[sub.id].status === 'running' ? 'text-amber-400' : subscriptionRefreshStatuses[sub.id].status === 'scheduled' ? 'text-slate-500' : 'text-rose-400'">
-                      {{ subscriptionRefreshStatuses[sub.id].status === 'success' ? '成功' : subscriptionRefreshStatuses[sub.id].status === 'stale' ? '使用缓存' : subscriptionRefreshStatuses[sub.id].status === 'running' ? '刷新中' : subscriptionRefreshStatuses[sub.id].status === 'scheduled' ? '等待自动刷新' : '失败' }}
-                    </span>
+                  <div class="sub-card-refresh">
+                    <span>{{ subHealthLine(sub).refreshText }}</span>
+                    <span v-if="subHealthLine(sub).nextText">下次 {{ subHealthLine(sub).nextText }}</span>
+                    <span :class="subHealthLine(sub).tone">{{ subHealthLine(sub).stateText }}</span>
                   </div>
                   <p class="text-xs font-mono text-slate-500 break-all select-all">{{ sub.url }}</p>
                   <p v-if="sub.status === 'error' && sub.error" class="text-xs text-rose-400 break-words">失败：{{ sub.error }}</p>
@@ -1438,6 +1510,34 @@
               </div>
             </div>
           </div>
+
+          <section class="bg-slate-950/40 border border-slate-800/80 rounded-2xl p-4 space-y-3">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 class="text-sm font-bold text-white">重复节点</h3>
+                <p class="text-xs text-slate-400 mt-1 leading-relaxed max-w-2xl">完全相同的节点可以在生成时只留一份。同名但配置不同、或同一地址不同协议的节点不会自动合并，避免把两条线路收成一条。</p>
+              </div>
+              <button type="button" @click="scanDuplicates" :disabled="duplicateScanBusy" class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-semibold">
+                {{ duplicateScanBusy ? '检查中...' : '检查重复' }}
+              </button>
+            </div>
+            <p v-if="duplicateScanNeedsCloud" class="text-xs text-amber-300/90 leading-relaxed">本机模式不能替你去拉上游链接。登录云端账号后，「检查重复」会在服务器上对比节点。</p>
+            <p v-else-if="!duplicateAudit" class="text-xs text-slate-500">还没检查。保存前的预览也会把结果留在这里。</p>
+            <template v-else>
+              <p class="text-xs text-slate-300 leading-relaxed">{{ duplicateAuditSummary }}</p>
+              <div v-if="duplicateAudit.exactDuplicateCount > 0" class="flex flex-wrap items-center gap-2">
+                <button v-if="!config.deduplicateNodes" type="button" @click="keepFirstDuplicateCopy" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">生成时只留一份</button>
+                <span v-else class="text-xs text-emerald-300">已经打开「去除重复节点」。完全相同的节点生成时只留先出现的那份，各订阅组里仍保留自己的入口。</span>
+              </div>
+              <div v-for="(item, index) in duplicateExamples" :key="index" class="rounded-xl border border-slate-800 bg-slate-950/50 p-3 space-y-2">
+                <p class="text-xs text-slate-300 leading-relaxed">{{ item.text }}</p>
+                <div v-if="item.example.category !== 'exact'" class="flex flex-wrap gap-2">
+                  <button type="button" @click="prefixDuplicateSource(item.example)" class="px-2.5 py-1 rounded-lg border border-cyan-500/40 text-cyan-200 text-xs">给后出现的源加前缀</button>
+                  <button type="button" @click="disableDuplicateSource(item.example)" class="px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-200 text-xs">停用后出现的订阅</button>
+                </div>
+              </div>
+            </template>
+          </section>
 
 
           <details class="panel-fold">
@@ -6981,6 +7081,9 @@ function main(config, profileName) {
         const showSavePreview = ref(false);
         const savePreview = ref(null);
         const savePreviewBusy = ref(false);
+        const duplicateAudit = ref(null);
+        const duplicateScanBusy = ref(false);
+        const dismissedAlerts = ref({});
         const promoteForm = ref({ username: '', password: '', confirmPassword: '' });
         const compilingLocalTarget = ref('');
         const authMode = ref('login'); // 'login' | 'register'
@@ -7415,6 +7518,8 @@ function main(config, profileName) {
           enableDeadNodeFilter: false,
           enableLatencySort: false,
           deduplicateNodes: true,
+          quotaAlertPercent: 80,
+          expireAlertDays: 7,
           latencyTimeoutMs: 2000,
           customRenameRules: [],
           nameservers: ['223.5.5.5', '119.29.29.29'],
@@ -8639,6 +8744,229 @@ function main(config, profileName) {
           return `重复 ${exact} 组完全相同，${sameName} 组同名不同配置，${sameEndpoint} 组同服务器不同协议。${lines.join(' ')}${dedupeNote}`;
         };
 
+        const quotaAlertPercent = computed(() => {
+          const n = Number(config.value.quotaAlertPercent);
+          if (!Number.isFinite(n)) return 80;
+          return Math.min(100, Math.max(50, Math.round(n)));
+        });
+
+        const expireAlertDays = computed(() => {
+          const n = Number(config.value.expireAlertDays);
+          if (!Number.isFinite(n)) return 7;
+          return Math.min(60, Math.max(1, Math.round(n)));
+        });
+
+        const setQuotaAlert = (event) => {
+          const n = Math.min(100, Math.max(50, Math.round(Number(event.target.value) || 80)));
+          config.value.quotaAlertPercent = n;
+          event.target.value = n;
+          markDirty();
+        };
+
+        const setExpireAlert = (event) => {
+          const n = Math.min(60, Math.max(1, Math.round(Number(event.target.value) || 7)));
+          config.value.expireAlertDays = n;
+          event.target.value = n;
+          markDirty();
+        };
+
+        const dismissAlert = (key) => {
+          dismissedAlerts.value = { ...dismissedAlerts.value, [key]: true };
+        };
+
+        const subscriptionExpireMs = (sub) => {
+          if (sub.customExpire) {
+            const ms = new Date(`${sub.customExpire}T23:59:59`).getTime();
+            return Number.isFinite(ms) ? ms : null;
+          }
+          if (sub.userInfo && sub.userInfo.expire > 0) return sub.userInfo.expire;
+          return null;
+        };
+
+        const trafficAlerts = computed(() => {
+          const alerts = [];
+          const dismissed = dismissedAlerts.value;
+          for (const sub of config.value.subscriptions || []) {
+            if (!sub || sub.enabled === false) continue;
+            const info = sub.userInfo;
+            if (info && info.total > 0) {
+              const percent = Number(info.percentUsed);
+              if (Number.isFinite(percent) && percent >= quotaAlertPercent.value) {
+                const level = percent >= 95 ? 'critical' : 'warn';
+                const key = `${sub.id}:quota:${Math.round(percent)}`;
+                if (!dismissed[key]) {
+                  alerts.push({
+                    key,
+                    level,
+                    sub,
+                    title: sub.name,
+                    detail: percent >= 100
+                      ? '流量已用完'
+                      : `流量已用 ${percent}%，超过 ${quotaAlertPercent.value}% 提醒线`
+                  });
+                }
+              }
+            }
+            const exp = subscriptionExpireMs(sub);
+            if (exp) {
+              const days = Math.ceil((exp - Date.now()) / 86400000);
+              if (days <= expireAlertDays.value) {
+                const key = `${sub.id}:expire:${days}`;
+                if (!dismissed[key]) {
+                  alerts.push({
+                    key,
+                    level: days <= 0 ? 'critical' : 'warn',
+                    sub,
+                    title: sub.name,
+                    detail: days <= 0 ? '已经到期' : `还剩 ${days} 天，进入 ${expireAlertDays.value} 天提醒`
+                  });
+                }
+              }
+            }
+          }
+          alerts.sort((a, b) => (a.level === b.level ? 0 : a.level === 'critical' ? -1 : 1));
+          return alerts;
+        });
+
+        const subHealthLine = (sub) => {
+          const refresh = subscriptionRefreshStatuses.value[sub.id];
+          const health = (healthResults.value?.subscriptionResults || []).find(
+            item => item && (item.subscriptionId === sub.id || item.name === sub.name)
+          );
+          const refreshed = refresh?.lastRefreshAt || sub.updatedAt;
+          const refreshText = refreshed ? `刷新 ${formatFullTime(refreshed)}` : '尚未刷新';
+          const nextText = refresh?.nextRefreshAt ? formatFullTime(refresh.nextRefreshAt) : '';
+          let stateText = '尚未测速';
+          let tone = 'text-slate-500';
+          if (health) {
+            const alive = health.aliveCount || 0;
+            const dead = health.deadCount || 0;
+            const total = health.nodesCount || (alive + dead);
+            if (health.status === 'error') {
+              stateText = '抓取失败';
+              tone = 'text-rose-300';
+            } else if (health.status === 'stale') {
+              stateText = `用的是上次缓存 · 存活 ${alive}/${total}`;
+              tone = 'text-amber-300';
+            } else if (dead > 0) {
+              stateText = `存活 ${alive}/${total}，离线 ${dead}`;
+              tone = 'text-amber-300';
+            } else {
+              stateText = `存活 ${alive}/${total}`;
+              tone = 'text-emerald-300';
+            }
+          } else if (sub.status === 'error') {
+            stateText = '上次抓取失败';
+            tone = 'text-rose-300';
+          } else if (refresh?.status === 'stale') {
+            stateText = '用的是上次缓存';
+            tone = 'text-amber-300';
+          } else if (refresh?.status === 'failure') {
+            stateText = '刷新失败';
+            tone = 'text-rose-300';
+          }
+          return { refreshText, nextText, stateText, tone };
+        };
+
+        const duplicateScanNeedsCloud = computed(() => currentUser.value.isGuest || storageMode.value === 'local' || !token.value);
+
+        const rememberDuplicateAudit = (audit) => {
+          if (audit && typeof audit === 'object') duplicateAudit.value = audit;
+        };
+
+        const duplicateAuditSummary = computed(() => formatDuplicateAudit(duplicateAudit.value) || '没有发现重复节点。');
+
+        const duplicateExamples = computed(() => {
+          const examples = duplicateAudit.value?.examples || [];
+          return examples.slice(0, 8).map(example => {
+            const label = example.category === 'exact'
+              ? '完全相同'
+              : example.category === 'same-name'
+                ? '同名但配置不同'
+                : '同一地址，协议不同';
+            return {
+              example,
+              text: `${label}：${example.name}。先出现在「${example.firstSource}」，后又出现在「${example.duplicateSource}」。`
+            };
+          });
+        });
+
+        const findLaterSubscription = (example) => {
+          const subs = config.value.subscriptions || [];
+          const matches = subs.filter(sub => sub && sub.name === example.duplicateSource);
+          if (example.duplicateSource !== example.firstSource) return matches[0] || null;
+          return matches[1] || null;
+        };
+
+        const keepFirstDuplicateCopy = async () => {
+          config.value.deduplicateNodes = true;
+          markDirty();
+          const ok = await saveConfig(true);
+          if (ok) showToast('已保存：完全相同的节点生成时只留先出现的那份。');
+        };
+
+        const prefixDuplicateSource = async (example) => {
+          const sub = findLaterSubscription(example);
+          if (!sub) {
+            showToast('找不到后出现的那条订阅', 'error');
+            return;
+          }
+          if (sub.prefix) {
+            showToast(`「${sub.name}」已经有前缀 ${sub.prefix}，没有改掉。`);
+            return;
+          }
+          const raw = String(sub.name || '源').replace(/\s+/g, '').slice(0, 8);
+          sub.prefix = raw || '源';
+          markDirty();
+          const ok = await saveConfig(true);
+          if (ok) showToast(`已给「${sub.name}」加上前缀「${sub.prefix}」，并保存。它的节点名会和先出现的源分开。`);
+        };
+
+        const disableDuplicateSource = async (example) => {
+          const sub = findLaterSubscription(example);
+          if (!sub) {
+            showToast('找不到后出现的那条订阅', 'error');
+            return;
+          }
+          if (!confirm(`停用订阅「${sub.name}」？它独有的节点也会一起停用，不只是重复的那几条。`)) return;
+          sub.enabled = false;
+          await toggleSubEnabled(sub);
+        };
+
+        const scanDuplicates = async () => {
+          if (currentUser.value.isGuest || storageMode.value === 'local' || !token.value) {
+            showToast('检查重复需要登录云端账号', 'warning');
+            return;
+          }
+          duplicateScanBusy.value = true;
+          try {
+            const response = await fetch('/api/config/validate', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token.value}`
+              },
+              body: JSON.stringify(config.value)
+            });
+            const validation = await response.json();
+            if (!response.ok || !validation.valid) {
+              showToast(validation.error || '检查失败', 'error');
+              return;
+            }
+            rememberDuplicateAudit(validation.duplicateAudit || {
+              exactDuplicateCount: 0,
+              sameNameDifferentConfigCount: 0,
+              sameEndpointDifferentProtocolCount: 0,
+              examples: []
+            });
+            showToast(duplicateAuditSummary.value);
+          } catch (err) {
+            showToast('检查重复失败', 'error');
+          } finally {
+            duplicateScanBusy.value = false;
+          }
+        };
+
         const openSavePreview = async () => {
           const enabledSubscriptions = (config.value.subscriptions || []).filter(s => s && s.enabled !== false).length;
           if (currentUser.value.isGuest || storageMode.value === 'local') {
@@ -8684,6 +9012,7 @@ function main(config, profileName) {
               warnings: validation.warnings || [],
               duplicateText: formatDuplicateAudit(validation.duplicateAudit)
             };
+            rememberDuplicateAudit(validation.duplicateAudit);
           } catch (err) {
             showSavePreview.value = false;
             showToast('无法生成保存预览', 'error');
@@ -8731,6 +9060,7 @@ function main(config, profileName) {
                 showToast(validation.error || '配置校验失败，未保存', 'error');
                 return false;
               }
+              rememberDuplicateAudit(validation.duplicateAudit);
             }
 
             const res = await fetch('/api/config', {
@@ -10294,6 +10624,22 @@ function main(config, profileName) {
           savePreviewBusy,
           openSavePreview,
           confirmSavePreview,
+          trafficAlerts,
+          quotaAlertPercent,
+          expireAlertDays,
+          setQuotaAlert,
+          setExpireAlert,
+          dismissAlert,
+          subHealthLine,
+          duplicateAudit,
+          duplicateScanNeedsCloud,
+          duplicateScanBusy,
+          duplicateAuditSummary,
+          duplicateExamples,
+          scanDuplicates,
+          keepFirstDuplicateCopy,
+          prefixDuplicateSource,
+          disableDuplicateSource,
           promoteForm,
           promoteGuestToCloud,
           login,

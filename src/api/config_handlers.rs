@@ -2041,6 +2041,14 @@ mod tests {
             serde_json::from_value::<UserConfig>(serde_json::json!({ "deduplicateNodes": false }))
                 .unwrap();
         assert!(!opted_out.deduplicate_nodes);
+        assert_eq!(missing.quota_alert_percent, 80);
+        assert_eq!(missing.expire_alert_days, 7);
+        let custom = serde_json::from_value::<UserConfig>(
+            serde_json::json!({ "quotaAlertPercent": 90, "expireAlertDays": 3 }),
+        )
+        .unwrap();
+        assert_eq!(custom.quota_alert_percent, 90);
+        assert_eq!(custom.expire_alert_days, 3);
     }
 
     #[test]

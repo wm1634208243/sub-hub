@@ -36,6 +36,12 @@ fn default_true() -> bool {
 fn default_60() -> u32 {
     60
 }
+fn default_quota_alert_percent() -> u8 {
+    80
+}
+fn default_expire_alert_days() -> u16 {
+    7
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomRenameRule {
@@ -146,6 +152,12 @@ pub struct UserConfig {
     pub enable_latency_sort: bool,
     #[serde(default = "default_true")]
     pub deduplicate_nodes: bool,
+    /// Panel warns when a subscription has used at least this percent of its quota.
+    #[serde(default = "default_quota_alert_percent")]
+    pub quota_alert_percent: u8,
+    /// Panel warns when a subscription expires within this many days.
+    #[serde(default = "default_expire_alert_days")]
+    pub expire_alert_days: u16,
     #[serde(default = "default_2000")]
     pub latency_timeout_ms: u32,
     #[serde(default)]
@@ -438,6 +450,8 @@ impl Default for UserConfig {
             enable_dead_node_filter: false,
             enable_latency_sort: false,
             deduplicate_nodes: true,
+            quota_alert_percent: default_quota_alert_percent(),
+            expire_alert_days: default_expire_alert_days(),
             latency_timeout_ms: 2000,
             custom_rename_rules: vec![],
             auto_test_scope: default_all(),
