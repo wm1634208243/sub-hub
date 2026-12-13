@@ -293,7 +293,11 @@ function main(config, profileName) {{
             .unwrap_or_else(|_| "\"http://cp.cloudflare.com/generate_204\"".into()),
         url_test_interval = data.url_test_profile().interval,
         url_test_tolerance = data.url_test_profile().tolerance,
-        url_test_lazy = if data.url_test_profile().lazy { "true" } else { "false" },
+        url_test_lazy = if data.url_test_profile().lazy {
+            "true"
+        } else {
+            "false"
+        },
     )
 }
 

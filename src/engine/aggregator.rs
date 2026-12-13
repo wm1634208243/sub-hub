@@ -1364,10 +1364,13 @@ async fn try_proxy_tunnel(
     use tokio::time::{timeout, Duration};
 
     let limit = Duration::from_millis(timeout_ms.max(1));
-    let mut stream = timeout(limit, TcpStream::connect((proxy.server.as_str(), proxy.port)))
-        .await
-        .map_err(|_| "可用性探测超时".to_string())?
-        .map_err(|err| format!("连不上代理端口: {err}"))?;
+    let mut stream = timeout(
+        limit,
+        TcpStream::connect((proxy.server.as_str(), proxy.port)),
+    )
+    .await
+    .map_err(|_| "可用性探测超时".to_string())?
+    .map_err(|err| format!("连不上代理端口: {err}"))?;
     let username = extra_string(proxy, "username");
     let password = proxy
         .password
@@ -1460,10 +1463,8 @@ pub fn http_connect_request(
     let mut request = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n");
     if let (Some(user), Some(pass)) = (username.filter(|v| !v.is_empty()), password) {
         let raw = format!("{user}:{pass}");
-        let token = base64::Engine::encode(
-            &base64::engine::general_purpose::STANDARD,
-            raw.as_bytes(),
-        );
+        let token =
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, raw.as_bytes());
         request.push_str(&format!("Proxy-Authorization: Basic {token}\r\n"));
     }
     request.push_str("Proxy-Connection: close\r\n\r\n");
@@ -1526,74 +1527,74 @@ pub async fn batch_test_proxies_health_layered(
         .map(|(index, proxy)| {
             let destination = destination.clone();
             async move {
-            let started = Instant::now();
-            let test = async {
-                let mut addresses = lookup_host((proxy.server.as_str(), proxy.port))
-                    .await
-                    .map_err(|e| format!("DNS 解析失败: {}", e))?;
-                let mut last_error = None;
-                while let Some(address) = addresses.next() {
-                    match TcpStream::connect(address).await {
-                        Ok(_) => return Ok::<(), String>(()),
-                        Err(e) => last_error = Some(e.to_string()),
+                let started = Instant::now();
+                let test = async {
+                    let mut addresses = lookup_host((proxy.server.as_str(), proxy.port))
+                        .await
+                        .map_err(|e| format!("DNS 解析失败: {}", e))?;
+                    let mut last_error = None;
+                    while let Some(address) = addresses.next() {
+                        match TcpStream::connect(address).await {
+                            Ok(_) => return Ok::<(), String>(()),
+                            Err(e) => last_error = Some(e.to_string()),
+                        }
                     }
-                }
-                Err(last_error.unwrap_or_else(|| "DNS 未返回可连接地址".into()))
-            };
+                    Err(last_error.unwrap_or_else(|| "DNS 未返回可连接地址".into()))
+                };
 
-            let (alive, tcp_error) = match timeout(Duration::from_millis(timeout_ms.max(1)), test).await
-            {
-                Ok(Ok(())) => (true, None),
-                Ok(Err(error)) => (false, Some(format!("TCP 连接失败: {}", error))),
-                Err(_) => (false, Some(format!("连接超时 ({} ms)", timeout_ms.max(1)))),
-            };
-            let latency = if alive {
-                started.elapsed().as_millis() as u64
-            } else {
-                0
-            };
-            let kind = proxy.node_type.to_ascii_lowercase();
-            let can_tunnel = matches!(kind.as_str(), "http" | "socks5" | "socks");
-            let (usable, usability, test_method, error) = if !alive {
-                (None, "unreachable", "tcp-connect", tcp_error)
-            } else if layer == ProbeLayer::Tcp || !can_tunnel {
-                (
-                    None,
-                    if layer == ProbeLayer::Tcp {
-                        "not-tested"
-                    } else {
-                        "client-only"
-                    },
-                    "tcp-connect",
-                    None,
-                )
-            } else if let Some((host, port)) = destination.as_ref() {
-                match try_proxy_tunnel(&proxy, host, port, timeout_ms).await {
-                    Ok(()) => (Some(true), "open", "proxy-tunnel", None),
-                    Err(err) => (Some(false), "closed", "proxy-tunnel", Some(err)),
+                let (alive, tcp_error) =
+                    match timeout(Duration::from_millis(timeout_ms.max(1)), test).await {
+                        Ok(Ok(())) => (true, None),
+                        Ok(Err(error)) => (false, Some(format!("TCP 连接失败: {}", error))),
+                        Err(_) => (false, Some(format!("连接超时 ({} ms)", timeout_ms.max(1)))),
+                    };
+                let latency = if alive {
+                    started.elapsed().as_millis() as u64
+                } else {
+                    0
+                };
+                let kind = proxy.node_type.to_ascii_lowercase();
+                let can_tunnel = matches!(kind.as_str(), "http" | "socks5" | "socks");
+                let (usable, usability, test_method, error) = if !alive {
+                    (None, "unreachable", "tcp-connect", tcp_error)
+                } else if layer == ProbeLayer::Tcp || !can_tunnel {
+                    (
+                        None,
+                        if layer == ProbeLayer::Tcp {
+                            "not-tested"
+                        } else {
+                            "client-only"
+                        },
+                        "tcp-connect",
+                        None,
+                    )
+                } else if let Some((host, port)) = destination.as_ref() {
+                    match try_proxy_tunnel(&proxy, host, port, timeout_ms).await {
+                        Ok(()) => (Some(true), "open", "proxy-tunnel", None),
+                        Err(err) => (Some(false), "closed", "proxy-tunnel", Some(err)),
+                    }
+                } else {
+                    (
+                        Some(false),
+                        "closed",
+                        "proxy-tunnel",
+                        Some("测速地址无效".into()),
+                    )
+                };
+                ProbeResult {
+                    proxy_index: index,
+                    test_target: format!("{}:{}", proxy.server, proxy.port),
+                    test_method,
+                    name: proxy.name,
+                    server: proxy.server,
+                    port: proxy.port,
+                    alive,
+                    tcp_alive: alive,
+                    usable,
+                    usability,
+                    latency,
+                    error,
                 }
-            } else {
-                (
-                    Some(false),
-                    "closed",
-                    "proxy-tunnel",
-                    Some("测速地址无效".into()),
-                )
-            };
-            ProbeResult {
-                proxy_index: index,
-                test_target: format!("{}:{}", proxy.server, proxy.port),
-                test_method,
-                name: proxy.name,
-                server: proxy.server,
-                port: proxy.port,
-                alive,
-                tcp_alive: alive,
-                usable,
-                usability,
-                latency,
-                error,
-            }
             }
         })
         .buffer_unordered(64)
