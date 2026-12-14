@@ -8,7 +8,8 @@ export default defineConfig({
     headless: true,
   },
   webServer: {
-    command: 'target/release/subhub --port 3099 --config-dir /tmp/subhub-panel-e2e',
+    command:
+      'SUBHUB_ADMIN_PASSWORD=e2e-admin-pass-2026 target/release/subhub --port 3099 --config-dir /tmp/subhub-panel-e2e',
     cwd: '.',
     port: 3099,
     reuseExistingServer: false,
