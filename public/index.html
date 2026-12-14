@@ -4555,11 +4555,11 @@
                     <button 
                       type="button" 
                       @click="quickBindCurrentPort" 
-                      :disabled="!domainHost.trim()"
-                      class="px-3.5 py-2.5 bg-cyan-950/60 hover:bg-cyan-900/80 text-cyan-300 border border-cyan-500/40 text-xs font-semibold rounded-xl shadow-lg shadow-cyan-500/10 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                      title="仅在确需对外暴露应用端口时使用（如内网调试）；公网推荐反向代理 + 标准 HTTPS 域名"
+                      :disabled="!domainHost.trim() || !canQuickBindListenPort"
+                      class="px-3.5 py-2.5 bg-cyan-950/60 hover:bg-cyan-900/80 disabled:opacity-40 text-cyan-300 border border-cyan-500/40 text-xs font-semibold rounded-xl shadow-lg shadow-cyan-500/10 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      :title="canQuickBindListenPort ? '将公开地址设为 http://域名:' + subhubListenPort + '（仅当浏览器直连该监听端口时可用）' : '通过标准 HTTPS 域名打开面板时不可用，请保存 https://域名'"
                     >
-                      <span>⚡ 绑定当前端口 (:{{ currentAppPort }})</span>
+                      <span>⚡ 绑定监听端口 (:{{ subhubListenPort }})</span>
                     </button>
                     <button 
                       type="button" 
@@ -5702,7 +5702,7 @@
             </button>
             <button 
               type="button" 
-              @click="sslModalTab = 'direct'; sslEngine = 'direct'; sslPort = currentAppPort"
+              @click="sslModalTab = 'direct'; sslEngine = 'direct'; sslPort = subhubListenPort"
               :class="sslModalTab === 'direct' ? 'bg-purple-500/20 text-purple-300 font-bold border border-purple-500/30' : 'text-slate-400 hover:text-white border border-transparent'"
               class="py-1.5 rounded-lg text-center transition-all cursor-pointer text-[11px]"
             >
@@ -5745,7 +5745,7 @@
               </div>
             </div>
             <p class="text-[11px] text-slate-400 leading-relaxed bg-slate-900 p-2.5 rounded-xl border border-slate-800">
-              💡 <strong>说明</strong>：Caddy 将在后台监听所选端口，并将流量全自动反代至本机运行的 SubHub 核心 (:{{ currentAppPort }})。
+              💡 <strong>说明</strong>：Caddy 在 443 等端口终止 TLS，并将流量反代至 Sub Hub 监听端口 <code class="font-mono text-amber-200">127.0.0.1:{{ subhubListenPort }}</code>。
             </p>
           </div>
 
@@ -5757,7 +5757,7 @@
               </div>
               <ol class="list-decimal list-inside text-[11px] text-slate-300 space-y-1 leading-relaxed">
                 <li>在 Cloudflare DNS 将 <code class="text-cyan-300">{{ cleanHostnameInput }}</code> 设为 <strong>🟠 橙色云朵 (已代理)</strong>；</li>
-                <li>在 Cloudflare <strong>Rules ➔ Origin Rules</strong> 中将 443 端口重写至 <strong>{{ currentAppPort }}</strong>；</li>
+                <li>在 Cloudflare <strong>Rules ➔ Origin Rules</strong> 中将源站端口指向 Sub Hub 监听端口 <strong>{{ subhubListenPort }}</strong>；</li>
                 <li>在 SSL/TLS 中选择 <strong>Flexible</strong>（或点击下方按钮生成自签证书并选 <strong>Full</strong>）。</li>
               </ol>
             </div>
@@ -5814,7 +5814,7 @@
             <div class="bg-purple-950/20 border border-purple-500/30 p-3 rounded-xl space-y-1.5 text-purple-200">
               <div class="font-bold text-xs text-purple-300">🚀 原生端口直连模式</div>
               <p class="text-[11px] text-slate-300 leading-relaxed">
-                直接使用当前服务端口 (:{{ currentAppPort }}) 生成全站直链，无需任何反向代理配置。
+                直接使用 Sub Hub 监听端口 (:{{ subhubListenPort }}) 作为公开直链（不推荐公网暴露）。
               </p>
             </div>
           </div>

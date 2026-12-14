@@ -821,6 +821,7 @@
           customDomain: '',
           enableHttpsRedirect: false,
           allowRegistration: true,
+          serverPort: 3000,
           updatedAt: null
         });
         const domainScheme = ref('https');
@@ -3931,7 +3932,7 @@
             return systemSettings.value.customDomain;
           }
           const host = cleanHostnameInput.value;
-          const port = sslPort.value || currentAppPort.value;
+          const port = sslPort.value || subhubListenPort.value;
           if (sslModalTab.value === 'direct' || sslEngine.value === 'direct') {
             return (port === '80' || port === '443') ? `http://${host}` : `http://${host}:${port}`;
           }
@@ -3942,7 +3943,7 @@
 
         const targetPreviewUrl = computed(() => {
           const host = cleanHostnameInput.value;
-          const port = sslPort.value || currentAppPort.value;
+          const port = sslPort.value || subhubListenPort.value;
           const proto = window.location.protocol;
           if (sslEngine.value === 'direct') {
             return (port === '80' || port === '443') ? `${proto}//${host}/api/sub?token=...` : `${proto}//${host}:${port}/api/sub?token=...`;
@@ -3957,19 +3958,26 @@
         });
 
         const quickBindCurrentPort = async () => {
+          if (!canQuickBindListenPort.value) {
+            return showToast(
+              '您正通过反向代理的标准 HTTPS 域名访问面板（地址栏无监听端口）。请使用 https://域名 保存公开地址；若需绑定应用端口，请在浏览器中直接打开 Sub Hub 监听端口。',
+              'error'
+            );
+          }
           const host = domainHostForReverseProxy(domainHost.value);
           if (!host) {
             return showToast('请先在输入框填入您的域名', 'error');
           }
+          const listen = subhubListenPort.value;
           const okPortBind = await askConfirm({
             title: '绑定非标准端口直链',
-            body: `将把公开地址设为 http://${host}:${currentAppPort.value}。对外访问通常应使用反向代理提供的 HTTPS 标准域名（无端口）。确定继续？`,
-            confirmLabel: '绑定当前端口'
+            body: `将把公开地址设为 http://${host}:${listen}（Sub Hub 监听端口）。对外访问通常应使用反向代理提供的 HTTPS 标准域名（无端口）。确定继续？`,
+            confirmLabel: '绑定监听端口'
           });
           if (!okPortBind) return;
           domainScheme.value = 'http';
           domainHost.value = host;
-          domainPort.value = currentAppPort.value;
+          domainPort.value = listen;
           await saveSystemDomainSettings();
         };
 
@@ -4103,19 +4111,31 @@
           return hostOnly || 'sub.yourdomain.com';
         });
 
-        const currentAppPort = computed(() => {
-          return window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+        /** Sub Hub 进程实际监听端口（来自系统设置，非浏览器地址栏对外端口） */
+        const subhubListenPort = computed(() => {
+          const configured = Number(systemSettings.value?.serverPort);
+          if (Number.isFinite(configured) && configured > 0 && configured <= 65535) {
+            return String(configured);
+          }
+          if (window.location.port) return window.location.port;
+          return '3000';
+        });
+
+        /** 仅当浏览器 URL 显式带有与监听端口一致的端口时，才允许「绑定监听端口」 */
+        const canQuickBindListenPort = computed(() => {
+          const browserPort = window.location.port;
+          return !!browserPort && browserPort === subhubListenPort.value;
         });
 
         const caddyConfigPreview = computed(() => {
           const host = domainHostForReverseProxy(domainHost.value) || cleanHostnameInput.value;
-          const port = currentAppPort.value || '3000';
+          const port = subhubListenPort.value;
           return `${host} {\n    reverse_proxy 127.0.0.1:${port}\n}`;
         });
 
         const nginxConfigPreview = computed(() => {
           const host = domainHostForReverseProxy(domainHost.value) || cleanHostnameInput.value;
-          const port = currentAppPort.value || '3000';
+          const port = subhubListenPort.value;
           return `server {\n    server_name ${host};\n    location / {\n        proxy_pass http://127.0.0.1:${port};\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n    }\n}`;
         });
 
@@ -4704,6 +4724,8 @@
           saveAllowRegistration,
           applyStandardHttpsBinding,
           scrollToDomainGuide,
+          subhubListenPort,
+          canQuickBindListenPort,
           showSslModal,
           sslEngine,
           sslPort,

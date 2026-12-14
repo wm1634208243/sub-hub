@@ -26,6 +26,8 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "buildCustomDomainFromFields",
         "domainHostForReverseProxy",
         "applyStandardHttpsBinding",
+        "subhubListenPort",
+        "canQuickBindListenPort",
     ] {
         assert!(js.contains(needle), "panel.js must contain `{needle}`");
     }
