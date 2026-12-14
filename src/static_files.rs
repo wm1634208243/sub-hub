@@ -154,11 +154,11 @@ mod tests {
             .into_bytes()
     }
 
-    /// Proves extracted files match the inline blocks still present on `main`.
+    /// Proves extracted files match the inline blocks from the last release before the split.
     #[test]
-    fn panel_assets_match_main_branch_inline_blocks() {
+    fn panel_assets_match_pre_split_inline_blocks() {
         let output = Command::new("git")
-            .args(["show", "main:public/index.html"])
+            .args(["show", "v2.6.15:public/index.html"])
             .output();
         let Ok(output) = output else {
             eprintln!("skip: git not available");
@@ -166,7 +166,7 @@ mod tests {
         };
         if !output.status.success() {
             eprintln!(
-                "skip: could not read main:public/index.html: {}",
+                "skip: could not read v2.6.15:public/index.html: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
             return;
@@ -177,19 +177,19 @@ mod tests {
         let style_open = main_lines
             .iter()
             .position(|l| l.trim() == "<style>")
-            .expect("main index.html <style>");
+            .expect("v2.6.15 index.html <style>");
         let style_close = main_lines
             .iter()
             .position(|l| l.trim() == "</style>")
-            .expect("main index.html </style>");
+            .expect("v2.6.15 index.html </style>");
         let script_open = main_lines
             .iter()
             .rposition(|l| l.trim() == "<script>")
-            .expect("main index.html panel <script>");
+            .expect("v2.6.15 index.html panel <script>");
         let script_close = main_lines
             .iter()
             .rposition(|l| l.trim() == "</script>")
-            .expect("main index.html panel </script>");
+            .expect("v2.6.15 index.html panel </script>");
         assert!(style_open < style_close);
         assert!(script_open < script_close);
 
@@ -209,12 +209,12 @@ mod tests {
         assert_eq!(
             trim_optional_trailing_newline(&css),
             trim_optional_trailing_newline(&expected_css),
-            "panel.css must match inline CSS removed from main index.html"
+            "panel.css must match inline CSS from v2.6.15 index.html"
         );
         assert_eq!(
             trim_optional_trailing_newline(&js),
             trim_optional_trailing_newline(&expected_js),
-            "panel.js must match inline JS removed from main index.html"
+            "panel.js must match inline JS from v2.6.15 index.html"
         );
     }
 }
