@@ -663,6 +663,12 @@
           expandedVersions.value[ver] = !expandedVersions.value[ver];
         };
 
+        const cleanMarkdownInline = (text) =>
+          String(text || '')
+            .replace(/\*\*(.*?)\*\*/g, '$1')
+            .replace(/`([^`]+)`/g, '$1')
+            .trim();
+
         const getVersionHighlights = (v) => {
           if (!v) return [];
           const isGeneric = (list) => {
@@ -671,8 +677,11 @@
             return false;
           };
 
+          const mapCleanHighlights = (list) =>
+            list.map((item) => cleanMarkdownInline(item)).filter(Boolean);
+
           if (v.highlights && v.highlights.length && !isGeneric(v.highlights)) {
-            return v.highlights;
+            return mapCleanHighlights(v.highlights);
           }
 
           // Dynamically extract from changelogZh bullets
@@ -683,7 +692,7 @@
               const trim = l.trim();
               if (trim.startsWith('- ') || trim.startsWith('* ')) {
                 const bullet = trim.replace(/^[-*]\s+/, '').trim();
-                const clean = bullet.replace(/\*\*(.*?)\*\*/g, '$1').trim();
+                const clean = cleanMarkdownInline(bullet);
                 if (clean && !clean.includes('点击右侧升级按钮') && extracted.length < 6) {
                   extracted.push(clean);
                 }
@@ -692,7 +701,7 @@
             if (extracted.length > 0) return extracted;
           }
 
-          return v.highlights || [];
+          return mapCleanHighlights(v.highlights || []);
         };
 
         const renderChangelogHtml = (text) => {
@@ -705,6 +714,10 @@
           html = html.replace(/^### (.*$)/gim, '<div class="font-bold text-cyan-400 text-xs mt-1 mb-1.5 pb-1 border-b border-slate-800/80">$1</div>');
           html = html.replace(/^## (.*$)/gim, '<div class="font-bold text-cyan-300 text-sm mt-2 mb-1 pb-1 border-b border-slate-800/80">$1</div>');
           html = html.replace(/\*\*(.*?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
+          html = html.replace(
+            /`([^`\n]+)`/g,
+            '<code class="px-1 py-0.5 rounded bg-slate-800/90 text-cyan-200 font-mono text-[10px] border border-slate-700/50">$1</code>'
+          );
           html = html.replace(/^[-*] (.*$)/gim, '<div class="flex items-start gap-1.5 my-1 text-slate-300"><span class="text-cyan-400 font-bold shrink-0">•</span><span>$1</span></div>');
 
           return html;

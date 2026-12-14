@@ -22,6 +22,7 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "pendingUpgradeVersions",
         "autoUpdateHasReleaseNotes",
         "versionHasDisplayableNotes",
+        "cleanMarkdownInline",
         "parseStoredCustomDomain",
         "buildCustomDomainFromFields",
         "domainHostForReverseProxy",
@@ -49,4 +50,26 @@ fn index_html_wires_panel_assets_and_vendor_scripts() {
     assert!(html.contains("data-testid=\"allow-registration-settings\""));
     assert!(html.contains("domain-reverse-proxy-guide"));
     assert!(!html.contains("一键配置 SSL/端口"));
+}
+
+#[test]
+fn auto_update_dialog_does_not_render_highlight_pills() {
+    let html = include_str!("../public/index.html");
+    let start = html
+        .find("data-testid=\"auto-update-release-notes\"")
+        .expect("auto-update-release-notes");
+    let slice = &html[start..start.saturating_add(2500)];
+    assert!(
+        !slice.contains("getVersionHighlights"),
+        "auto update release notes should not show highlight pills"
+    );
+}
+
+#[test]
+fn panel_js_renders_inline_code_in_changelog() {
+    let js = include_str!("../public/panel.js");
+    assert!(
+        js.contains("<code class=\"px-1"),
+        "renderChangelogHtml must convert inline backticks to <code>"
+    );
 }
