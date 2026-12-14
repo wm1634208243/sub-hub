@@ -14,8 +14,14 @@ pub struct EmbeddedAssets;
 fn cache_control_for(path: &str) -> &'static str {
     if path.ends_with(".html") {
         "no-cache"
+    } else if path == "panel.js" || path == "panel.css" {
+        // Unhashed panel bundles: revalidate every load so upgrades are not stuck behind immutable cache.
+        "public, max-age=0, must-revalidate"
+    } else if path.starts_with("vendor/") {
+        // Vendored third-party files are pinned by filename; allow daily cache with revalidation.
+        "public, max-age=86400, must-revalidate"
     } else {
-        "public, max-age=86400, immutable"
+        "public, max-age=3600, must-revalidate"
     }
 }
 
@@ -84,7 +90,7 @@ pub async fn static_handler(uri: axum::http::Uri) -> Response {
 mod tests {
     use super::*;
     use axum::body::to_bytes;
-    async fn response_bytes(uri: &str) -> (StatusCode, String, Vec<u8>, Option<String>) {
+    async fn response_bytes(uri: &str) -> (StatusCode, String, Vec<u8>, Option<String>, String) {
         let response = static_handler(uri.parse().unwrap()).await;
         let status = response.status();
         let content_type = response
@@ -98,41 +104,55 @@ mod tests {
             .get(header::ETAG)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
+        let cache_control = response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         let body = to_bytes(response.into_body(), usize::MAX)
             .await
             .expect("body");
-        (status, content_type, body.to_vec(), etag)
+        (status, content_type, body.to_vec(), etag, cache_control)
     }
 
     #[tokio::test]
     async fn embedded_panel_css_is_served_with_css_content_type() {
-        let (status, content_type, body, etag) = response_bytes("/panel.css").await;
+        let (status, content_type, body, etag, cache) = response_bytes("/panel.css").await;
         assert_eq!(status, StatusCode::OK);
         assert!(
             content_type.contains("text/css"),
             "unexpected content-type: {content_type}"
         );
         assert!(etag.is_some(), "panel.css should have an ETag");
+        assert!(
+            cache.contains("must-revalidate") && !cache.contains("immutable"),
+            "panel.css cache should revalidate, got: {cache}"
+        );
         let embedded = EmbeddedAssets::get("panel.css").expect("panel.css embedded");
         assert_eq!(body, embedded.data.as_ref());
     }
 
     #[tokio::test]
     async fn embedded_panel_js_is_served_with_javascript_content_type() {
-        let (status, content_type, body, etag) = response_bytes("/panel.js").await;
+        let (status, content_type, body, etag, cache) = response_bytes("/panel.js").await;
         assert_eq!(status, StatusCode::OK);
         assert!(
             content_type.contains("javascript") || content_type.contains("text/js"),
             "unexpected content-type: {content_type}"
         );
         assert!(etag.is_some(), "panel.js should have an ETag");
+        assert!(
+            cache.contains("must-revalidate") && !cache.contains("immutable"),
+            "panel.js cache policy should revalidate, got: {cache}"
+        );
         let embedded = EmbeddedAssets::get("panel.js").expect("panel.js embedded");
         assert_eq!(body, embedded.data.as_ref());
     }
 
     #[tokio::test]
     async fn missing_panel_js_returns_404_not_html() {
-        let (status, content_type, body, _) = response_bytes("/panel.js.missing").await;
+        let (status, content_type, body, _, _) = response_bytes("/panel.js.missing").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert!(
             !content_type.contains("html"),
