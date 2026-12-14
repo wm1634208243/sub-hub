@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-const ADMIN_PASSWORD = process.env.SUBHUB_ADMIN_PASSWORD || 'test-admin-pass';
+/** Must match SUBHUB_ADMIN_PASSWORD in playwright.config.ts webServer command. */
+const ADMIN_PASSWORD = 'e2e-admin-pass-2026';
 
 async function loginAsAdmin(page: import('@playwright/test').Page) {
   await page.addInitScript(() => localStorage.clear());
