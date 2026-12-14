@@ -1,0 +1,30 @@
+import { expect, test } from '@playwright/test';
+
+test('panel shell loads vendored Vue and shows start choices', async ({ page }) => {
+  const response = await page.goto('/');
+  expect(response?.ok()).toBeTruthy();
+  await expect(page.locator('#app')).toBeAttached();
+  await expect(page.getByText('只在这台电脑用').first()).toBeVisible({ timeout: 15_000 });
+});
+
+test('guest offline workspace opens subscriptions tab controls', async ({ page }) => {
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto('/');
+  await page.getByRole('button', { name: /只在这台电脑用/ }).click();
+  await expect(page.getByRole('button', { name: '添加订阅' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: '检查重复' })).toBeVisible();
+  await expect(page.getByText('重复', { exact: false }).first()).toBeVisible();
+});
+
+test('panel static assets are not HTML fallbacks', async ({ request }) => {
+  const js = await request.get('/panel.js');
+  expect(js.status()).toBe(200);
+  const type = js.headers()['content-type'] || '';
+  expect(type).toMatch(/javascript/);
+  const body = await js.text();
+  expect(body).toContain('createApp');
+  expect(body.startsWith('<!DOCTYPE')).toBeFalsy();
+
+  const missing = await request.get('/no-such-asset.js');
+  expect(missing.status()).toBe(404);
+});

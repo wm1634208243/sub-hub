@@ -1201,36 +1201,72 @@
 
         // 汇总流量统计
         const totalTrafficStats = computed(() => {
-          let upload = 0, download = 0, total = 0, earliestExpire = null, totalNodes = 0;
+          let uploadAll = 0;
+          let downloadAll = 0;
+          let cappedUpload = 0;
+          let cappedDownload = 0;
+          let total = 0;
+          let earliestExpire = null;
+          let totalNodes = 0;
+          let missingUserInfoCount = 0;
+          const missingUserInfoNames = [];
           const subs = config.value.subscriptions || [];
 
           subs.forEach(s => {
-            if (s.enabled !== false) {
-              totalNodes += (s.nodesCount || 0);
-              if (s.userInfo) {
-                upload += (s.userInfo.upload || 0);
-                download += (s.userInfo.download || 0);
-                total += (s.userInfo.total || 0);
+            if (s.enabled === false) return;
+            totalNodes += (s.nodesCount || 0);
+            if (!s.userInfo) {
+              missingUserInfoCount += 1;
+              if (missingUserInfoNames.length < 6) {
+                missingUserInfoNames.push(s.name || '未命名订阅');
               }
               let expMs = null;
               if (s.customExpire) {
                 expMs = new Date(s.customExpire + 'T23:59:59').getTime();
-              } else if (s.userInfo && s.userInfo.expire && s.userInfo.expire > 0) {
-                expMs = s.userInfo.expire;
               }
-              if (expMs && expMs > 0) {
-                if (!earliestExpire || expMs < earliestExpire) {
-                  earliestExpire = expMs;
-                }
+              if (expMs && expMs > 0 && (!earliestExpire || expMs < earliestExpire)) {
+                earliestExpire = expMs;
               }
+              return;
+            }
+            const up = s.userInfo.upload || 0;
+            const down = s.userInfo.download || 0;
+            uploadAll += up;
+            downloadAll += down;
+            const cap = s.userInfo.total || 0;
+            if (cap > 0) {
+              cappedUpload += up;
+              cappedDownload += down;
+              total += cap;
+            }
+            let expMs = null;
+            if (s.customExpire) {
+              expMs = new Date(s.customExpire + 'T23:59:59').getTime();
+            } else if (s.userInfo.expire && s.userInfo.expire > 0) {
+              expMs = s.userInfo.expire;
+            }
+            if (expMs && expMs > 0 && (!earliestExpire || expMs < earliestExpire)) {
+              earliestExpire = expMs;
             }
           });
 
-          const used = upload + download;
+          const used = cappedUpload + cappedDownload;
           const remaining = total > 0 ? Math.max(0, total - used) : 0;
           const percentUsed = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
 
-          return { upload, download, used, total, remaining, percentUsed, earliestExpire, totalNodes };
+          return {
+            upload: uploadAll,
+            download: downloadAll,
+            used,
+            total,
+            remaining,
+            percentUsed,
+            earliestExpire,
+            totalNodes,
+            missingUserInfoCount,
+            missingUserInfoNames,
+            hasCappedTraffic: total > 0
+          };
         });
 
         const getSubExpireInfo = (sub) => {
@@ -2215,7 +2251,7 @@
           return { refreshText, nextText, stateText, tone };
         };
 
-        const duplicateScanNeedsCloud = computed(() => currentUser.value.isGuest || storageMode.value === 'local' || !token.value);
+        const duplicateScanNeedsCloud = computed(() => isLocalWorkspace.value);
 
         const rememberDuplicateAudit = (audit) => {
           if (audit && typeof audit === 'object') duplicateAudit.value = audit;
@@ -2285,13 +2321,82 @@
           await toggleSubEnabled(sub);
         };
 
-        const scanDuplicates = async () => {
-          if (currentUser.value.isGuest || storageMode.value === 'local' || !token.value) {
-            showToast('检查重复需要登录云端账号', 'warning');
+        const scanDuplicatesLocal = async () => {
+          const subs = (config.value.subscriptions || []).filter(
+            sub => sub && sub.enabled !== false && sub.url
+          );
+          if (!subs.length) {
+            showToast('没有已启用的订阅可检查', 'warning');
             return;
           }
+          const sources = [];
+          const failures = [];
+          for (const sub of subs) {
+            try {
+              const res = await fetch(sub.url, { credentials: 'omit', cache: 'no-store' });
+              if (!res.ok) {
+                failures.push(sub.name || '未命名');
+                continue;
+              }
+              const content = await res.text();
+              if (!content.trim()) {
+                failures.push(sub.name || '未命名');
+                continue;
+              }
+              sources.push({
+                name: sub.name || '未命名',
+                content,
+                prefix: sub.prefix || '',
+                defaultRegion: sub.defaultRegion || ''
+              });
+            } catch {
+              failures.push(sub.name || '未命名');
+            }
+          }
+          if (!sources.length) {
+            showToast('浏览器无法拉取订阅正文（常见原因是跨域 CORS）。订阅链接没有发给服务器。', 'error');
+            return;
+          }
+          const response = await fetch('/api/public/duplicate-audit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              deduplicateNodes: config.value.deduplicateNodes,
+              enableAutoFlags: config.value.enableAutoFlags,
+              enableCleanAdAndRate: config.value.enableCleanAdAndRate,
+              customRenameRules: config.value.customRenameRules || [],
+              sources
+            })
+          });
+          const validation = await response.json();
+          if (!response.ok || !validation.valid) {
+            showToast(validation.error || '检查失败', 'error');
+            return;
+          }
+          rememberDuplicateAudit(validation.duplicateAudit || {
+            exactDuplicateCount: 0,
+            sameNameDifferentConfigCount: 0,
+            sameEndpointDifferentProtocolCount: 0,
+            examples: []
+          });
+          if (failures.length) {
+            showToast(`${duplicateAuditSummary.value}（${failures.length} 个订阅未能从浏览器拉取）`, 'warning');
+          } else {
+            showToast(duplicateAuditSummary.value);
+          }
+        };
+
+        const scanDuplicates = async () => {
           duplicateScanBusy.value = true;
           try {
+            if (isLocalWorkspace.value) {
+              await scanDuplicatesLocal();
+              return;
+            }
+            if (!token.value) {
+              showToast('检查重复需要登录云端账号', 'warning');
+              return;
+            }
             const response = await fetch('/api/config/validate', {
               method: 'POST',
               headers: {

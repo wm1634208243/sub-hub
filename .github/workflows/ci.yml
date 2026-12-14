@@ -33,3 +33,27 @@ jobs:
 
       - name: Verify release build
         run: cargo build --release --locked
+
+  panel-ui:
+    name: Panel UI smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build release binary for panel tests
+        run: cargo build --release --locked
+
+      - name: Install Playwright
+        run: npm ci && npx playwright install chromium --with-deps
+
+      - name: Run panel Playwright smoke tests
+        run: npm run test:panel

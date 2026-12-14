@@ -6,8 +6,8 @@
   <title>Clash/Mihomo Sub Hub - 订阅聚合与规则中台</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tailwind (embedded vendor) -->
+  <script src="/vendor/tailwind.min.js"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
@@ -27,14 +27,14 @@
     }
   </script>
   
-  <!-- Vue 3 -->
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <!-- Vue 3 (embedded vendor) -->
+  <script src="/vendor/vue.global.prod.js"></script>
   
-  <!-- CodeMirror for in-browser JS editing -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/dracula.min.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+  <!-- CodeMirror for in-browser JS editing (embedded vendor) -->
+  <link rel="stylesheet" href="/vendor/codemirror/codemirror.min.css">
+  <link rel="stylesheet" href="/vendor/codemirror/dracula.min.css">
+  <script src="/vendor/codemirror/codemirror.min.js"></script>
+  <script src="/vendor/codemirror/javascript.min.js"></script>
 
   <link rel="stylesheet" href="/panel.css">
 </head>
@@ -723,7 +723,8 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
               <div>
                 <h2 class="text-base font-bold text-white">流量</h2>
-                <p class="text-xs text-slate-400 mt-0.5">各订阅已用量和最早到期。上传 {{ formatBytes(totalTrafficStats.upload) }}，下载 {{ formatBytes(totalTrafficStats.download) }}。</p>
+                <p class="text-xs text-slate-400 mt-0.5">各订阅已用量和最早到期。上传 {{ formatBytes(totalTrafficStats.upload) }}，下载 {{ formatBytes(totalTrafficStats.download) }}。<span v-if="totalTrafficStats.hasCappedTraffic"> 汇总「已用 / 剩余 / 使用率」只统计有流量上限的订阅。</span></p>
+                <p v-if="totalTrafficStats.missingUserInfoCount" class="text-xs text-amber-300/90 mt-1">有 {{ totalTrafficStats.missingUserInfoCount }} 个启用订阅没有流量数据（{{ totalTrafficStats.missingUserInfoNames.join('、') }}<span v-if="totalTrafficStats.missingUserInfoCount > totalTrafficStats.missingUserInfoNames.length"> 等</span>）。</p>
                 <p v-if="isLocalWorkspace" class="text-xs text-emerald-200/80 mt-1">本机概况来自浏览器里保存的记录，没有发给服务器。启用 {{ localRecordSummary.enabled }} 个，记下 {{ localRecordSummary.nodes }} 个节点，失败 {{ localRecordSummary.failed }} 个。浏览器不能替你测端口，也不能替你拉上游。</p>
               </div>
               <button
@@ -757,7 +758,7 @@
             </div>
 
             <!-- 聚合进度条 -->
-            <div v-if="totalTrafficStats.total > 0" class="space-y-1.5">
+            <div v-if="totalTrafficStats.hasCappedTraffic" class="space-y-1.5">
               <div class="flex justify-between text-xs font-medium">
                 <span class="text-slate-300">总流量使用率</span>
                 <span class="text-cyan-400 font-mono font-bold">{{ totalTrafficStats.percentUsed }}%</span>
@@ -887,6 +888,8 @@
                     <p v-for="(note, noteIndex) in sub.importNotes" :key="noteIndex">{{ note }}</p>
                   </div>
                 </div>
+
+                <p v-if="sub.enabled !== false && !sub.userInfo" class="text-[11px] text-amber-300/90 bg-amber-500/5 border border-amber-500/20 rounded-lg px-2.5 py-1.5">无上游流量数据，不计入汇总额度。</p>
 
                 <!-- 实时流量看板进度条 -->
                 <div v-if="sub.userInfo" class="bg-slate-950 p-3 rounded-xl border border-slate-800/80 space-y-2">
@@ -1037,7 +1040,7 @@
                 {{ duplicateScanBusy ? '检查中...' : '检查重复' }}
               </button>
             </div>
-            <p v-if="duplicateScanNeedsCloud" class="text-xs text-amber-300/90 leading-relaxed">本机模式不能替你去拉上游链接。登录云端账号后，「检查重复」会在服务器上对比节点。</p>
+            <p v-if="duplicateScanNeedsCloud" class="text-xs text-amber-300/90 leading-relaxed">本机模式会在浏览器里直接拉取订阅内容，只把解析用的正文发给本服务器的重复检查接口，不会上传订阅链接或保存到云端。</p>
             <p v-else-if="!duplicateAudit" class="text-xs text-slate-500">还没检查。保存前的预览也会把结果留在这里。</p>
             <template v-else>
               <p class="text-xs text-slate-300 leading-relaxed">{{ duplicateAuditSummary }}</p>

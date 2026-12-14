@@ -1,3 +1,4 @@
+use crate::engine::duplicate_audit::{record_duplicate_example, DuplicateAudit};
 use crate::engine::fetcher::{proxy_fingerprint, SubscriptionFetcher};
 use crate::engine::geoip::resolve_server_countries;
 use crate::engine::renamer::{
@@ -19,28 +20,6 @@ pub struct AggregatedResult {
     pub total_nodes: usize,
     pub proxies: Vec<ProxyNode>,
     pub duplicate_audit: DuplicateAudit,
-}
-
-#[derive(Clone, Debug, Default, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DuplicateAudit {
-    pub exact_duplicate_count: usize,
-    pub same_name_different_config_count: usize,
-    pub same_endpoint_different_protocol_count: usize,
-    pub examples: Vec<DuplicateExample>,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DuplicateExample {
-    pub category: &'static str,
-    pub name: String,
-    pub first_source: String,
-    pub duplicate_source: String,
-    pub first_protocol: String,
-    pub protocol: String,
-    pub server: String,
-    pub port: u16,
 }
 
 pub async fn aggregate_clash_yaml(
@@ -1059,30 +1038,6 @@ pub async fn aggregate_clash_yaml_with_cache(
         proxies: active_proxies,
         duplicate_audit,
     })
-}
-
-fn record_duplicate_example(
-    audit: &mut DuplicateAudit,
-    category: &'static str,
-    name: &str,
-    first_source: &str,
-    first_protocol: &str,
-    duplicate_source: &str,
-    node: &ProxyNode,
-) {
-    const MAX_EXAMPLES: usize = 12;
-    if audit.examples.len() < MAX_EXAMPLES {
-        audit.examples.push(DuplicateExample {
-            category,
-            name: name.to_owned(),
-            first_source: first_source.to_owned(),
-            duplicate_source: duplicate_source.to_owned(),
-            first_protocol: first_protocol.to_owned(),
-            protocol: node.node_type.clone(),
-            server: node.server.clone(),
-            port: node.port,
-        });
-    }
 }
 
 fn unique_node_name(
