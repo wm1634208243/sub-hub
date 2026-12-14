@@ -1590,6 +1590,9 @@ rules:
 
         // 1. Sing-box JSON test (Clash-parity scenario + route)
         let sb_json = convert_to_singbox_json(&list);
+        let parsed_sb: serde_json::Value =
+            serde_json::from_str(&sb_json).expect("sing-box JSON must parse");
+        assert!(parsed_sb.get("outbounds").is_some());
         assert!(sb_json.contains("\"type\": \"vless\""));
         assert!(sb_json.contains("\"server_name\": \"example.com\""));
         assert!(sb_json.contains("\"public_key\": \"pbk123\""));
