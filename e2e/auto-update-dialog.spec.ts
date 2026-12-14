@@ -22,6 +22,17 @@ const mockVersionWithUpdate = {
       isCurrent: false,
       actionType: 'upgrade',
       highlights: ['E2E test release'],
+      changelogZh:
+        '### 🚀 SubHub v9.9.9 发布\n- **自动更新弹窗**：进入面板时展示中文更新说明。\n- **版本矩阵**：支持一次查看多个待升级版本的变更记录。',
+    },
+    {
+      version: '9.8.0',
+      tag: 'v9.8.0',
+      name: 'SubHub v9.8.0 · 中间版本',
+      isLatest: false,
+      isCurrent: false,
+      actionType: 'upgrade',
+      changelogZh: '### 🚀 SubHub v9.8.0\n- **中间跳过版本**：多版本落后时按从新到旧展示说明。',
     },
     {
       version: '2.6.18',
@@ -74,7 +85,10 @@ test('admin sees auto update dialog when a newer version is available', async ({
   const dialog = page.getByTestId('auto-update-dialog');
   await expect(dialog).toBeVisible({ timeout: 20_000 });
   await expect(dialog.getByText('发现官方新版本')).toBeVisible();
-  await expect(dialog.getByText('v9.9.9')).toBeVisible();
+  const notes = dialog.getByTestId('auto-update-release-notes');
+  await expect(notes).toBeVisible({ timeout: 20_000 });
+  await expect(notes.getByText('进入面板时展示中文更新说明')).toBeVisible();
+  await expect(notes.getByText('SubHub v9.8.0 · 中间版本')).toBeVisible();
 });
 
 test('忽略本次 hides dialog until a fresh page entry', async ({ page }) => {

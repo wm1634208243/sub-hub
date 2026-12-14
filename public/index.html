@@ -5262,8 +5262,8 @@
       role="dialog"
       aria-labelledby="auto-update-dialog-title"
     >
-      <div class="bg-slate-900 border border-cyan-500/30 rounded-2xl sm:rounded-3xl p-4 sm:p-6 max-w-md w-full shadow-2xl shadow-cyan-500/10 space-y-4">
-        <div class="flex items-start gap-3">
+      <div class="bg-slate-900 border border-cyan-500/30 rounded-2xl sm:rounded-3xl p-4 sm:p-6 max-w-lg w-full max-h-[90vh] shadow-2xl shadow-cyan-500/10 flex flex-col gap-4">
+        <div class="flex items-start gap-3 shrink-0">
           <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center text-white text-lg font-bold shadow-lg shadow-cyan-500/25 shrink-0">
             🚀
           </div>
@@ -5276,11 +5276,43 @@
               <span class="font-mono text-cyan-400">v{{ versionInfo.currentVersion }}</span>，
               GitHub 最新正式版为
               <span class="font-mono font-semibold text-amber-300">v{{ versionInfo.latestVersion }}</span>。
-              可在设置中的「系统版本与在线升级中心」随时手动检查。
+              <template v-if="!autoUpdateHasReleaseNotes">可在设置中的「系统版本与在线升级中心」随时手动检查。</template>
             </p>
           </div>
         </div>
-        <div class="flex flex-col sm:flex-row gap-2 pt-1">
+
+        <div
+          v-if="autoUpdateHasReleaseNotes"
+          data-testid="auto-update-release-notes"
+          class="overflow-y-auto custom-scrollbar flex-1 min-h-0 max-h-[min(42vh,18rem)] space-y-3 pr-0.5 -mr-0.5"
+        >
+          <div
+            v-for="v in pendingUpgradeVersions"
+            :key="v.version"
+            v-show="versionHasDisplayableNotes(v)"
+            class="bg-slate-950/90 rounded-xl border border-slate-800/90 p-3 space-y-2"
+          >
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-mono font-bold text-sm text-white">v{{ v.version }}</span>
+              <span v-if="v.version === versionInfo.latestVersion" class="text-[9px] px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-semibold">最新</span>
+            </div>
+            <div v-if="v.name" class="text-[11px] text-slate-300 font-semibold leading-snug">{{ v.name }}</div>
+            <div v-if="getVersionHighlights(v) && getVersionHighlights(v).length" class="flex flex-wrap gap-1.5">
+              <span
+                v-for="(h, hIdx) in getVersionHighlights(v)"
+                :key="hIdx"
+                class="px-2 py-0.5 rounded-md bg-slate-900/90 text-slate-300 border border-slate-800 text-[10px]"
+              >{{ h }}</span>
+            </div>
+            <div
+              v-if="v.changelogZh"
+              class="text-[11px] text-slate-300 leading-relaxed font-sans"
+              v-html="renderChangelogHtml(v.changelogZh)"
+            ></div>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2 pt-1 shrink-0 border-t border-slate-800/80">
           <button
             type="button"
             data-testid="auto-update-dismiss-visit"

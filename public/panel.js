@@ -680,6 +680,27 @@
           await fetchVersionInfo(true, true, { autoPrompt: true });
         };
 
+        const versionHasDisplayableNotes = (v) => {
+          if (!v) return false;
+          const highlights = getVersionHighlights(v);
+          if (highlights && highlights.length) return true;
+          if (v.changelogZh && String(v.changelogZh).trim()) return true;
+          return false;
+        };
+
+        const pendingUpgradeVersions = computed(() => {
+          const cur = versionInfo.value.currentVersion;
+          if (!cur) return [];
+          const versions = versionInfo.value.versions || [];
+          return versions
+            .filter((v) => v && v.version && compareVersions(v.version, cur) > 0)
+            .sort((a, b) => compareVersions(b.version, a.version));
+        });
+
+        const autoUpdateHasReleaseNotes = computed(() =>
+          pendingUpgradeVersions.value.some((v) => versionHasDisplayableNotes(v))
+        );
+
         // 修改密码表单与明密文切换状态
         const pwdForm = ref({ oldPassword: '', newPassword: '', confirmPassword: '' });
         const showLoginPassword = ref(false);
@@ -4497,6 +4518,9 @@
           dismissUpdatePromptThisVisit,
           dismissUpdateReminderForVersion,
           startAutoUpdateFromPrompt,
+          pendingUpgradeVersions,
+          autoUpdateHasReleaseNotes,
+          versionHasDisplayableNotes,
           fetchVersionInfo,
           openSystemUpdateConfirm,
           executeSystemUpdate,
