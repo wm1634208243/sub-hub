@@ -7,7 +7,6 @@ use axum::{
 use serde::Deserialize;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1387,34 +1386,9 @@ async fn apply_password_change_journal(config_dir: &str) -> Result<(), String> {
 }
 
 async fn atomic_write_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io;
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "配置文件缺少父目录"))?;
-    tokio::fs::create_dir_all(parent).await?;
-    let filename = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("config.json");
-    let temp_path = parent.join(format!(".{}.{}.tmp", filename, rand::random::<u64>()));
-    let mut options = tokio::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        options.mode(0o600);
-    }
-    let mut temp = options.open(&temp_path).await?;
-    let write_result = async {
-        temp.write_all(bytes).await?;
-        temp.sync_all().await?;
-        drop(temp);
-        tokio::fs::rename(&temp_path, path).await
-    }
-    .await;
-    if write_result.is_err() {
-        let _ = tokio::fs::remove_file(&temp_path).await;
-    }
-    write_result
+    crate::storage::write_atomic(path, bytes)
+        .await
+        .map_err(std::io::Error::other)
 }
 
 #[cfg(test)]

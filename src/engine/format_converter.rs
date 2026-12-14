@@ -1338,7 +1338,6 @@ pub fn convert_to_singbox_json_with(
     final_outbounds.push(serde_json::json!({ "type": "dns", "tag": "dns-out" }));
 
     let config = serde_json::json!({
-        "version": 1,
         "dns": {
             "servers": [
                 { "tag": "dns-remote", "address": "https://1.1.1.1/dns-query", "detour": "🚀 节点选择" },
@@ -1481,6 +1480,14 @@ pub fn detect_client_target(ua: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    fn singbox_validation_binary() -> Option<PathBuf> {
+        let path = std::env::var("SUBHUB_SINGBOX_BIN").unwrap_or_else(|_| "/tmp/sing-box".into());
+        let candidate = PathBuf::from(path);
+        candidate.is_file().then_some(candidate)
+    }
 
     #[test]
     fn shadowrocket_config_keeps_groups_and_filters_virtual_info_nodes() {
@@ -1580,8 +1587,8 @@ rules:
             servername: Some("example.com".into()),
             client_fingerprint: Some("chrome".into()),
             reality_opts: Some(serde_json::json!({
-                "public-key": "pbk123",
-                "short-id": "sid123"
+                "public-key": "yujwsdpWEsz3JcvK9xEB76bl3AsHsVZL2eLD72G24po",
+                "short-id": "6ba85179e30d4fc2"
             })),
             ..Default::default()
         };
@@ -1595,7 +1602,7 @@ rules:
         assert!(parsed_sb.get("outbounds").is_some());
         assert!(sb_json.contains("\"type\": \"vless\""));
         assert!(sb_json.contains("\"server_name\": \"example.com\""));
-        assert!(sb_json.contains("\"public_key\": \"pbk123\""));
+        assert!(sb_json.contains("\"public_key\": \"yujwsdpWEsz3JcvK9xEB76bl3AsHsVZL2eLD72G24po\""));
         assert!(sb_json.contains("\"tag\": \"🚀 节点选择\""));
         assert!(sb_json.contains("\"tag\": \"⚡ 自动优选\""));
         assert!(sb_json.contains("\"tag\": \"🤖 AI 专线\""));
@@ -1605,6 +1612,22 @@ rules:
         assert!(sb_json.contains("category-ai-!cn"));
         assert!(sb_json.contains("geolocation-!cn"));
         assert!(sb_json.contains("\"final\": \"🐟 漏网之鱼\""));
+
+        if let Some(singbox_bin) = singbox_validation_binary() {
+            let tmp_path = format!("/tmp/unit_test_singbox_{}.json", std::process::id());
+            std::fs::write(&tmp_path, &sb_json).unwrap();
+            let output = Command::new(&singbox_bin)
+                .args(["check", "-c", &tmp_path])
+                .output()
+                .expect("failed to execute sing-box check");
+            let _ = std::fs::remove_file(&tmp_path);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success(),
+                "sing-box kernel validation failed!\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
+            );
+        }
 
         // 2. Base64 test
         let b64 = convert_to_base64(&list);

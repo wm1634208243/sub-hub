@@ -35,6 +35,14 @@ jobs:
           gunzip -f /tmp/mihomo.gz
           chmod +x /tmp/mihomo
 
+      - name: Install Sing-Box for live config validation tests
+        run: |
+          # Pin 1.11.x: generated JSON still uses geosite/geoip rules (removed in 1.12+).
+          curl -fsSL -o /tmp/sing-box.tgz \
+            "https://github.com/SagerNet/sing-box/releases/download/v1.11.11/sing-box-1.11.11-linux-amd64.tar.gz"
+          tar -xzf /tmp/sing-box.tgz -C /tmp
+          install -m 0755 /tmp/sing-box-1.11.11-linux-amd64/sing-box /tmp/sing-box
+
       - name: Install script sanity checks
         run: bash -n install.sh && bash -n scripts/export-snapshot.sh && bash -n scripts/restore-snapshot.sh
 

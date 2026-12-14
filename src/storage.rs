@@ -2,28 +2,29 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 
-pub async fn ensure_private_directory(path: &Path) -> Result<(), String> {
+#[cfg(unix)]
+fn ensure_private_directory_unix(path: &Path) -> std::io::Result<Option<u32>> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true).mode(0o700).create(path)?;
+    let metadata = std::fs::metadata(path)?;
+    let mode = metadata.permissions().mode() & 0o777;
+    if mode != 0o700 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+        Ok(Some(mode))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Create missing path segments with mode 0700 (blocking). Used before sync file I/O.
+pub fn ensure_private_directory_blocking(path: &Path) -> Result<(), String> {
+    let display_path = path.display().to_string();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-
-        let path = path.to_path_buf();
-        let display_path = path.display().to_string();
-        let previous_mode = tokio::task::spawn_blocking(move || -> std::io::Result<Option<u32>> {
-            let mut builder = std::fs::DirBuilder::new();
-            builder.recursive(true).mode(0o700).create(&path)?;
-            let metadata = std::fs::metadata(&path)?;
-            let mode = metadata.permissions().mode() & 0o777;
-            if mode != 0o700 {
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
-                Ok(Some(mode))
-            } else {
-                Ok(None)
-            }
-        })
-        .await
-        .map_err(|error| format!("创建私有目录任务失败: {error}"))?
-        .map_err(|error| format!("创建私有目录 {display_path} 失败: {error}"))?;
+        let previous_mode = ensure_private_directory_unix(path)
+            .map_err(|error| format!("创建私有目录 {display_path} 失败: {error}"))?;
         if let Some(previous_mode) = previous_mode {
             tracing::warn!(
                 path = %display_path,
@@ -33,10 +34,24 @@ pub async fn ensure_private_directory(path: &Path) -> Result<(), String> {
         }
     }
     #[cfg(not(unix))]
-    tokio::fs::create_dir_all(path)
-        .await
-        .map_err(|error| format!("创建数据目录 {} 失败: {error}", path.display()))?;
+    std::fs::create_dir_all(path)
+        .map_err(|error| format!("创建数据目录 {display_path} 失败: {error}"))?;
     Ok(())
+}
+
+pub async fn ensure_private_directory(path: &Path) -> Result<(), String> {
+    let path = path.to_path_buf();
+    let display_path = path.display().to_string();
+    tokio::task::spawn_blocking(move || ensure_private_directory_blocking(&path))
+        .await
+        .map_err(|error| format!("创建私有目录任务失败: {error}"))?
+        .map_err(|error| {
+            if error.contains(&display_path) {
+                error
+            } else {
+                format!("创建私有目录 {display_path} 失败: {error}")
+            }
+        })
 }
 
 pub fn instance_lock_path(config_dir: &str) -> PathBuf {
@@ -48,8 +63,7 @@ pub fn acquire_instance_lock(config_dir: &str) -> Result<std::fs::File, String> 
 
     let path = instance_lock_path(config_dir);
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("创建数据目录 {} 失败: {error}", parent.display()))?;
+        ensure_private_directory_blocking(parent)?;
     }
     let file = std::fs::OpenOptions::new()
         .read(true)
