@@ -28,6 +28,16 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      - name: Install Mihomo for live config validation tests
+        run: |
+          curl -fsSL -o /tmp/mihomo.gz \
+            "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.30/mihomo-linux-amd64-v1.19.30.gz"
+          gunzip -f /tmp/mihomo.gz
+          chmod +x /tmp/mihomo
+
+      - name: Install script sanity checks
+        run: bash -n install.sh && bash -n scripts/export-snapshot.sh && bash -n scripts/restore-snapshot.sh
+
       - name: Run test suite
         run: cargo test --locked
 
@@ -71,6 +81,7 @@ jobs:
       - name: Start container with legacy-style data
         run: |
           mkdir -p /tmp/subhub-ci-data/configs
+          chmod 0755 /tmp/subhub-ci-data /tmp/subhub-ci-data/configs
           printf '%s\n' '[{"username":"admin","passwordHash":"x","role":"admin","disabled":false}]' \
             > /tmp/subhub-ci-data/users.json
           docker run -d --name subhub-smoke -p 3010:3000 \

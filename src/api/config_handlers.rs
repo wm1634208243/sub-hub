@@ -58,6 +58,27 @@ fn next_config_revision(current: u64) -> Result<u64, (StatusCode, Json<serde_jso
     })
 }
 
+fn revision_key_present_in_body(raw: &serde_json::Value) -> bool {
+    raw.as_object()
+        .is_some_and(|obj| obj.contains_key("revision"))
+}
+
+/// Optimistic-lock checks only when the client explicitly sent revision (body key or header).
+pub(crate) fn enforce_config_revision_on_save(
+    revision_in_body: bool,
+    body_revision: u64,
+    header_revision: Option<u64>,
+    current_revision: u64,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    if revision_in_body {
+        ensure_config_revision_match(body_revision, current_revision)?;
+    }
+    if let Some(header_revision) = header_revision {
+        ensure_config_revision_match(header_revision, current_revision)?;
+    }
+    Ok(())
+}
+
 // ── Config Handlers ──────────────────────────────────────────────────────────
 // 配置历史仅保存加密快照，并限制为最近 10 个版本。
 async fn save_config_history_snapshot(
@@ -67,7 +88,7 @@ async fn save_config_history_snapshot(
     config: &UserConfig,
 ) -> Result<(), String> {
     let history_dir = FilePath::new(config_dir).join("config_history");
-    tokio::fs::create_dir_all(&history_dir)
+    crate::storage::ensure_private_directory(&history_dir)
         .await
         .map_err(|e| format!("创建配置历史目录失败: {e}"))?;
     let file = history_dir.join(format!("{}.json", username.to_lowercase()));
@@ -148,8 +169,15 @@ pub async fn save_config_handler(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(mut payload): Json<UserConfig>,
+    Json(raw): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let revision_in_body = revision_key_present_in_body(&raw);
+    let mut payload: UserConfig = serde_json::from_value(raw).map_err(|error| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": format!("配置 JSON 无效: {error}") })),
+        )
+    })?;
     let (uname, secret) = get_authenticated_user(&state, &headers).await?;
     let _history_guard = config_history_lock(&state.config_dir, &uname).await;
     let previous = load_user_config(&state.config_dir, &uname, &secret).await;
@@ -178,18 +206,12 @@ pub async fn save_config_handler(
             Json(serde_json::json!({ "error": error })),
         )
     })?;
-    if payload.revision != previous.revision {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({
-                "error": "配置已在其他设备更新，请重新加载后再保存",
-                "currentRevision": previous.revision
-            })),
-        ));
-    }
-    if let Some(header_revision) = parse_optional_config_revision(&headers) {
-        ensure_config_revision_match(header_revision, previous.revision)?;
-    }
+    enforce_config_revision_on_save(
+        revision_in_body,
+        payload.revision,
+        parse_optional_config_revision(&headers),
+        previous.revision,
+    )?;
     payload.revision = next_config_revision(previous.revision)?;
     if serde_json::to_value(&previous).ok() != serde_json::to_value(&payload).ok() {
         save_config_history_snapshot(&state.config_dir, &uname, &secret, &previous)
@@ -822,6 +844,34 @@ mod tests {
     use crate::api::config_access_logs::AccessLogEntry;
     use crate::api::config_subscriptions::auto_refresh_interval_seconds;
     use crate::models::User;
+
+    #[test]
+    fn omitted_revision_does_not_enforce_conflict_when_stored_revision_is_nonzero() {
+        enforce_config_revision_on_save(false, 0, None, 5)
+            .expect("legacy clients without revision field");
+    }
+
+    #[test]
+    fn explicit_body_revision_must_match_current() {
+        assert!(enforce_config_revision_on_save(true, 0, None, 5).is_err());
+        enforce_config_revision_on_save(true, 5, None, 5).expect("matching revision");
+    }
+
+    #[test]
+    fn header_revision_is_optional_but_enforced_when_present() {
+        enforce_config_revision_on_save(false, 0, Some(3), 3).expect("header only");
+        assert!(enforce_config_revision_on_save(false, 0, Some(2), 3).is_err());
+    }
+
+    #[test]
+    fn revision_key_detection_requires_explicit_json_field() {
+        assert!(!revision_key_present_in_body(
+            &serde_json::json!({ "mode": "gui" })
+        ));
+        assert!(revision_key_present_in_body(
+            &serde_json::json!({ "revision": 0 })
+        ));
+    }
 
     #[test]
     fn new_configs_default_to_exact_duplicate_removal_but_explicit_opt_out_is_kept() {

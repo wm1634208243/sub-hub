@@ -420,7 +420,9 @@ async fn atomic_write_settings(path: &std::path::Path, bytes: &[u8]) -> std::io:
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "配置文件缺少父目录")
     })?;
-    tokio::fs::create_dir_all(parent).await?;
+    crate::storage::ensure_private_directory(parent)
+        .await
+        .map_err(std::io::Error::other)?;
     let filename = path
         .file_name()
         .and_then(|name| name.to_str())

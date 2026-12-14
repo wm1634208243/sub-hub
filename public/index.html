@@ -156,8 +156,9 @@
         <!-- 注册表单 -->
         <form v-else-if="systemSettings.allowRegistration !== false" v-show="!showStartChooser" @submit.prevent="register" class="space-y-4">
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置用户名</label>
+            <label for="register-username-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置用户名</label>
             <input 
+              id="register-username-input"
               v-model="usernameInput" 
               type="text" 
               placeholder="2-32 位字母、数字或下划线"
@@ -167,9 +168,10 @@
             />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置密码</label>
+            <label for="register-password-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置密码</label>
             <div class="relative">
               <input 
+                id="register-password-input"
                 v-model="passwordInput" 
                 :type="showRegisterPassword ? 'text' : 'password'" 
                 placeholder="至少 4 位字符"
@@ -188,9 +190,10 @@
             </div>
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">确认密码</label>
+            <label for="register-confirm-password-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">确认密码</label>
             <div class="relative">
               <input 
+                id="register-confirm-password-input"
                 v-model="registerPasswordConfirm" 
                 :type="showRegisterConfirmPassword ? 'text' : 'password'" 
                 placeholder="再次输入密码确认"

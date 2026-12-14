@@ -1299,7 +1299,7 @@ pub async fn save_user_config_with_secret(
 
     let root_file = std::path::Path::new(config_dir).join(format!("user_{uname_lower}.json"));
     let configs_dir = std::path::Path::new(config_dir).join("configs");
-    tokio::fs::create_dir_all(&configs_dir)
+    crate::storage::ensure_private_directory(&configs_dir)
         .await
         .map_err(|e| format!("创建配置目录失败: {e}"))?;
     let legacy_file = configs_dir.join(format!("{uname_lower}.json"));

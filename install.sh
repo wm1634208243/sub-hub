@@ -14,7 +14,6 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
-MAGENTA='\033[0;35m'
 BOLD='\033[1m'
 NC='\033[0m'
 
@@ -496,6 +495,7 @@ show_menu() {
         fi
 
         echo -e "当前运行状态: $status_text"
+        echo -e "部署方式: ${CYAN}$(detect_deploy_mode)${NC}"
         echo -e "----------------------------------------------------------------"
         echo -e " ${BOLD}1.${NC} 🚀 安装 / 部署 SubHub (${GREEN}Rust 原生极速架构 · 免环境依赖${NC})"
         echo -e " ${BOLD}2.${NC} ⚡ 一键平滑热更新 (${YELLOW}升级至最新版本 / 保留全部数据${NC})"

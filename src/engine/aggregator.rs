@@ -1058,6 +1058,12 @@ mod tests {
     use super::*;
     use crate::models::ScenarioPoolConfig;
 
+    fn mihomo_validation_binary() -> Option<std::path::PathBuf> {
+        let path = std::env::var("SUBHUB_MIHOMO_BIN").unwrap_or_else(|_| "/tmp/mihomo".into());
+        let candidate = std::path::PathBuf::from(path);
+        candidate.is_file().then_some(candidate)
+    }
+
     #[test]
     fn tcp_failure_drops_a_node_and_http_failure_drops_only_on_the_http_layer() {
         let closed = ProbeResult {
@@ -1471,11 +1477,10 @@ mod tests {
         assert!(res.yaml.contains("🚀 节点选择"));
         assert!(res.yaml.contains("⚡ 自动优选 · 自动切换"));
 
-        // If mihomo binary is available on system, execute live kernel syntax test
-        if std::path::Path::new("/tmp/mihomo").exists() {
+        if let Some(mihomo_bin) = mihomo_validation_binary() {
             let tmp_path = format!("/tmp/unit_test_{}.yaml", std::process::id());
             std::fs::write(&tmp_path, &res.yaml).unwrap();
-            let output = std::process::Command::new("/tmp/mihomo")
+            let output = std::process::Command::new(&mihomo_bin)
                 .args(&["-t", "-f", &tmp_path])
                 .output()
                 .expect("failed to execute mihomo test");

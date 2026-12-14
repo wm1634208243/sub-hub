@@ -89,7 +89,7 @@ pub async fn create_backup_archive(
     trigger: &str,
 ) -> Result<BackupArchiveInfo, String> {
     let backups_dir = FilePath::new(config_dir).join("backups");
-    tokio::fs::create_dir_all(&backups_dir)
+    crate::storage::ensure_private_directory(&backups_dir)
         .await
         .map_err(|e| e.to_string())?;
 
