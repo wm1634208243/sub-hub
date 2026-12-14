@@ -84,7 +84,10 @@ fn readme_title_release_badge_and_cargo_version_align() {
     let cargo = include_str!("../Cargo.toml");
     let cargo_version = cargo
         .lines()
-        .find_map(|line| line.strip_prefix("version = \"").and_then(|rest| rest.strip_suffix('"')))
+        .find_map(|line| {
+            line.strip_prefix("version = \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+        })
         .expect("Cargo.toml version");
     let title_line = readme
         .lines()
