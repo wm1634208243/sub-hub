@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🦀 SubHub (Clash Sub Hub) v2.6.20
+# 🦀 SubHub (Clash Sub Hub) v2.6.21
 
 ### 基于 Rust 原生单二进制架构的高性能通用订阅聚合、智能分流覆写与多源流量中台
 **Next-Generation High-Performance Universal Subscription Aggregator, Rule Override Hub & Traffic Dashboard in Pure Rust**
