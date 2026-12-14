@@ -1,4 +1,3 @@
-use crate::engine::aggregator::aggregate_clash_yaml_with_cache;
 use crate::models::UserConfig;
 
 pub async fn validate_generated_config(
