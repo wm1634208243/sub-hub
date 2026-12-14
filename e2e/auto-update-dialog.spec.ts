@@ -1,0 +1,120 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const ADMIN_PASSWORD = 'e2e-admin-pass-2026';
+const ADMIN_USER = 'admin';
+
+const mockVersionWithUpdate = {
+  success: true,
+  currentVersion: '2.6.18',
+  latestVersion: '9.9.9',
+  hasUpdate: true,
+  commitHash: 'test',
+  checked: true,
+  repoUrl: 'https://github.com/wm1634208243/sub-hub',
+  isDocker: false,
+  isGit: false,
+  versions: [
+    {
+      version: '9.9.9',
+      tag: 'v9.9.9',
+      name: 'SubHub v9.9.9 · E2E mock',
+      isLatest: true,
+      isCurrent: false,
+      actionType: 'upgrade',
+      highlights: ['E2E test release'],
+    },
+    {
+      version: '2.6.18',
+      tag: 'v2.6.18',
+      name: 'SubHub v2.6.18',
+      isLatest: false,
+      isCurrent: true,
+      actionType: 'current',
+    },
+  ],
+};
+
+async function installVersionMocks(page: Page, hasUpdate: boolean) {
+  await page.route('**/api/system/version**', async (route) => {
+    const url = route.request().url();
+    if (url.includes('check=true')) {
+      if (hasUpdate) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockVersionWithUpdate) });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ...mockVersionWithUpdate, hasUpdate: false, latestVersion: '2.6.18' }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+}
+
+async function loginAsAdmin(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: /手机也要自动更新/ }).click();
+  await page.locator('#login-username-input').fill(ADMIN_USER);
+  await page.locator('#login-password-input').fill(ADMIN_PASSWORD);
+  await page.getByRole('button', { name: '立即登录' }).click();
+  await expect(page.getByRole('button', { name: '添加订阅' })).toBeVisible({ timeout: 20_000 });
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.removeItem('subhub_skip_update_reminder_version');
+  });
+});
+
+test('admin sees auto update dialog when a newer version is available', async ({ page }) => {
+  await installVersionMocks(page, true);
+  await loginAsAdmin(page);
+  const dialog = page.getByTestId('auto-update-dialog');
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByText('发现官方新版本')).toBeVisible();
+  await expect(dialog.getByText('v9.9.9')).toBeVisible();
+});
+
+test('忽略本次 hides dialog until a fresh page entry', async ({ page }) => {
+  await installVersionMocks(page, true);
+  await loginAsAdmin(page);
+  const dialog = page.getByTestId('auto-update-dialog');
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('auto-update-dismiss-visit').click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole('button', { name: '添加订阅' })).toBeVisible({ timeout: 20_000 });
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+});
+
+test('不再提醒 suppresses the same version on later entries', async ({ page }) => {
+  await installVersionMocks(page, true);
+  await loginAsAdmin(page);
+  const dialog = page.getByTestId('auto-update-dialog');
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('auto-update-dismiss-version').click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole('button', { name: '添加订阅' })).toBeVisible({ timeout: 20_000 });
+  await expect(dialog).toBeHidden({ timeout: 10_000 });
+});
+
+test('立即更新 opens the existing system update confirmation modal', async ({ page }) => {
+  await installVersionMocks(page, true);
+  await loginAsAdmin(page);
+  await expect(page.getByTestId('auto-update-dialog')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('auto-update-now').click();
+  await expect(page.getByTestId('auto-update-dialog')).toBeHidden();
+  await expect(page.getByText('SubHub 系统版本切换与部署')).toBeVisible();
+  await expect(page.getByText('立即执行版本部署')).toBeVisible();
+});
+
+test('guest offline workspace does not show auto update dialog', async ({ page }) => {
+  await installVersionMocks(page, true);
+  await page.goto('/');
+  await page.getByRole('button', { name: /只在这台电脑用/ }).click();
+  await expect(page.getByRole('button', { name: '添加订阅' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('auto-update-dialog')).toBeHidden({ timeout: 5_000 });
+});
