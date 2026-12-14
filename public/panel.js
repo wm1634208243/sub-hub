@@ -1074,6 +1074,25 @@
           confirmDialog.value = null;
           if (resolve) resolve(!!accepted);
         };
+        const configHistoryPickerDialog = ref(null);
+        let configHistoryPickResolver = null;
+        const askConfigHistoryPick = ({ history, retention }) => new Promise((resolve) => {
+          configHistoryPickResolver = resolve;
+          configHistoryPickerDialog.value = { history, retention };
+        });
+        const settleConfigHistoryPick = (index) => {
+          const resolve = configHistoryPickResolver;
+          configHistoryPickResolver = null;
+          configHistoryPickerDialog.value = null;
+          if (resolve) resolve(index);
+        };
+        const formatConfigHistorySavedAt = (savedAt) => {
+          try {
+            return new Date(savedAt).toLocaleString();
+          } catch {
+            return String(savedAt);
+          }
+        };
         const toggleSubSelection = (id, checked) => {
           selectedSubIds.value = { ...selectedSubIds.value, [id]: !!checked };
         };
@@ -2329,17 +2348,18 @@
               showToast('暂无可回滚的配置版本', 'warning');
               return;
             }
-            const choices = data.history.map((item, index) => `${index + 1}. ${new Date(item.savedAt).toLocaleString()}`).join('\n');
-            const selected = prompt(`选择要恢复的版本序号（保留最近 ${data.retention} 个）\n${choices}`);
-            if (selected === null) return;
-            const index = Number.parseInt(selected, 10) - 1;
+            const index = await askConfigHistoryPick({
+              history: data.history,
+              retention: data.retention
+            });
+            if (index === null) return;
             if (!Number.isInteger(index) || index < 0 || index >= data.history.length) {
               showToast('版本序号无效', 'error');
               return;
             }
             const okRestore = await askConfirm({
               title: '恢复历史配置',
-              body: `确定恢复到 ${new Date(data.history[index].savedAt).toLocaleString()}？当前配置会自动进入历史记录。`,
+              body: `确定恢复到 ${formatConfigHistorySavedAt(data.history[index].savedAt)}？当前配置会自动进入历史记录。`,
               confirmLabel: '恢复'
             });
             if (!okRestore) return;
@@ -4578,6 +4598,9 @@
           backupReminderDismissed,
           confirmDialog,
           settleConfirm,
+          configHistoryPickerDialog,
+          settleConfigHistoryPick,
+          formatConfigHistorySavedAt,
           selectedSubIds,
           revealedSubUrls,
           toggleSubSelection,

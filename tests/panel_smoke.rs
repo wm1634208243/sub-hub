@@ -29,9 +29,16 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "applyStandardHttpsBinding",
         "subhubListenPort",
         "canQuickBindListenPort",
+        "configHistoryPickerDialog",
+        "askConfigHistoryPick",
+        "formatConfigHistorySavedAt",
     ] {
         assert!(js.contains(needle), "panel.js must contain `{needle}`");
     }
+    assert!(
+        !js.contains("选择要恢复的版本序号"),
+        "config history restore must use in-panel picker, not prompt()"
+    );
 }
 
 #[test]
@@ -48,6 +55,8 @@ fn index_html_wires_panel_assets_and_vendor_scripts() {
     assert!(!html.contains("unpkg.com"));
     assert!(html.contains("data-testid=\"domain-settings-card\""));
     assert!(html.contains("data-testid=\"allow-registration-settings\""));
+    assert!(html.contains("data-testid=\"config-history-picker-dialog\""));
+    assert!(html.contains("data-testid=\"config-history-picker-item\""));
     assert!(html.contains("domain-reverse-proxy-guide"));
     assert!(!html.contains("一键配置 SSL/端口"));
 }
@@ -66,6 +75,29 @@ fn auto_update_dialog_does_not_render_highlight_pills() {
     assert!(
         !slice.contains("{{ v.name }}"),
         "auto update release notes should not repeat the release title via v.name"
+    );
+}
+
+#[test]
+fn readme_title_release_badge_and_cargo_version_align() {
+    let readme = include_str!("../README.md");
+    let cargo = include_str!("../Cargo.toml");
+    let cargo_version = cargo
+        .lines()
+        .find_map(|line| line.strip_prefix("version = \"").and_then(|rest| rest.strip_suffix('"')))
+        .expect("Cargo.toml version");
+    let title_line = readme
+        .lines()
+        .find(|line| line.contains("SubHub (Clash Sub Hub) v"))
+        .expect("README title with version");
+    assert!(
+        title_line.contains(&format!("v{cargo_version}")),
+        "README title should match Cargo.toml version {cargo_version}"
+    );
+    let badge_needle = format!("Release-v{cargo_version}");
+    assert!(
+        readme.contains(&badge_needle),
+        "README release badge should contain `{badge_needle}`"
     );
 }
 

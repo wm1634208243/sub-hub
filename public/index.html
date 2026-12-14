@@ -6551,6 +6551,32 @@ function main(config, profileName) {
       </div>
     </div>
 
+    <div
+      v-if="configHistoryPickerDialog"
+      data-testid="config-history-picker-dialog"
+      class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-[60]"
+    >
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl p-5 max-w-md w-full space-y-3 shadow-2xl">
+        <h3 class="text-sm font-bold text-white">选择要恢复的版本</h3>
+        <p class="text-xs text-slate-400">保留最近 {{ configHistoryPickerDialog.retention }} 个加密历史快照，点选一条后继续确认恢复。</p>
+        <div class="max-h-64 overflow-y-auto space-y-1.5 pr-0.5">
+          <button
+            v-for="(item, index) in configHistoryPickerDialog.history"
+            :key="item.savedAt"
+            type="button"
+            data-testid="config-history-picker-item"
+            @click="settleConfigHistoryPick(index)"
+            class="w-full text-left px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 text-xs text-slate-200 transition-colors"
+          >
+            <span class="text-slate-500 font-mono mr-2">{{ index + 1 }}.</span>{{ formatConfigHistorySavedAt(item.savedAt) }}
+          </button>
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" @click="settleConfigHistoryPick(null)" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs">取消</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 弹窗通知组件 -->
     <div 
       v-if="toast.show" 
