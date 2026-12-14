@@ -263,7 +263,7 @@ pub async fn login_handler(
     // 1. Check IP and Username Rate Limits (Anti-Brute Force)
     if let Err(remaining) = state.rate_limiter.check(&ip_key).await {
         let secs = remaining.as_secs().max(1);
-        crate::api::config_handlers::record_access_log(
+        crate::api::record_access_log(
             &state.config_dir,
             &uname,
             &client_ip,
@@ -365,7 +365,7 @@ pub async fn login_handler(
             "用户名或密码错误".to_string()
         };
 
-        crate::api::config_handlers::record_access_log(
+        crate::api::record_access_log(
             &state.config_dir,
             &uname,
             &client_ip,
@@ -406,7 +406,7 @@ pub async fn login_handler(
         },
     );
 
-    crate::api::config_handlers::record_access_log(
+    crate::api::record_access_log(
         &state.config_dir,
         &user.username,
         &client_ip,

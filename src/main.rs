@@ -12,25 +12,26 @@ use api::auth_handlers::{
     public_system_settings_handler, recover_password_change, register_handler,
     reset_password_handler, user_role_handler, user_status_handler, AppState,
 };
-use api::config_handlers::{
+use api::config_backup_handlers::{
     admin_backup_export_handler, admin_backup_restore_handler, admin_batch_delete_backups_handler,
     admin_clear_all_backups_handler, admin_create_backup_archive_handler,
     admin_delete_backup_archive_handler, admin_download_backup_archive_handler,
     admin_get_backups_handler, admin_restore_backup_archive_handler,
-    admin_save_backup_settings_handler, clear_access_logs_handler, compile_transient_handler,
-    get_access_logs_handler, get_config_handler, get_config_history_handler, inspect_nodes_handler,
+    admin_save_backup_settings_handler,
+};
+use api::sub_handlers::unified_sub_handler;
+use api::{
+    clear_access_logs_handler, compile_transient_handler, domain_test_handler,
+    get_access_logs_handler, get_config_handler, get_config_history_handler,
+    get_system_settings_handler, get_versions_handler, inspect_nodes_handler,
     issue_share_token_handler, nodes_health_handler, preview_config_handler,
     preview_rename_handler, purge_config_handler, refresh_subscriptions_handler,
     regenerate_token_handler, restore_config_history_handler, rules_preview_handler,
     run_subscription_auto_refresh_scheduler, save_config_handler, serve_rules_js_handler,
-    set_token_expiry_handler, share_qr_handler, subscription_refresh_status_handler,
-    test_alert_webhook_handler, test_subscription_handler, validate_config_handler,
-};
-use api::convert_handlers::{universal_convert_handler, universal_convert_preview_handler};
-use api::sub_handlers::unified_sub_handler;
-use api::system_handlers::{
-    domain_test_handler, get_system_settings_handler, get_versions_handler, service_health_handler,
-    ssl_provision_handler, system_update_handler,
+    service_health_handler, set_token_expiry_handler, share_qr_handler, ssl_provision_handler,
+    subscription_refresh_status_handler, system_update_handler, test_alert_webhook_handler,
+    test_subscription_handler, universal_convert_handler, universal_convert_preview_handler,
+    validate_config_handler,
 };
 use axum::{
     response::Json,
@@ -45,6 +46,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -284,6 +286,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/public/compile-transient",
             post(compile_transient_handler),
         )
+        .route(
+            "/api/public/duplicate-audit",
+            post(api::config_public_handlers::public_duplicate_audit_handler),
+        )
         .route("/api/preview", post(preview_config_handler))
         // System Settings & Versions & Backup APIs
         .route("/api/health", get(service_health_handler))
@@ -353,6 +359,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ))
         .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(cors)
+        .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());
 
