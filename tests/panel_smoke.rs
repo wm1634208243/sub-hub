@@ -33,6 +33,8 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "subscriptionStatusFilter",
         "displaySubscriptions",
         "canReorderSubscriptions",
+        "canMoveSubscriptionInDisplay",
+        "swapSubscriptionsById",
     ] {
         assert!(js.contains(needle), "panel.js must contain `{needle}`");
     }

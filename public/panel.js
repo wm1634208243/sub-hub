@@ -369,6 +369,33 @@
       return list;
     }
 
+    /** 展示列表中同组内可交换的邻居下标；-1 表示不可移动（含启用/停用分界）。 */
+    function displayMoveNeighborIndex(display, displayIndex, delta) {
+      const neighborIndex = displayIndex + delta;
+      if (neighborIndex < 0 || neighborIndex >= display.length) return -1;
+      const current = display[displayIndex];
+      const neighbor = display[neighborIndex];
+      if (!current || !neighbor) return -1;
+      if (subscriptionIsEnabled(current) !== subscriptionIsEnabled(neighbor)) return -1;
+      return neighborIndex;
+    }
+
+    function canMoveSubscriptionInDisplay(display, id, delta) {
+      const displayIndex = (display || []).findIndex((sub) => sub && sub.id === id);
+      if (displayIndex < 0) return false;
+      return displayMoveNeighborIndex(display, displayIndex, delta) >= 0;
+    }
+
+    function swapSubscriptionIdsInStorageOrder(storageIds, idA, idB) {
+      const i = storageIds.indexOf(idA);
+      const j = storageIds.indexOf(idB);
+      if (i < 0 || j < 0 || i === j) return storageIds.slice();
+      const next = storageIds.slice();
+      next[i] = storageIds[j];
+      next[j] = storageIds[i];
+      return next;
+    }
+
     const app = createApp({
       components: { RuleSectionCard },
       setup() {
@@ -1104,24 +1131,28 @@
         const toggleSubSelection = (id, checked) => {
           selectedSubIds.value = { ...selectedSubIds.value, [id]: !!checked };
         };
-        const reorderSubscription = (fromIndex, toIndex) => {
+        const swapSubscriptionsById = (idA, idB) => {
           const list = config.value.subscriptions || [];
-          if (fromIndex < 0 || toIndex < 0 || fromIndex >= list.length || toIndex >= list.length || fromIndex === toIndex) return;
-          const [item] = list.splice(fromIndex, 1);
-          list.splice(toIndex, 0, item);
+          const i = list.findIndex((sub) => sub.id === idA);
+          const j = list.findIndex((sub) => sub.id === idB);
+          if (i < 0 || j < 0 || i === j) return;
+          const tmp = list[i];
+          list[i] = list[j];
+          list[j] = tmp;
           markDirty();
+        };
+        const canMoveSubscription = (id, delta) => {
+          if (!canReorderSubscriptions.value) return false;
+          return canMoveSubscriptionInDisplay(sortedSubscriptions.value, id, delta);
         };
         const moveSubscription = (id, delta) => {
           if (!canReorderSubscriptions.value) return;
           const display = sortedSubscriptions.value;
           const displayIndex = display.findIndex((sub) => sub.id === id);
           if (displayIndex < 0) return;
-          const neighborIndex = displayIndex + delta;
-          if (neighborIndex < 0 || neighborIndex >= display.length) return;
-          const list = config.value.subscriptions || [];
-          const from = list.findIndex((sub) => sub.id === id);
-          const to = list.findIndex((sub) => sub.id === display[neighborIndex].id);
-          reorderSubscription(from, to);
+          const neighborIndex = displayMoveNeighborIndex(display, displayIndex, delta);
+          if (neighborIndex < 0) return;
+          swapSubscriptionsById(id, display[neighborIndex].id);
         };
         const dragSubId = ref(null);
         const dragOverSubId = ref(null);
@@ -1140,10 +1171,23 @@
           dragSubId.value = null;
           dragOverSubId.value = null;
         };
+        const subscriptionById = (subId) =>
+          (sortedSubscriptions.value || []).find((sub) => String(sub.id) === String(subId));
         const onSubDragOver = (id, event) => {
           event.preventDefault();
+          if (!dragSubId.value || String(dragSubId.value) === String(id)) {
+            dragOverSubId.value = null;
+            return;
+          }
+          const source = subscriptionById(dragSubId.value);
+          const target = subscriptionById(id);
+          if (!source || !target || subscriptionIsEnabled(source) !== subscriptionIsEnabled(target)) {
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+            dragOverSubId.value = null;
+            return;
+          }
           if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-          if (dragSubId.value && dragSubId.value !== id) dragOverSubId.value = id;
+          dragOverSubId.value = id;
         };
         const onSubDragLeave = (id) => {
           if (dragOverSubId.value === id) dragOverSubId.value = null;
@@ -1154,10 +1198,10 @@
           const sourceId = dragSubId.value || (event.dataTransfer && event.dataTransfer.getData('text/plain'));
           onSubDragEnd();
           if (!sourceId || String(sourceId) === String(targetId)) return;
-          const list = config.value.subscriptions || [];
-          const from = list.findIndex(s => String(s.id) === String(sourceId));
-          const to = list.findIndex(s => String(s.id) === String(targetId));
-          reorderSubscription(from, to);
+          const source = subscriptionById(sourceId);
+          const target = subscriptionById(targetId);
+          if (!source || !target || subscriptionIsEnabled(source) !== subscriptionIsEnabled(target)) return;
+          swapSubscriptionsById(source.id, target.id);
         };
         const bulkSubscriptions = async (enabled) => {
           const list = config.value.subscriptions || [];
@@ -4621,6 +4665,7 @@
           revealedSubUrls,
           toggleSubSelection,
           moveSubscription,
+          canMoveSubscription,
           dragSubId,
           dragOverSubId,
           onSubDragStart,

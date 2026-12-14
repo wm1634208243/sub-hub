@@ -976,8 +976,8 @@
                     <span class="text-xs text-slate-500">{{ sub.autoRefreshInterval === 0 ? '仅手动刷新' : (sub.autoRefreshInterval !== undefined ? (sub.autoRefreshInterval >= 60 ? (sub.autoRefreshInterval/60) + ' 小时刷新' : sub.autoRefreshInterval + ' 分钟刷新') : '1 小时刷新') }}</span>
                   </div>
                   <div class="sub-card-actions">
-                    <button type="button" @click="moveSubscription(sub.id, -1)" :disabled="!canReorderSubscriptions || subIndex === 0" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">上移</button>
-                    <button type="button" @click="moveSubscription(sub.id, 1)" :disabled="!canReorderSubscriptions || subIndex === displaySubscriptions.length - 1" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">下移</button>
+                    <button type="button" @click="moveSubscription(sub.id, -1)" :disabled="!canMoveSubscription(sub.id, -1)" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">上移</button>
+                    <button type="button" @click="moveSubscription(sub.id, 1)" :disabled="!canMoveSubscription(sub.id, 1)" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">下移</button>
                     <button type="button" @click="toggleInspectNodes(sub)" class="text-xs text-indigo-300 cursor-pointer">{{ activeInspectSubId === sub.id ? '收起节点' : '查看节点' }}</button>
                     <button type="button" @click="testSingleSub(sub)" class="text-xs text-cyan-300 cursor-pointer">测试同步</button>
                     <button type="button" @click="openEditSubModal(sub)" class="text-xs text-slate-300 cursor-pointer">编辑</button>
