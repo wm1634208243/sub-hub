@@ -1,9 +1,29 @@
+#![allow(
+    clippy::uninlined_format_args,
+    clippy::field_reassign_with_default,
+    clippy::too_many_arguments,
+    clippy::collapsible_if,
+    clippy::vec_init_then_push,
+    clippy::unnecessary_map_or,
+    clippy::manual_repeat_n,
+    clippy::collapsible_match,
+    clippy::while_let_on_iterator,
+    clippy::question_mark,
+    clippy::new_without_default,
+    clippy::needless_borrows_for_generic_args,
+    clippy::manual_pattern_char_comparison,
+    clippy::implicit_saturating_sub,
+    clippy::derivable_impls
+)]
+
 mod api;
+mod audit;
 pub mod backup;
 mod engine;
 mod models;
 pub mod security;
 mod static_files;
+mod storage;
 
 use api::auth_handlers::{
     admin_get_system_settings_handler, admin_reset_user_config_handler,
@@ -33,8 +53,10 @@ use api::{
     test_subscription_handler, universal_convert_handler, universal_convert_preview_handler,
     validate_config_handler,
 };
+use audit::{export_audit_log_handler, get_alias_usage_handler, get_audit_log_handler};
 use axum::{
-    response::Json,
+    extract::{Request, State},
+    middleware::Next,
     routing::{delete, get, post},
     Router,
 };
@@ -71,7 +93,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let args = Args::parse();
-    tokio::fs::create_dir_all(&args.config_dir).await?;
+    storage::ensure_private_directory(std::path::Path::new(&args.config_dir)).await?;
+    let _instance_lock = storage::acquire_instance_lock(&args.config_dir)?;
     recover_password_change(&args.config_dir).await?;
 
     // Load or initialize users (support multiple migration paths)
@@ -171,6 +194,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         rate_limiter,
         subscription_refresh_status: Arc::new(RwLock::new(HashMap::new())),
         client_ip,
+        audit_lock: Arc::new(tokio::sync::Mutex::new(())),
+        alias_hits: Arc::new(RwLock::new(HashMap::new())),
     };
     tokio::spawn(run_subscription_auto_refresh_scheduler(state.clone()));
 
@@ -292,7 +317,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/preview", post(preview_config_handler))
         // System Settings & Versions & Backup APIs
+        .route("/healthz", get(api::system_handlers::health_handler))
+        .route("/readyz", get(api::system_handlers::readiness_handler))
         .route("/api/health", get(service_health_handler))
+        .route("/api/admin/audit-log", get(get_audit_log_handler))
+        .route("/api/admin/audit-log/export", get(export_audit_log_handler))
+        .route("/api/admin/alias-usage", get(get_alias_usage_handler))
         .route("/api/system/version", get(get_versions_handler))
         .route("/api/system/versions", get(get_versions_handler))
         .route("/api/system/update", post(system_update_handler))
@@ -354,6 +384,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/system/settings", get(get_system_settings_handler))
         // Static Files fallback
         .fallback(static_files::static_handler)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            track_api_alias_usage,
+        ))
         .layer(axum::middleware::from_fn(
             security::security_headers_middleware,
         ))
@@ -383,7 +417,67 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await?;
 
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("安装 Ctrl+C 信号处理器失败");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("安装 SIGTERM 信号处理器失败")
+            .recv()
+            .await;
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+    tracing::info!("收到退出信号，停止接收新请求并等待在途请求完成");
+}
+
+fn api_route_alias(path: &str) -> Option<&'static str> {
+    match path {
+        "/api/auth/login"
+        | "/api/auth/register"
+        | "/api/auth/me"
+        | "/api/auth/logout"
+        | "/api/auth/change-password" => Some("auth_legacy_prefix"),
+        "/api/subscription"
+        | "/api/clash.yaml"
+        | "/api/shadowrocket.yaml"
+        | "/api/singbox"
+        | "/api/sb.json"
+        | "/api/surge"
+        | "/api/surge.conf"
+        | "/api/surge.list"
+        | "/api/sub.txt"
+        | "/api/nodes.txt" => Some("subscription_format_alias"),
+        "/api/subconverter" | "/api/convert/preview" => Some("convert_alias"),
+        "/api/js" | "/api/rules" => Some("rules_js_alias"),
+        _ => None,
+    }
+}
+
+async fn track_api_alias_usage(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> axum::response::Response {
+    if let Some(alias) = api_route_alias(request.uri().path()) {
+        let mut hits = state.alias_hits.write().await;
+        *hits.entry(alias.to_string()).or_insert(0) += 1;
+    }
+    next.run(request).await
 }

@@ -95,7 +95,7 @@ pub async fn create_backup_archive(
 
     let now = chrono::Utc::now();
     let time_str = now.format("%Y%m%d_%H%M%S").to_string();
-    let filename = format!("subhub_backup_{}_{}.json", time_str, trigger);
+    let filename = format!("subhub_backup_{time_str}_{trigger}.json");
     let target_file = backups_dir.join(&filename);
 
     let users = state.users.read().await;
@@ -239,10 +239,10 @@ pub async fn restore_backup_archive(
 
     let content = tokio::fs::read_to_string(&target_file)
         .await
-        .map_err(|e| format!("读取备份文件失败: {}", e))?;
+        .map_err(|e| format!("读取备份文件失败: {e}"))?;
 
     let payload = serde_json::from_str::<serde_json::Value>(&content)
-        .map_err(|e| format!("解析备份文件失败: {}", e))?;
+        .map_err(|e| format!("解析备份文件失败: {e}"))?;
 
     if let Some(users_val) = payload.get("users") {
         if let Ok(new_users) = serde_json::from_value::<Vec<User>>(users_val.clone()) {
@@ -250,7 +250,7 @@ pub async fn restore_backup_archive(
             *users = new_users.clone();
             save_users_to_disk(config_dir, &new_users)
                 .await
-                .map_err(|e| format!("写入备份用户列表失败: {}", e))?;
+                .map_err(|e| format!("写入备份用户列表失败: {e}"))?;
         }
     }
 
@@ -259,7 +259,7 @@ pub async fn restore_backup_archive(
             if let Ok(cfg) = serde_json::from_value::<UserConfig>(cfg_json.clone()) {
                 save_user_config_to_disk(config_dir, uname, &cfg)
                     .await
-                    .map_err(|e| format!("写入备份用户配置失败: {}", e))?;
+                    .map_err(|e| format!("写入备份用户配置失败: {e}"))?;
             }
         }
     }
@@ -274,7 +274,7 @@ pub async fn delete_backup_archive(config_dir: &str, filename: &str) -> Result<(
     if target_file.exists() {
         tokio::fs::remove_file(target_file)
             .await
-            .map_err(|e| format!("删除失败: {}", e))?;
+            .map_err(|e| format!("删除失败: {e}"))?;
     }
     Ok(())
 }

@@ -112,12 +112,12 @@ async fn fetch_with_safe_redirects(initial_url: &str) -> Result<reqwest::Respons
             .danger_accept_invalid_certs(true)
             .user_agent("ClashMeta/v1.18.0 (Clash.Meta; Mihomo; SubHub)")
             .build()
-            .map_err(|e| format!("创建上游 HTTP 客户端失败: {}", e))?;
+            .map_err(|e| format!("创建上游 HTTP 客户端失败: {e}"))?;
         let response = client
             .get(current.clone())
             .send()
             .await
-            .map_err(|e| format!("连接上游订阅超时或网络错误: {}", e))?;
+            .map_err(|e| format!("连接上游订阅超时或网络错误: {e}"))?;
         if !response.status().is_redirection() {
             return Ok(response);
         }
@@ -168,6 +168,12 @@ pub async fn post_public_json(url: &str, body: &serde_json::Value) -> Result<u16
         return Err("站外提醒地址不能再跳转".into());
     }
     Ok(response.status().as_u16())
+}
+
+impl Default for SubscriptionFetcher {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SubscriptionFetcher {
@@ -348,7 +354,7 @@ impl SubscriptionFetcher {
             Ok(bytes) => bytes,
             Err(e) => {
                 return self
-                    .stale_or_error(url, prefix, format!("读取订阅响应正文失败: {}", e))
+                    .stale_or_error(url, prefix, format!("读取订阅响应正文失败: {e}"))
                     .await
             }
         };
@@ -448,7 +454,7 @@ pub fn parse_user_info(header: &str) -> Option<serde_json::Value> {
     }
 
     let used = upload.saturating_add(download);
-    let remaining = if total > used { total - used } else { 0 };
+    let remaining = total.saturating_sub(used);
     let percent_used = if total > 0 {
         ((used as f64 / total as f64) * 100.0).round() as u32
     } else {

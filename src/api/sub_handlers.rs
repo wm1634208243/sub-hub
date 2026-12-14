@@ -35,7 +35,7 @@ pub async fn unified_sub_handler(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     let ip = crate::security::extract_client_ip(Some(addr.ip()), &headers, &state.client_ip);
-    let ip_token_key = format!("sub_bad_token_ip:{}", ip);
+    let ip_token_key = format!("sub_bad_token_ip:{ip}");
 
     // 1. Anti Token Brute-Force Rate Limiter Check
     if let Err(remaining) = state.rate_limiter.check(&ip_token_key).await {
@@ -47,16 +47,13 @@ pub async fn unified_sub_handler(
             ua,
             "🚫 Token 爆破拦截",
             429,
-            &format!(
-                "该 IP 连续请求无效 Token 触发防扫描保护，剩余锁定 {} 秒",
-                secs
-            ),
+            &format!("该 IP 连续请求无效 Token 触发防扫描保护，剩余锁定 {secs} 秒"),
         )
         .await;
 
         return (
             StatusCode::TOO_MANY_REQUESTS,
-            format!("请求过于频繁，触发安全防护拦截，请等待 {} 秒后再试", secs),
+            format!("请求过于频繁，触发安全防护拦截，请等待 {secs} 秒后再试"),
         )
             .into_response();
     }
@@ -278,10 +275,10 @@ pub async fn unified_sub_handler(
                         .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
                         .header(
                             header::CONTENT_DISPOSITION,
-                            format!("attachment; filename=\"{}-singbox.json\"", username),
+                            format!("attachment; filename=\"{username}-singbox.json\""),
                         )
                         .header("profile-update-interval", "24")
-                        .header("profile-title", format!("SubHub ({})", username))
+                        .header("profile-title", format!("SubHub ({username})"))
                         .header(
                             "profile-web-page-url",
                             "https://github.com/wm1634208243/sub-hub",
@@ -296,10 +293,10 @@ pub async fn unified_sub_handler(
                         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
                         .header(
                             header::CONTENT_DISPOSITION,
-                            format!("attachment; filename=\"{}-surge.conf\"", username),
+                            format!("attachment; filename=\"{username}-surge.conf\""),
                         )
                         .header("profile-update-interval", "24")
-                        .header("profile-title", format!("SubHub Surge ({})", username))
+                        .header("profile-title", format!("SubHub Surge ({username})"))
                         .header(
                             "profile-web-page-url",
                             "https://github.com/wm1634208243/sub-hub",
@@ -314,10 +311,10 @@ pub async fn unified_sub_handler(
                         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
                         .header(
                             header::CONTENT_DISPOSITION,
-                            format!("attachment; filename=\"{}-surge.list\"", username),
+                            format!("attachment; filename=\"{username}-surge.list\""),
                         )
                         .header("profile-update-interval", "24")
-                        .header("profile-title", format!("SubHub Surge List ({})", username))
+                        .header("profile-title", format!("SubHub Surge List ({username})"))
                         .header(
                             "profile-web-page-url",
                             "https://github.com/wm1634208243/sub-hub",
@@ -331,12 +328,12 @@ pub async fn unified_sub_handler(
                         .header(header::CONTENT_TYPE, "text/yaml; charset=utf-8")
                         .header(
                             header::CONTENT_DISPOSITION,
-                            format!("attachment; filename=\"{}-shadowrocket.yaml\"", username),
+                            format!("attachment; filename=\"{username}-shadowrocket.yaml\""),
                         )
                         .header("profile-update-interval", "24")
                         .header(
                             "profile-title",
-                            format!("SubHub Shadowrocket ({})", username),
+                            format!("SubHub Shadowrocket ({username})"),
                         )
                         .header(
                             "profile-web-page-url",
@@ -360,10 +357,10 @@ pub async fn unified_sub_handler(
                         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
                         .header(
                             header::CONTENT_DISPOSITION,
-                            format!("attachment; filename=\"{}-nodes.txt\"", username),
+                            format!("attachment; filename=\"{username}-nodes.txt\""),
                         )
                         .header("profile-update-interval", "24")
-                        .header("profile-title", format!("SubHub ({})", username))
+                        .header("profile-title", format!("SubHub ({username})"))
                         .header(
                             "profile-web-page-url",
                             "https://github.com/wm1634208243/sub-hub",
@@ -378,10 +375,10 @@ pub async fn unified_sub_handler(
                         .header(header::CONTENT_TYPE, "text/yaml; charset=utf-8")
                         .header(
                             header::CONTENT_DISPOSITION,
-                            format!("attachment; filename=\"{}.yaml\"", username),
+                            format!("attachment; filename=\"{username}.yaml\""),
                         )
                         .header("profile-update-interval", "24")
-                        .header("profile-title", format!("SubHub ({})", username))
+                        .header("profile-title", format!("SubHub ({username})"))
                         .header(
                             "profile-web-page-url",
                             "https://github.com/wm1634208243/sub-hub",
@@ -451,12 +448,12 @@ pub async fn unified_sub_handler(
                 ua,
                 "🌐 订阅构建",
                 500,
-                &format!("生成订阅失败: {}", e),
+                &format!("生成订阅失败: {e}"),
             )
             .await;
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("生成订阅失败: {}", e),
+                format!("生成订阅失败: {e}"),
             )
                 .into_response()
         }

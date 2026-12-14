@@ -150,12 +150,12 @@ fn build_name(raw_name: &str, prefix: &str) -> String {
         if prefix.is_empty() {
             "Node".to_string()
         } else {
-            format!("[{}] Node", prefix)
+            format!("[{prefix}] Node")
         }
     } else if prefix.is_empty() {
         name.to_string()
     } else {
-        format!("[{}] {}", prefix, name)
+        format!("[{prefix}] {name}")
     }
 }
 
@@ -407,7 +407,7 @@ fn parse_hysteria2(link: &str, prefix: &str) -> Option<ProxyNode> {
     let clean = link
         .strip_prefix("hysteria2://")
         .or_else(|| link.strip_prefix("hy2://"))?;
-    let url = Url::parse(&format!("hysteria2://{}", clean)).ok()?;
+    let url = Url::parse(&format!("hysteria2://{clean}")).ok()?;
     let auth = url.username().to_string();
     let server = url.host_str()?.to_string();
     let port = url.port().unwrap_or(443);

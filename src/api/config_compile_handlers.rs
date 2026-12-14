@@ -1,12 +1,11 @@
 use crate::api::auth_handlers::AppState;
-use crate::api::config_auth::get_authenticated_user;
 use crate::api::config_loader::load_user_config;
 use crate::engine::compiler::compile_config_to_js;
 use crate::models::UserConfig;
 use axum::{
-    extract::{Query, State},
+    extract::State,
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Json, Response},
+    response::{Json, Response},
 };
 use serde::Deserialize;
 

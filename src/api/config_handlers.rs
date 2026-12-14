@@ -1,17 +1,15 @@
 use crate::api::auth_handlers::{save_user_config_to_disk, AppState};
-use crate::engine::compiler::compile_config_to_js;
-use crate::engine::crypto::decrypt_user_config_bundle;
 use crate::engine::renamer::format_node_name;
 use crate::engine::ruleset::{detect_custom_rule_conflicts, preview_rule_hit};
-use crate::models::{User, UserConfig};
+use crate::models::UserConfig;
 use axum::extract::ConnectInfo;
 use axum::{
-    extract::{Path, State},
-    http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Json, Response},
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Json,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use serde::Deserialize;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path as FilePath;
 
@@ -25,6 +23,41 @@ pub use crate::api::config_validation::{summarize_proxy_groups, validate_generat
 
 use crate::api::record_access_log;
 
+fn parse_optional_config_revision(headers: &HeaderMap) -> Option<u64> {
+    headers
+        .get("x-config-revision")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+}
+
+fn ensure_config_revision_match(
+    expected: u64,
+    current: u64,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    if expected == current {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "配置已在其他设备更新，请重新加载后再保存",
+                "currentRevision": current
+            })),
+        ))
+    }
+}
+
+fn next_config_revision(current: u64) -> Result<u64, (StatusCode, Json<serde_json::Value>)> {
+    current.checked_add(1).ok_or_else(|| {
+        (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "配置 revision 已达到上限，无法继续修改"
+            })),
+        )
+    })
+}
+
 // ── Config Handlers ──────────────────────────────────────────────────────────
 // 配置历史仅保存加密快照，并限制为最近 10 个版本。
 async fn save_config_history_snapshot(
@@ -36,17 +69,17 @@ async fn save_config_history_snapshot(
     let history_dir = FilePath::new(config_dir).join("config_history");
     tokio::fs::create_dir_all(&history_dir)
         .await
-        .map_err(|e| format!("创建配置历史目录失败: {}", e))?;
+        .map_err(|e| format!("创建配置历史目录失败: {e}"))?;
     let file = history_dir.join(format!("{}.json", username.to_lowercase()));
     let existing = match tokio::fs::read_to_string(&file).await {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => "[]".to_string(),
-        Err(error) => return Err(format!("读取配置历史失败: {}", error)),
+        Err(error) => return Err(format!("读取配置历史失败: {error}")),
     };
     let mut entries: Vec<serde_json::Value> =
-        serde_json::from_str(&existing).map_err(|e| format!("配置历史文件格式损坏: {}", e))?;
+        serde_json::from_str(&existing).map_err(|e| format!("配置历史文件格式损坏: {e}"))?;
     let config_value =
-        serde_json::to_value(config).map_err(|e| format!("序列化配置历史失败: {}", e))?;
+        serde_json::to_value(config).map_err(|e| format!("序列化配置历史失败: {e}"))?;
     let encrypted = crate::engine::crypto::encrypt_user_config_bundle(
         &config_value,
         secret,
@@ -60,10 +93,10 @@ async fn save_config_history_snapshot(
         entries.drain(0..entries.len() - 10);
     }
     let content =
-        serde_json::to_vec_pretty(&entries).map_err(|e| format!("序列化配置历史失败: {}", e))?;
+        serde_json::to_vec_pretty(&entries).map_err(|e| format!("序列化配置历史失败: {e}"))?;
     atomic_write_history_file(&file, &content)
         .await
-        .map_err(|e| format!("保存配置历史失败: {}", e))
+        .map_err(|e| format!("保存配置历史失败: {e}"))
 }
 
 async fn config_history_lock(config_dir: &str, username: &str) -> tokio::sync::OwnedMutexGuard<()> {
@@ -145,6 +178,19 @@ pub async fn save_config_handler(
             Json(serde_json::json!({ "error": error })),
         )
     })?;
+    if payload.revision != previous.revision {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "配置已在其他设备更新，请重新加载后再保存",
+                "currentRevision": previous.revision
+            })),
+        ));
+    }
+    if let Some(header_revision) = parse_optional_config_revision(&headers) {
+        ensure_config_revision_match(header_revision, previous.revision)?;
+    }
+    payload.revision = next_config_revision(previous.revision)?;
     if serde_json::to_value(&previous).ok() != serde_json::to_value(&payload).ok() {
         save_config_history_snapshot(&state.config_dir, &uname, &secret, &previous)
             .await
@@ -187,9 +233,11 @@ pub async fn save_config_handler(
         state.fetcher.clear_cache(Some(&sub.url)).await;
     }
 
-    Ok(Json(
-        serde_json::json!({ "success": true, "message": "配置保存成功" }),
-    ))
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "message": "配置保存成功",
+        "revision": payload.revision
+    })))
 }
 
 pub async fn get_config_history_handler(
@@ -380,7 +428,7 @@ pub async fn validate_config_handler(
             proxy
                 .get("name")
                 .and_then(serde_yaml::Value::as_str)
-                .map_or(false, |name| {
+                .is_some_and(|name| {
                     !name.starts_with("📊") && !name.starts_with("📅") && !name.starts_with("⏰")
                 })
         })
@@ -460,7 +508,11 @@ pub async fn purge_config_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let (uname, _) = get_authenticated_user(&state, &headers).await?;
+    let (uname, secret) = get_authenticated_user(&state, &headers).await?;
+    let current = load_user_config(&state.config_dir, &uname, &secret).await;
+    if let Some(expected) = parse_optional_config_revision(&headers) {
+        ensure_config_revision_match(expected, current.revision)?;
+    }
 
     let history_file = FilePath::new(&state.config_dir)
         .join("config_history")
@@ -472,7 +524,7 @@ pub async fn purge_config_handler(
 
     let configs_file = FilePath::new(&state.config_dir)
         .join("configs")
-        .join(format!("{}.json", uname));
+        .join(format!("{uname}.json"));
     let _ = tokio::fs::remove_file(configs_file).await;
 
     Ok(Json(
@@ -636,7 +688,7 @@ pub async fn nodes_health_handler(
             }
         }
         let end = all_proxies.len();
-        proxy_sources.extend(std::iter::repeat(source_index).take(end - start));
+        proxy_sources.extend(std::iter::repeat_n(source_index, end - start));
         source_result_indexes.insert(source_index, source_results.len());
         source_results.push(serde_json::json!({
             "subscriptionId": sub.id,
@@ -769,6 +821,7 @@ mod tests {
     use super::*;
     use crate::api::config_access_logs::AccessLogEntry;
     use crate::api::config_subscriptions::auto_refresh_interval_seconds;
+    use crate::models::User;
 
     #[test]
     fn new_configs_default_to_exact_duplicate_removal_but_explicit_opt_out_is_kept() {

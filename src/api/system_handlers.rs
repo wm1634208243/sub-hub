@@ -1,22 +1,75 @@
-use crate::api::auth_handlers::{check_admin, AppState};
+use crate::api::auth_handlers::{is_account_disabled, AppState};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
-    response::Json,
+    response::{IntoResponse, Json, Response},
 };
 
-pub async fn service_health_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
+pub async fn health_handler() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "success": true,
+        "status": "healthy"
+    }))
+}
+
+async fn writable_directory(path: &std::path::Path) -> bool {
+    let Ok(metadata) = tokio::fs::metadata(path).await else {
+        return false;
+    };
+    if !metadata.is_dir() {
+        return false;
+    }
+    tokio::fs::read_dir(path).await.is_ok()
+}
+
+pub async fn readiness_handler(State(state): State<AppState>) -> Response {
+    let root = std::path::Path::new(&state.config_dir);
+    let users_loaded = {
+        let users = state.users.read().await;
+        !users.is_empty()
+            && users
+                .iter()
+                .any(|user| user.role == "admin" && !is_account_disabled(user))
+    };
+    let ready = users_loaded
+        && writable_directory(root).await
+        && writable_directory(&root.join("configs")).await;
+    let status = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status,
+        Json(serde_json::json!({
+            "success": ready,
+            "status": if ready { "ready" } else { "not_ready" }
+        })),
+    )
+        .into_response()
+}
+
+pub async fn service_health_handler(State(state): State<AppState>) -> Response {
     let config_dir_ready = tokio::fs::metadata(&state.config_dir)
         .await
         .map(|meta| meta.is_dir())
         .unwrap_or(false);
-    let status = if config_dir_ready { "ok" } else { "degraded" };
-    Json(serde_json::json!({
-        "status": status,
-        "version": env!("CARGO_PKG_VERSION"),
-        "checkedAt": chrono::Utc::now().to_rfc3339(),
-        "checks": { "configStorage": if config_dir_ready { "ready" } else { "unavailable" } }
-    }))
+    let status_label = if config_dir_ready { "ok" } else { "degraded" };
+    let code = if config_dir_ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        code,
+        Json(serde_json::json!({
+            "status": status_label,
+            "version": env!("CARGO_PKG_VERSION"),
+            "checkedAt": chrono::Utc::now().to_rfc3339(),
+            "checks": { "configStorage": if config_dir_ready { "ready" } else { "unavailable" } }
+        })),
+    )
+        .into_response()
 }
 
 pub async fn get_system_settings_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
@@ -58,7 +111,7 @@ pub async fn domain_test_handler(
     headers: HeaderMap,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    check_admin(&state, &headers).await?;
+    crate::api::auth_handlers::check_admin(&state, &headers).await?;
     let raw = payload
         .get("domain")
         .and_then(|value| value.as_str())
@@ -110,7 +163,7 @@ pub async fn ssl_provision_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    check_admin(&state, &headers).await?;
+    crate::api::auth_handlers::check_admin(&state, &headers).await?;
     Err((
         StatusCode::NOT_IMPLEMENTED,
         Json(serde_json::json!({

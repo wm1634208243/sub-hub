@@ -163,10 +163,8 @@ pub async fn dispatch_alerts(
         return Ok(());
     }
     let mark = fingerprint(&url, &alerts);
-    if !force {
-        if sent_map().get_or_insert_with(HashMap::new).get(username) == Some(&mark) {
-            return Ok(());
-        }
+    if !force && sent_map().get_or_insert_with(HashMap::new).get(username) == Some(&mark) {
+        return Ok(());
     }
     let status =
         crate::engine::fetcher::post_public_json(&url, &alert_payload(&alerts, force)).await?;

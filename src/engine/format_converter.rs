@@ -22,7 +22,7 @@ fn collect_region_auto_groups(proxies: &[ProxyNode]) -> Vec<(String, Vec<String>
             .filter(|p| !is_virtual_info_node(p))
             .filter(|p| {
                 detect_node_primary_region(&p.name, &p.server, p.default_region.as_deref(), None)
-                    .map_or(false, |info| info.code == reg.code)
+                    .is_some_and(|info| info.code == reg.code)
             })
             .map(|p| p.name.clone())
             .collect();
@@ -184,29 +184,29 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
             ));
 
             let net = proxy.network.as_deref().unwrap_or("tcp");
-            params.push(format!("type={}", net));
+            params.push(format!("type={net}"));
 
             if let Some(ro) = &proxy.reality_opts {
                 params.push("security=reality".into());
                 if let Some(pbk) = ro.get("public-key").and_then(|v| v.as_str()) {
-                    params.push(format!("pbk={}", pbk));
+                    params.push(format!("pbk={pbk}"));
                 }
                 if let Some(sid) = ro.get("short-id").and_then(|v| v.as_str()) {
-                    params.push(format!("sid={}", sid));
+                    params.push(format!("sid={sid}"));
                 }
                 if let Some(sni) = &proxy.servername {
-                    params.push(format!("sni={}", sni));
+                    params.push(format!("sni={sni}"));
                 }
                 if let Some(fp) = &proxy.client_fingerprint {
-                    params.push(format!("fp={}", fp));
+                    params.push(format!("fp={fp}"));
                 }
             } else if proxy.tls.unwrap_or(false) {
                 params.push("security=tls".into());
                 if let Some(sni) = &proxy.servername {
-                    params.push(format!("sni={}", sni));
+                    params.push(format!("sni={sni}"));
                 }
                 if let Some(fp) = &proxy.client_fingerprint {
-                    params.push(format!("fp={}", fp));
+                    params.push(format!("fp={fp}"));
                 }
                 if proxy.skip_cert_verify.unwrap_or(false) {
                     params.push("allowInsecure=1".into());
@@ -226,14 +226,14 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
                         .and_then(|h| h.get("Host"))
                         .and_then(|v| v.as_str())
                     {
-                        params.push(format!("host={}", host));
+                        params.push(format!("host={host}"));
                     }
                 }
             } else if net == "grpc" {
                 if let Some(go) = &proxy.grpc_opts {
                     if let Some(service_name) = go.get("grpc-service-name").and_then(|v| v.as_str())
                     {
-                        params.push(format!("serviceName={}", service_name));
+                        params.push(format!("serviceName={service_name}"));
                         params.push("mode=gun".into());
                     }
                 }
@@ -305,14 +305,14 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
 
             let b64 = base64::engine::general_purpose::STANDARD
                 .encode(serde_json::to_string(&map).unwrap_or_default());
-            Some(format!("vmess://{}", b64))
+            Some(format!("vmess://{b64}"))
         }
 
         "trojan" => {
             let pass = proxy.password.as_deref().unwrap_or_default();
             let mut params = Vec::new();
             if let Some(sni) = &proxy.servername {
-                params.push(format!("sni={}", sni));
+                params.push(format!("sni={sni}"));
             }
             if proxy.skip_cert_verify.unwrap_or(false) {
                 params.push("allowInsecure=1".into());
@@ -330,7 +330,7 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
         "ss" => {
             let cipher = proxy.cipher.as_deref().unwrap_or("aes-256-gcm");
             let pass = proxy.password.as_deref().unwrap_or_default();
-            let userinfo = format!("{}:{}", cipher, pass);
+            let userinfo = format!("{cipher}:{pass}");
             let b64_user = base64::engine::general_purpose::STANDARD.encode(userinfo);
             Some(format!(
                 "ss://{}@{}:{}#{}",
@@ -346,7 +346,7 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
                 .unwrap_or_default();
             let mut params = Vec::new();
             if let Some(sni) = &proxy.servername {
-                params.push(format!("sni={}", sni));
+                params.push(format!("sni={sni}"));
             }
             if proxy.skip_cert_verify.unwrap_or(false) || proxy.insecure.unwrap_or(false) {
                 params.push("insecure=1".into());
@@ -366,7 +366,7 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
             let pass = proxy.password.as_deref().unwrap_or_default();
             let mut params = Vec::new();
             if let Some(sni) = &proxy.servername {
-                params.push(format!("sni={}", sni));
+                params.push(format!("sni={sni}"));
             }
             Some(format!(
                 "tuic://{}:{}@{}:{}?{}#{}",
@@ -385,7 +385,7 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
 
 pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String> {
     let mut config: serde_yaml::Value = serde_yaml::from_str(clash_yaml)
-        .map_err(|error| format!("Shadowrocket 配置解析失败: {}", error))?;
+        .map_err(|error| format!("Shadowrocket 配置解析失败: {error}"))?;
     let mut removed_names = HashSet::new();
 
     if let Some(proxies) = config
@@ -424,7 +424,7 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
                 candidates.retain(|candidate| {
                     candidate
                         .as_str()
-                        .map_or(true, |name| !removed_names.contains(name))
+                        .is_none_or(|name| !removed_names.contains(name))
                 });
             }
         }
@@ -443,7 +443,7 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
     }
 
     let yaml = serde_yaml::to_string(&config)
-        .map_err(|error| format!("Shadowrocket 配置序列化失败: {}", error))?;
+        .map_err(|error| format!("Shadowrocket 配置序列化失败: {error}"))?;
     Ok(format!("{SHADOWROCKET_HEADER_COMMENT}\n{yaml}"))
 }
 
@@ -718,21 +718,21 @@ pub fn convert_to_surge_list(proxies: &[ProxyNode]) -> String {
                     params.push("ws=true".into());
                     if let Some(wo) = &p.ws_opts {
                         if let Some(path) = wo.get("path").and_then(|v| v.as_str()) {
-                            params.push(format!("ws-path={}", path));
+                            params.push(format!("ws-path={path}"));
                         }
                         if let Some(host) = wo
                             .get("headers")
                             .and_then(|h| h.get("Host"))
                             .and_then(|v| v.as_str())
                         {
-                            params.push(format!("ws-headers=Host:{}", host));
+                            params.push(format!("ws-headers=Host:{host}"));
                         }
                     }
                 }
                 if p.tls.unwrap_or(false) {
                     params.push("tls=true".into());
                     if let Some(sni) = &p.servername {
-                        params.push(format!("sni={}", sni));
+                        params.push(format!("sni={sni}"));
                     }
                 }
                 lines.push(format!(
@@ -749,7 +749,7 @@ pub fn convert_to_surge_list(proxies: &[ProxyNode]) -> String {
                 if p.tls.unwrap_or(false) {
                     params.push("tls=true".into());
                     if let Some(sni) = &p.servername {
-                        params.push(format!("sni={}", sni));
+                        params.push(format!("sni={sni}"));
                     }
                 }
                 lines.push(format!(
@@ -924,21 +924,21 @@ pub fn convert_to_loon_conf(proxies: &[ProxyNode]) -> String {
                     parts.push("transport=ws".into());
                     if let Some(wo) = &p.ws_opts {
                         if let Some(path) = wo.get("path").and_then(|v| v.as_str()) {
-                            parts.push(format!("path={}", path));
+                            parts.push(format!("path={path}"));
                         }
                         if let Some(host) = wo
                             .get("headers")
                             .and_then(|h| h.get("Host"))
                             .and_then(|v| v.as_str())
                         {
-                            parts.push(format!("host={}", host));
+                            parts.push(format!("host={host}"));
                         }
                     }
                 }
                 if p.tls.unwrap_or(false) {
                     parts.push("tls=true".into());
                     if let Some(sni) = &p.servername {
-                        parts.push(format!("sni={}", sni));
+                        parts.push(format!("sni={sni}"));
                     }
                 }
                 lines.push(parts.join(","));
@@ -952,7 +952,7 @@ pub fn convert_to_loon_conf(proxies: &[ProxyNode]) -> String {
                 if p.tls.unwrap_or(false) {
                     parts.push("tls=true".into());
                     if let Some(sni) = &p.servername {
-                        parts.push(format!("sni={}", sni));
+                        parts.push(format!("sni={sni}"));
                     }
                 }
                 lines.push(parts.join(","));
@@ -1033,21 +1033,21 @@ pub fn convert_to_quanx_conf(proxies: &[ProxyNode]) -> String {
                     parts.push("obfs=ws".into());
                     if let Some(wo) = &p.ws_opts {
                         if let Some(path) = wo.get("path").and_then(|v| v.as_str()) {
-                            parts.push(format!("obfs-uri={}", path));
+                            parts.push(format!("obfs-uri={path}"));
                         }
                         if let Some(host) = wo
                             .get("headers")
                             .and_then(|h| h.get("Host"))
                             .and_then(|v| v.as_str())
                         {
-                            parts.push(format!("obfs-host={}", host));
+                            parts.push(format!("obfs-host={host}"));
                         }
                     }
                 }
                 if p.tls.unwrap_or(false) {
                     parts.push("tls13=true".into());
                     if let Some(sni) = &p.servername {
-                        parts.push(format!("tls-host={}", sni));
+                        parts.push(format!("tls-host={sni}"));
                     }
                 }
                 parts.push(format!("tag={}", p.name));
@@ -1063,7 +1063,7 @@ pub fn convert_to_quanx_conf(proxies: &[ProxyNode]) -> String {
                 if p.tls.unwrap_or(false) {
                     parts.push("tls13=true".into());
                     if let Some(sni) = &p.servername {
-                        parts.push(format!("tls-host={}", sni));
+                        parts.push(format!("tls-host={sni}"));
                     }
                 }
                 parts.push(format!("tag={}", p.name));

@@ -26,14 +26,14 @@ pub(crate) fn unique_node_name(
         return source_name;
     }
 
-    let endpoint_name = format!("{} · {}:{}", base, server, port);
+    let endpoint_name = format!("{base} · {server}:{port}");
     if seen.insert(endpoint_name.clone()) {
         return endpoint_name;
     }
 
     let mut suffix = 2usize;
     loop {
-        let candidate = format!("{} · {}:{} ({})", base, server, port, suffix);
+        let candidate = format!("{base} · {server}:{port} ({suffix})");
         if seen.insert(candidate.clone()) {
             return candidate;
         }
@@ -76,7 +76,7 @@ pub fn filter_scenario_pool_nodes(
             candidates.retain(|name| {
                 region_map
                     .get(name)
-                    .map_or(false, |code| allowed.contains(code))
+                    .is_some_and(|code| allowed.contains(code))
             });
         }
     }
@@ -211,7 +211,7 @@ pub fn format_bytes_human(bytes: u64) -> String {
     let k = 1024.0;
     let b = bytes as f64;
     if b < k {
-        format!("{} B", bytes)
+        format!("{bytes} B")
     } else if b < k * k {
         format!("{:.1} KB", b / k)
     } else if b < k * k * k {

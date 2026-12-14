@@ -110,8 +110,9 @@
         <!-- 登录表单 -->
         <form v-if="authMode === 'login' || systemSettings.allowRegistration === false" v-show="!showStartChooser" @submit.prevent="login" class="space-y-4">
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">用户名</label>
+            <label for="login-username-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">用户名</label>
             <input 
+              id="login-username-input"
               v-model="usernameInput" 
               type="text" 
               placeholder="请输入用户名"
@@ -121,9 +122,10 @@
             />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">密码</label>
+            <label for="login-password-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">密码</label>
             <div class="relative">
               <input 
+                id="login-password-input"
                 v-model="passwordInput" 
                 :type="showLoginPassword ? 'text' : 'password'" 
                 placeholder="请输入密码"
