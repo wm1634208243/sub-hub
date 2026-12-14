@@ -22,6 +22,10 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "pendingUpgradeVersions",
         "autoUpdateHasReleaseNotes",
         "versionHasDisplayableNotes",
+        "parseStoredCustomDomain",
+        "buildCustomDomainFromFields",
+        "domainHostForReverseProxy",
+        "applyStandardHttpsBinding",
     ] {
         assert!(js.contains(needle), "panel.js must contain `{needle}`");
     }
@@ -39,4 +43,8 @@ fn index_html_wires_panel_assets_and_vendor_scripts() {
     assert!(html.contains("data-testid=\"auto-update-release-notes\""));
     assert!(html.contains("忽略本次"));
     assert!(!html.contains("unpkg.com"));
+    assert!(html.contains("data-testid=\"domain-settings-card\""));
+    assert!(html.contains("data-testid=\"allow-registration-settings\""));
+    assert!(html.contains("domain-reverse-proxy-guide"));
+    assert!(!html.contains("一键配置 SSL/端口"));
 }

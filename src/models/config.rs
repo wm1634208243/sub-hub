@@ -696,6 +696,14 @@ mod settings_tests {
             normalize_custom_domain("panel.example.com:8443").unwrap(),
             "https://panel.example.com:8443"
         );
+        assert_eq!(
+            normalize_custom_domain("http://sub.example.com:3000").unwrap(),
+            "http://sub.example.com:3000"
+        );
+        assert_eq!(
+            normalize_custom_domain("https://sub.example.com").unwrap(),
+            "https://sub.example.com"
+        );
         assert_eq!(normalize_custom_domain("").unwrap(), "");
     }
 
