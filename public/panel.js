@@ -347,6 +347,28 @@
       return 0;
     };
 
+    function subscriptionIsEnabled(sub) {
+      return sub && sub.enabled !== false;
+    }
+
+    /** 展示顺序：启用在前、停用在后；组内保持 config.subscriptions 的保存顺序。 */
+    function sortSubscriptionsForDisplay(subscriptions) {
+      const enabled = [];
+      const disabled = [];
+      for (const sub of subscriptions || []) {
+        if (!sub) continue;
+        (subscriptionIsEnabled(sub) ? enabled : disabled).push(sub);
+      }
+      return enabled.concat(disabled);
+    }
+
+    function filterSubscriptionsByStatus(subscriptions, statusFilter) {
+      const list = subscriptions || [];
+      if (statusFilter === 'enabled') return list.filter(subscriptionIsEnabled);
+      if (statusFilter === 'disabled') return list.filter((sub) => sub && !subscriptionIsEnabled(sub));
+      return list;
+    }
+
     const app = createApp({
       components: { RuleSectionCard },
       setup() {
@@ -1043,8 +1065,13 @@
           }
         };
 
-        // 订阅源列表排序：启用的订阅排在前面，停用的排在末尾
-        const sortedSubscriptions = computed(() => config.value?.subscriptions || []);
+        // 订阅源列表排序：启用的订阅排在前面，停用的排在末尾（仅展示，不改保存顺序）
+        const sortedSubscriptions = computed(() => sortSubscriptionsForDisplay(config.value?.subscriptions));
+        const subscriptionStatusFilter = ref('all');
+        const displaySubscriptions = computed(() =>
+          filterSubscriptionsByStatus(sortedSubscriptions.value, subscriptionStatusFilter.value)
+        );
+        const canReorderSubscriptions = computed(() => subscriptionStatusFilter.value === 'all');
         const selectedSubIds = ref({});
         const revealedSubUrls = ref({});
         const shareQr = ref('');
@@ -1085,13 +1112,24 @@
           markDirty();
         };
         const moveSubscription = (id, delta) => {
+          if (!canReorderSubscriptions.value) return;
+          const display = sortedSubscriptions.value;
+          const displayIndex = display.findIndex((sub) => sub.id === id);
+          if (displayIndex < 0) return;
+          const neighborIndex = displayIndex + delta;
+          if (neighborIndex < 0 || neighborIndex >= display.length) return;
           const list = config.value.subscriptions || [];
-          const index = list.findIndex(sub => sub.id === id);
-          reorderSubscription(index, index + delta);
+          const from = list.findIndex((sub) => sub.id === id);
+          const to = list.findIndex((sub) => sub.id === display[neighborIndex].id);
+          reorderSubscription(from, to);
         };
         const dragSubId = ref(null);
         const dragOverSubId = ref(null);
         const onSubDragStart = (id, event) => {
+          if (!canReorderSubscriptions.value) {
+            event.preventDefault();
+            return;
+          }
           dragSubId.value = id;
           if (event.dataTransfer) {
             event.dataTransfer.effectAllowed = 'move';
@@ -1112,6 +1150,7 @@
         };
         const onSubDrop = (targetId, event) => {
           event.preventDefault();
+          if (!canReorderSubscriptions.value) return;
           const sourceId = dragSubId.value || (event.dataTransfer && event.dataTransfer.getData('text/plain'));
           onSubDragEnd();
           if (!sourceId || String(sourceId) === String(targetId)) return;
@@ -4602,6 +4641,9 @@
           openAddSubModal,
           openEditSubModal,
           sortedSubscriptions,
+          subscriptionStatusFilter,
+          displaySubscriptions,
+          canReorderSubscriptions,
           setExpirePreset,
           testSubLink,
           testSingleSub,

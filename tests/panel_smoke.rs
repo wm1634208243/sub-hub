@@ -29,8 +29,25 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "applyStandardHttpsBinding",
         "subhubListenPort",
         "canQuickBindListenPort",
+        "sortSubscriptionsForDisplay",
+        "subscriptionStatusFilter",
+        "displaySubscriptions",
+        "canReorderSubscriptions",
     ] {
         assert!(js.contains(needle), "panel.js must contain `{needle}`");
+    }
+}
+
+#[test]
+fn index_html_exposes_subscription_status_filters() {
+    let html = include_str!("../public/index.html");
+    for needle in [
+        "data-testid=\"sub-filter-all\"",
+        "data-testid=\"sub-filter-enabled\"",
+        "data-testid=\"sub-filter-disabled\"",
+        "displaySubscriptions",
+    ] {
+        assert!(html.contains(needle), "index.html must contain `{needle}`");
     }
 }
 
