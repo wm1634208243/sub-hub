@@ -23,7 +23,7 @@ const mockVersionWithUpdate = {
       actionType: 'upgrade',
       highlights: ['**未清理亮点**：应通过 `cleanMarkdownInline` 剥掉标记'],
       changelogZh:
-        '### 🚀 SubHub v9.9.9 发布\n- **自动更新弹窗**：进入面板时展示中文更新说明。\n- **默认公开地址**：面板可通过 `https://example.test` 访问。\n- **版本矩阵**：支持一次查看多个待升级版本的变更记录。',
+        '## SubHub v9.9.9 · E2E mock\n- **自动更新弹窗**：进入面板时展示中文更新说明。\n- **默认公开地址**：面板可通过 `https://example.test` 访问。\n- **版本矩阵**：支持一次查看多个待升级版本的变更记录。',
     },
     {
       version: '9.8.0',
@@ -84,7 +84,8 @@ test('admin sees auto update dialog when a newer version is available', async ({
   await expect(notes).toBeVisible({ timeout: 20_000 });
   await expect(notes.getByText('进入面板时展示中文更新说明')).toBeVisible();
   await expect(notes.getByText('默认公开地址')).toBeVisible();
-  await expect(notes.getByText('SubHub v9.8.0 · 中间版本')).toBeVisible();
+  await expect(notes.getByText('SubHub v9.9.9 · E2E mock')).toHaveCount(1);
+  await expect(notes.getByText('中间跳过版本')).toBeVisible();
   await expect(notes.locator('code').filter({ hasText: 'https://example.test' })).toBeVisible();
   await expect(notes.getByText('**')).toHaveCount(0);
   await expect(notes.getByText(/`https:/)).toHaveCount(0);

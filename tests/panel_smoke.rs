@@ -63,6 +63,10 @@ fn auto_update_dialog_does_not_render_highlight_pills() {
         !slice.contains("getVersionHighlights"),
         "auto update release notes should not show highlight pills"
     );
+    assert!(
+        !slice.contains("{{ v.name }}"),
+        "auto update release notes should not repeat the release title via v.name"
+    );
 }
 
 #[test]
