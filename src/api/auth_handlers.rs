@@ -7,7 +7,6 @@ use axum::{
 use serde::Deserialize;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -38,6 +37,22 @@ pub struct AppState {
     pub subscription_refresh_status:
         Arc<RwLock<std::collections::HashMap<String, serde_json::Value>>>,
     pub client_ip: crate::security::ClientIpPolicy,
+    pub audit_lock: Arc<tokio::sync::Mutex<()>>,
+    pub alias_hits: Arc<RwLock<std::collections::HashMap<String, u64>>>,
+}
+
+pub fn is_account_disabled(user: &User) -> bool {
+    if user.disabled.unwrap_or(false) {
+        return true;
+    }
+    if let Some(until) = &user.disabled_until {
+        if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(until) {
+            if parsed.with_timezone(&chrono::Utc) > chrono::Utc::now() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[derive(Deserialize)]
@@ -218,8 +233,8 @@ async fn verify_password_async(password: String, hash: String) -> bool {
 async fn hash_password_async(password: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || bcrypt::hash(password, 10))
         .await
-        .map_err(|e| format!("密码哈希任务失败: {}", e))?
-        .map_err(|e| format!("密码哈希失败: {}", e))
+        .map_err(|e| format!("密码哈希任务失败: {e}"))?
+        .map_err(|e| format!("密码哈希失败: {e}"))
 }
 
 async fn run_dummy_bcrypt_async(password: String) {
@@ -250,7 +265,7 @@ pub async fn login_handler(
         .get("user-agent")
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    let ip_key = format!("login_ip:{}", client_ip);
+    let ip_key = format!("login_ip:{client_ip}");
     let uname = payload.username.trim().to_lowercase();
     if payload.password.len() > 72 {
         return Err((
@@ -258,9 +273,29 @@ pub async fn login_handler(
             Json(serde_json::json!({ "error": "密码不能超过 72 个字节" })),
         ));
     }
-    let user_key = format!("login_user:{}", uname);
+    let pair_key = format!("login_pair:{client_ip}:{uname}");
 
-    // 1. Check IP and Username Rate Limits (Anti-Brute Force)
+    use std::time::Duration;
+    if let Err(remaining) = state
+        .rate_limiter
+        .check_and_record(
+            &format!("login_request_ip:{client_ip}"),
+            61,
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+        )
+        .await
+    {
+        let secs = remaining.as_secs().max(1);
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({
+                "error": format!("登录请求过于频繁，请等待 {} 秒后再试", secs)
+            })),
+        ));
+    }
+
+    // 1. Check IP + IP/username pair limits (anti brute force, no global username lockout)
     if let Err(remaining) = state.rate_limiter.check(&ip_key).await {
         let secs = remaining.as_secs().max(1);
         crate::api::record_access_log(
@@ -270,7 +305,7 @@ pub async fn login_handler(
             ua,
             "🚫 登录爆破拦截",
             429,
-            &format!("该 IP 密码错误次数过多，触发系统防护，剩余锁定 {} 秒", secs),
+            &format!("该 IP 密码错误次数过多，触发系统防护，剩余锁定 {secs} 秒"),
         )
         .await;
 
@@ -282,12 +317,12 @@ pub async fn login_handler(
         ));
     }
 
-    if let Err(remaining) = state.rate_limiter.check(&user_key).await {
+    if let Err(remaining) = state.rate_limiter.check(&pair_key).await {
         let secs = remaining.as_secs().max(1);
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(serde_json::json!({
-                "error": format!("该账号已被防爆破临时锁定！请等待 {} 秒后再试", secs)
+                "error": format!("该来源的登录尝试已被临时锁定，请等待 {} 秒后再试", secs)
             })),
         ));
     }
@@ -326,7 +361,7 @@ pub async fn login_handler(
     );
 
     if let LoginDecision::Disabled { reason } = decision {
-        state.rate_limiter.record_success(&user_key).await;
+        state.rate_limiter.record_success(&pair_key).await;
         return Err((
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": format!("该账号已被禁用: {}", reason) })),
@@ -349,7 +384,7 @@ pub async fn login_handler(
         let _ = state
             .rate_limiter
             .record_failure(
-                &user_key,
+                &pair_key,
                 5,
                 Duration::from_secs(900),
                 Duration::from_secs(900),
@@ -386,7 +421,7 @@ pub async fn login_handler(
 
     // 4. Success -> Reset failed counters
     state.rate_limiter.record_success(&ip_key).await;
-    state.rate_limiter.record_success(&user_key).await;
+    state.rate_limiter.record_success(&pair_key).await;
 
     use rand::Rng;
     let token: String = (0..32)
@@ -679,7 +714,7 @@ pub async fn create_user_handler(
     headers: HeaderMap,
     Json(payload): Json<CreateUserPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    check_admin(&state, &headers).await?;
+    let admin = check_admin(&state, &headers).await?;
 
     let uname = payload.username.trim().to_string();
     if let Err(msg) = crate::security::validate_username(&uname) {
@@ -754,6 +789,18 @@ pub async fn create_user_handler(
             )
         })?;
 
+    crate::audit::record_admin_action(
+        &state,
+        &admin.username,
+        &headers,
+        None,
+        "user.create",
+        &uname,
+        "success",
+        200,
+    )
+    .await;
+
     Ok(Json(serde_json::json!({
         "success": true,
         "message": format!("用户 {} 创建成功", uname)
@@ -804,17 +851,29 @@ pub async fn delete_user_handler(
     // Delete user config files across all candidate directories
     let uname_lower = target_username.to_lowercase();
     let _ = tokio::fs::remove_file(
-        std::path::Path::new(&state.config_dir).join(format!("user_{}.json", uname_lower)),
+        std::path::Path::new(&state.config_dir).join(format!("user_{uname_lower}.json")),
     )
     .await;
     let _ = tokio::fs::remove_file(
         std::path::Path::new(&state.config_dir)
             .join("configs")
-            .join(format!("{}.json", uname_lower)),
+            .join(format!("{uname_lower}.json")),
     )
     .await;
     let _ = tokio::fs::remove_file(
-        std::path::Path::new(&state.config_dir).join(format!("{}.json", uname_lower)),
+        std::path::Path::new(&state.config_dir).join(format!("{uname_lower}.json")),
+    )
+    .await;
+
+    crate::audit::record_admin_action(
+        &state,
+        &curr_user.username,
+        &headers,
+        None,
+        "user.delete",
+        &target_username,
+        "success",
+        200,
     )
     .await;
 
@@ -890,10 +949,26 @@ pub async fn user_status_handler(
     }
 
     let msg = if payload.disabled {
-        format!("已成功禁用用户【{}】", target_username)
+        format!("已成功禁用用户【{target_username}】")
     } else {
-        format!("已成功解禁用户【{}】", target_username)
+        format!("已成功解禁用户【{target_username}】")
     };
+
+    crate::audit::record_admin_action(
+        &state,
+        &curr_user.username,
+        &headers,
+        None,
+        if payload.disabled {
+            "user.disable"
+        } else {
+            "user.enable"
+        },
+        &target_username,
+        "success",
+        200,
+    )
+    .await;
 
     Ok(Json(serde_json::json!({ "success": true, "message": msg })))
 }
@@ -949,6 +1024,18 @@ pub async fn user_role_handler(
             )
         })?;
 
+    crate::audit::record_admin_action(
+        &state,
+        &curr_user.username,
+        &headers,
+        None,
+        "user.role_update",
+        &target_username,
+        "success",
+        200,
+    )
+    .await;
+
     Ok(Json(serde_json::json!({
         "success": true,
         "message": format!("已成功更新【{}】权限为 {}", target_username, new_role)
@@ -961,7 +1048,7 @@ pub async fn reset_password_handler(
     Path(target_username): Path<String>,
     Json(payload): Json<ResetPwdPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    check_admin(&state, &headers).await?;
+    let admin = check_admin(&state, &headers).await?;
 
     if let Err(msg) = crate::security::validate_username(&target_username) {
         return Err((
@@ -1044,6 +1131,18 @@ pub async fn reset_password_handler(
     let mut sessions = state.sessions.write().await;
     sessions.retain(|_, s| s.username.to_lowercase() != target_username.to_lowercase());
 
+    crate::audit::record_admin_action(
+        &state,
+        &admin.username,
+        &headers,
+        None,
+        "user.reset_password",
+        &target_username,
+        "success",
+        200,
+    )
+    .await;
+
     Ok(Json(serde_json::json!({
         "success": true,
         "message": format!("用户【{}】密码已重置", target_username)
@@ -1055,7 +1154,7 @@ pub async fn admin_reset_user_config_handler(
     headers: HeaderMap,
     Path(target_username): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    check_admin(&state, &headers).await?;
+    let admin = check_admin(&state, &headers).await?;
 
     let clean_uname = target_username.trim().to_string();
     let mut empty_cfg = UserConfig::default();
@@ -1069,6 +1168,18 @@ pub async fn admin_reset_user_config_handler(
                 Json(serde_json::json!({ "error": e })),
             )
         })?;
+
+    crate::audit::record_admin_action(
+        &state,
+        &admin.username,
+        &headers,
+        None,
+        "user.reset_config",
+        &clean_uname,
+        "success",
+        200,
+    )
+    .await;
 
     Ok(Json(serde_json::json!({
         "success": true,
@@ -1138,10 +1249,10 @@ pub async fn public_system_settings_handler(
 pub async fn save_users_to_disk(config_dir: &str, users: &[User]) -> Result<(), String> {
     let file = std::path::Path::new(config_dir).join("users.json");
     let content =
-        serde_json::to_vec_pretty(users).map_err(|e| format!("序列化用户列表失败: {}", e))?;
+        serde_json::to_vec_pretty(users).map_err(|e| format!("序列化用户列表失败: {e}"))?;
     atomic_write_file(&file, &content)
         .await
-        .map_err(|e| format!("保存用户列表失败: {}", e))
+        .map_err(|e| format!("保存用户列表失败: {e}"))
 }
 
 pub async fn save_user_config_to_disk(
@@ -1153,9 +1264,9 @@ pub async fn save_user_config_to_disk(
     let users_file = std::path::Path::new(config_dir).join("users.json");
     let content = tokio::fs::read_to_string(&users_file)
         .await
-        .map_err(|e| format!("读取用户列表失败，拒绝以明文保存配置: {}", e))?;
+        .map_err(|e| format!("读取用户列表失败，拒绝以明文保存配置: {e}"))?;
     let users: Vec<User> = serde_json::from_str(&content)
-        .map_err(|e| format!("用户列表格式无效，拒绝保存配置: {}", e))?;
+        .map_err(|e| format!("用户列表格式无效，拒绝保存配置: {e}"))?;
     let secret = users
         .iter()
         .find(|u| u.username.to_lowercase() == uname_lower)
@@ -1170,10 +1281,10 @@ fn serialize_user_config_with_secret(
     secret: &str,
 ) -> Result<Vec<u8>, String> {
     let config_value =
-        serde_json::to_value(config).map_err(|e| format!("序列化用户配置失败: {}", e))?;
+        serde_json::to_value(config).map_err(|e| format!("序列化用户配置失败: {e}"))?;
     let encrypted =
         crate::engine::crypto::encrypt_user_config_bundle(&config_value, secret, username)?;
-    serde_json::to_vec_pretty(&encrypted).map_err(|e| format!("序列化加密配置失败: {}", e))
+    serde_json::to_vec_pretty(&encrypted).map_err(|e| format!("序列化加密配置失败: {e}"))
 }
 
 pub async fn save_user_config_with_secret(
@@ -1185,17 +1296,17 @@ pub async fn save_user_config_with_secret(
     let uname_lower = username.trim().to_lowercase();
     let serialized = serialize_user_config_with_secret(&uname_lower, config, secret)?;
 
-    let root_file = std::path::Path::new(config_dir).join(format!("user_{}.json", uname_lower));
+    let root_file = std::path::Path::new(config_dir).join(format!("user_{uname_lower}.json"));
     let configs_dir = std::path::Path::new(config_dir).join("configs");
-    tokio::fs::create_dir_all(&configs_dir)
+    crate::storage::ensure_private_directory(&configs_dir)
         .await
-        .map_err(|e| format!("创建配置目录失败: {}", e))?;
-    let legacy_file = configs_dir.join(format!("{}.json", uname_lower));
+        .map_err(|e| format!("创建配置目录失败: {e}"))?;
+    let legacy_file = configs_dir.join(format!("{uname_lower}.json"));
 
     // 主文件先原子替换；兼容副本失败只告警，不覆盖已经成功保存的主数据结果。
     atomic_write_file(&root_file, &serialized)
         .await
-        .map_err(|e| format!("写入用户配置失败: {}", e))?;
+        .map_err(|e| format!("写入用户配置失败: {e}"))?;
     if let Err(error) = atomic_write_file(&legacy_file, &serialized).await {
         tracing::warn!("更新用户配置兼容副本失败 ({}): {}", uname_lower, error);
     }
@@ -1210,8 +1321,8 @@ async fn persist_password_change(
     config: &UserConfig,
 ) -> Result<(), String> {
     let uname_lower = username.trim().to_lowercase();
-    let users_content = serde_json::to_vec_pretty(updated_users)
-        .map_err(|e| format!("序列化用户列表失败: {}", e))?;
+    let users_content =
+        serde_json::to_vec_pretty(updated_users).map_err(|e| format!("序列化用户列表失败: {e}"))?;
     let config_content = serialize_user_config_with_secret(&uname_lower, config, new_hash)?;
     let journal = PasswordChangeJournal {
         files: vec![
@@ -1220,23 +1331,23 @@ async fn persist_password_change(
                 content: users_content,
             },
             JournalFile {
-                path: format!("user_{}.json", uname_lower),
+                path: format!("user_{uname_lower}.json"),
                 content: config_content.clone(),
             },
             JournalFile {
-                path: format!("configs/{}.json", uname_lower),
+                path: format!("configs/{uname_lower}.json"),
                 content: config_content,
             },
         ],
     };
     let journal_content =
-        serde_json::to_vec(&journal).map_err(|e| format!("序列化密码变更事务失败: {}", e))?;
+        serde_json::to_vec(&journal).map_err(|e| format!("序列化密码变更事务失败: {e}"))?;
     let journal_path = std::path::Path::new(config_dir).join(".password_change_journal.json");
 
     // 事务日志先持久化；崩溃恢复统一向前完成整组文件更新，避免密钥状态不一致。
     atomic_write_file(&journal_path, &journal_content)
         .await
-        .map_err(|e| format!("写入密码变更事务日志失败: {}", e))?;
+        .map_err(|e| format!("写入密码变更事务日志失败: {e}"))?;
     apply_password_change_journal(config_dir).await
 }
 
@@ -1249,10 +1360,10 @@ async fn apply_password_change_journal(config_dir: &str) -> Result<(), String> {
     let content = match tokio::fs::read(&journal_path).await {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("读取密码变更事务日志失败: {}", error)),
+        Err(error) => return Err(format!("读取密码变更事务日志失败: {error}")),
     };
     let journal: PasswordChangeJournal = serde_json::from_slice(&content)
-        .map_err(|e| format!("密码变更事务日志损坏，拒绝启动: {}", e))?;
+        .map_err(|e| format!("密码变更事务日志损坏，拒绝启动: {e}"))?;
     for file in journal.files {
         let relative = std::path::Path::new(&file.path);
         if relative
@@ -1270,39 +1381,14 @@ async fn apply_password_change_journal(config_dir: &str) -> Result<(), String> {
     }
     tokio::fs::remove_file(&journal_path)
         .await
-        .map_err(|e| format!("清理密码变更事务日志失败: {}", e))?;
+        .map_err(|e| format!("清理密码变更事务日志失败: {e}"))?;
     Ok(())
 }
 
 async fn atomic_write_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io;
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "配置文件缺少父目录"))?;
-    tokio::fs::create_dir_all(parent).await?;
-    let filename = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("config.json");
-    let temp_path = parent.join(format!(".{}.{}.tmp", filename, rand::random::<u64>()));
-    let mut options = tokio::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        options.mode(0o600);
-    }
-    let mut temp = options.open(&temp_path).await?;
-    let write_result = async {
-        temp.write_all(bytes).await?;
-        temp.sync_all().await?;
-        drop(temp);
-        tokio::fs::rename(&temp_path, path).await
-    }
-    .await;
-    if write_result.is_err() {
-        let _ = tokio::fs::remove_file(&temp_path).await;
-    }
-    write_result
+    crate::storage::write_atomic(path, bytes)
+        .await
+        .map_err(std::io::Error::other)
 }
 
 #[cfg(test)]

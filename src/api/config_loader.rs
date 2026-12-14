@@ -25,10 +25,10 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
         if let Ok(content) = tokio::fs::read_to_string(&uf).await {
             if let Ok(users) = serde_json::from_str::<Vec<User>>(&content) {
                 for u in users {
-                    if u.username.to_lowercase() == uname_lower {
-                        if !candidate_secrets.contains(&u.password_hash) {
-                            candidate_secrets.push(u.password_hash);
-                        }
+                    if u.username.to_lowercase() == uname_lower
+                        && !candidate_secrets.contains(&u.password_hash)
+                    {
+                        candidate_secrets.push(u.password_hash);
                     }
                 }
             }
@@ -51,15 +51,15 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
         ]
     } else {
         vec![
-            FilePath::new(config_dir).join(format!("user_{}.json", uname_lower)),
+            FilePath::new(config_dir).join(format!("user_{uname_lower}.json")),
             FilePath::new(config_dir)
                 .join("configs")
-                .join(format!("{}.json", uname_lower)),
-            FilePath::new(config_dir).join(format!("{}.json", uname_lower)),
+                .join(format!("{uname_lower}.json")),
+            FilePath::new(config_dir).join(format!("{uname_lower}.json")),
             FilePath::new(config_dir)
                 .join("../data/configs")
-                .join(format!("{}.json", uname_lower)),
-            FilePath::new("data/configs").join(format!("{}.json", uname_lower)),
+                .join(format!("{uname_lower}.json")),
+            FilePath::new("data/configs").join(format!("{uname_lower}.json")),
         ]
     };
 
@@ -100,7 +100,7 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
                         }
                         if best_fallback
                             .as_ref()
-                            .map_or(false, |c| !c.subscriptions.is_empty())
+                            .is_some_and(|c| !c.subscriptions.is_empty())
                         {
                             break;
                         }
@@ -135,9 +135,7 @@ pub async fn load_user_config(config_dir: &str, username: &str, user_secret: &st
         }
 
         if let Some(cfg) = &best_fallback {
-            let token_match = admin_token
-                .as_ref()
-                .map_or(false, |at| at == &cfg.subscription_token)
+            let token_match = (admin_token.as_ref() == Some(&cfg.subscription_token))
                 || cfg.subscription_token == "rulehub_dd1e3bc5ef6388b9";
             if token_match && !cfg.subscriptions.is_empty() {
                 let clean_cfg = UserConfig::default();

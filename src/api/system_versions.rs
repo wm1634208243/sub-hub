@@ -954,7 +954,7 @@ pub async fn get_versions_handler(Query(query): Query<VersionQuery>) -> Json<Ver
                                 "name": name,
                                 "publishedAt": pub_at,
                                 "highlights": highlights,
-                                "changelogZh": if body.is_empty() { format!("### 🚀 SubHub {}\n- 点击右侧升级按钮即可在线完成无损平滑升级。", tag) } else { body.to_string() }
+                                "changelogZh": if body.is_empty() { format!("### 🚀 SubHub {tag}\n- 点击右侧升级按钮即可在线完成无损平滑升级。") } else { body.to_string() }
                             }));
                         }
                     }

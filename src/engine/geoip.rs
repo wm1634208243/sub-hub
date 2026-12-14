@@ -135,7 +135,7 @@ pub async fn ensure_geoip_db(cache_dir: &Path) -> Option<Arc<GeoIpDb>> {
 }
 
 async fn download_country_mmdb(cache_dir: &Path) -> Result<GeoIpDb, String> {
-    tokio::fs::create_dir_all(cache_dir)
+    crate::storage::ensure_private_directory(cache_dir)
         .await
         .map_err(|e| format!("创建 GeoIP 缓存目录失败: {e}"))?;
 

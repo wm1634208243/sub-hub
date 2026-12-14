@@ -25,7 +25,7 @@ pub async fn regenerate_token_handler(
     let hex_suffix: String = (0..8)
         .map(|_| format!("{:02x}", rand::thread_rng().gen::<u8>()))
         .collect();
-    let new_token = format!("rulehub_{}", hex_suffix);
+    let new_token = format!("rulehub_{hex_suffix}");
     cfg.subscription_token = new_token.clone();
 
     save_user_config_to_disk(&state.config_dir, &uname, &cfg)

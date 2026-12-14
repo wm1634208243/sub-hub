@@ -1,13 +1,11 @@
 use crate::api::auth_handlers::AppState;
 use crate::api::config_auth::get_authenticated_user;
 use axum::{
-    extract::{ConnectInfo, State},
+    extract::State,
     http::{HeaderMap, StatusCode},
     response::Json,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::path::Path as FilePath;
 
 lazy_static::lazy_static! {

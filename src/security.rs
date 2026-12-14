@@ -53,6 +53,23 @@ impl RateLimiter {
     }
 
     /// Record a failed attempt. If attempts exceed max_attempts within window, locks for lock_duration.
+    pub async fn check_and_record(
+        &self,
+        key: &str,
+        max_attempts: u32,
+        window: Duration,
+        lock_duration: Duration,
+    ) -> Result<(), Duration> {
+        self.check(key).await?;
+        match self
+            .record_failure(key, max_attempts, window, lock_duration)
+            .await
+        {
+            Some(duration) => Err(duration),
+            None => Ok(()),
+        }
+    }
+
     pub async fn record_failure(
         &self,
         key: &str,
@@ -657,6 +674,16 @@ pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
     headers.insert(
         "permissions-policy",
         HeaderValue::from_static("geolocation=(), camera=(), microphone=()"),
+    );
+    // Tailwind browser runtime needs eval; inline styles from Vue/Tailwind classes need unsafe-inline.
+    headers.insert(
+        "content-security-policy",
+        HeaderValue::from_static(
+            "default-src 'self'; base-uri 'self'; frame-ancestors 'self'; object-src 'none'; \
+             script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+             img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; \
+             worker-src 'self' blob:;",
+        ),
     );
 
     resp

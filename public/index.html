@@ -110,8 +110,9 @@
         <!-- 登录表单 -->
         <form v-if="authMode === 'login' || systemSettings.allowRegistration === false" v-show="!showStartChooser" @submit.prevent="login" class="space-y-4">
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">用户名</label>
+            <label for="login-username-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">用户名</label>
             <input 
+              id="login-username-input"
               v-model="usernameInput" 
               type="text" 
               placeholder="请输入用户名"
@@ -121,9 +122,10 @@
             />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">密码</label>
+            <label for="login-password-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">密码</label>
             <div class="relative">
               <input 
+                id="login-password-input"
                 v-model="passwordInput" 
                 :type="showLoginPassword ? 'text' : 'password'" 
                 placeholder="请输入密码"
@@ -154,8 +156,9 @@
         <!-- 注册表单 -->
         <form v-else-if="systemSettings.allowRegistration !== false" v-show="!showStartChooser" @submit.prevent="register" class="space-y-4">
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置用户名</label>
+            <label for="register-username-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置用户名</label>
             <input 
+              id="register-username-input"
               v-model="usernameInput" 
               type="text" 
               placeholder="2-32 位字母、数字或下划线"
@@ -165,9 +168,10 @@
             />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置密码</label>
+            <label for="register-password-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">设置密码</label>
             <div class="relative">
               <input 
+                id="register-password-input"
                 v-model="passwordInput" 
                 :type="showRegisterPassword ? 'text' : 'password'" 
                 placeholder="至少 4 位字符"
@@ -186,9 +190,10 @@
             </div>
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">确认密码</label>
+            <label for="register-confirm-password-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">确认密码</label>
             <div class="relative">
               <input 
+                id="register-confirm-password-input"
                 v-model="registerPasswordConfirm" 
                 :type="showRegisterConfirmPassword ? 'text' : 'password'" 
                 placeholder="再次输入密码确认"
@@ -308,9 +313,9 @@
               <div v-if="showBackupMenu" class="fixed inset-0 z-40" @click="showBackupMenu = false"></div>
               <div v-if="showBackupMenu" class="header-menu-panel" @click.stop>
                 <button type="button" @click="exportConfigJson(); showBackupMenu = false">导出配置备份</button>
-                <label>
+                <label for="backup-import-json-input">
                   从 JSON 恢复
-                  <input type="file" accept=".json" class="hidden" @change="importConfigJson($event); showBackupMenu = false" />
+                  <input id="backup-import-json-input" type="file" accept=".json" class="hidden" @change="importConfigJson($event); showBackupMenu = false" />
                 </label>
                 <button type="button" @click="openJsImportModal(); showBackupMenu = false">导入 JS 规则</button>
                 <button
@@ -447,12 +452,12 @@
                 <p class="text-xs text-amber-100/70 mt-1 leading-relaxed">这些订阅快到期，或者流量已经用过提醒线。改数字只影响这里的提醒，不会改机场套餐。</p>
               </div>
               <div class="flex flex-wrap items-center gap-3 text-xs text-amber-100/80">
-                <label>流量超过
-                  <input type="number" min="50" max="100" class="rounded border border-amber-500/30" :value="quotaAlertPercent" @change="setQuotaAlert" />
+                <label for="quota-alert-percent-input">流量超过
+                  <input id="quota-alert-percent-input" type="number" min="50" max="100" class="rounded border border-amber-500/30" :value="quotaAlertPercent" @change="setQuotaAlert" />
                   %
                 </label>
-                <label>
-                  <input type="number" min="1" max="60" class="rounded border border-amber-500/30" :value="expireAlertDays" @change="setExpireAlert" />
+                <label for="expire-alert-days-input">
+                  <input id="expire-alert-days-input" type="number" min="1" max="60" class="rounded border border-amber-500/30" :value="expireAlertDays" @change="setExpireAlert" />
                   天内到期
                 </label>
               </div>
@@ -778,17 +783,18 @@
                 </div>
                 <button type="button" @click="sendWebhookTest" class="px-3 py-1.5 rounded-lg border border-cyan-500/40 text-cyan-200 text-xs">发送测试</button>
               </div>
-              <input v-model="config.alertWebhookUrl" @change="markDirty" type="url" placeholder="https://example.com/hooks/subhub" class="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono" />
+              <label for="alert-webhook-url-input" class="text-xs font-semibold text-white block mb-1.5">Webhook HTTPS 地址</label>
+              <input id="alert-webhook-url-input" v-model="config.alertWebhookUrl" @change="markDirty" type="url" placeholder="https://example.com/hooks/subhub" class="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono" />
             </div>
             <p v-else class="text-[11px] text-slate-500">站外提醒要等配置保存在云端。本机模式不会把订阅发给服务器，打开这个页面时仍会看到提醒。</p>
             <div class="flex flex-wrap items-center gap-3 text-xs text-slate-400 pt-1">
               <span>提醒线</span>
-              <label>流量超过
-                <input type="number" min="50" max="100" :value="quotaAlertPercent" @change="setQuotaAlert" class="w-14 ml-1 px-1 py-0.5 rounded border border-slate-700 bg-slate-950 text-white text-center" />
+              <label for="settings-quota-alert-percent-input">流量超过
+                <input id="settings-quota-alert-percent-input" type="number" min="50" max="100" :value="quotaAlertPercent" @change="setQuotaAlert" class="w-14 ml-1 px-1 py-0.5 rounded border border-slate-700 bg-slate-950 text-white text-center" />
                 %
               </label>
-              <label>
-                <input type="number" min="1" max="60" :value="expireAlertDays" @change="setExpireAlert" class="w-14 px-1 py-0.5 rounded border border-slate-700 bg-slate-950 text-white text-center" />
+              <label for="settings-expire-alert-days-input">
+                <input id="settings-expire-alert-days-input" type="number" min="1" max="60" :value="expireAlertDays" @change="setExpireAlert" class="w-14 px-1 py-0.5 rounded border border-slate-700 bg-slate-950 text-white text-center" />
                 天内到期
               </label>
             </div>
@@ -1076,7 +1082,7 @@
               </div>
             <div class="space-y-4">
               <div>
-                <label class="text-xs font-semibold text-slate-300 block mb-2">1. 优选地区范围模式</label>
+                <div class="text-xs font-semibold text-slate-300 block mb-2">1. 优选地区范围模式</div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div 
                     @click="config.autoTestScope = 'all'; markDirty();" 
@@ -1136,8 +1142,9 @@
               <!-- 关键词包含与排除筛选 -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label class="text-xs font-semibold text-slate-300 block mb-1">2. 优选包含关键词 (选填)</label>
+                  <label for="auto-test-include-keywords-input" class="text-xs font-semibold text-slate-300 block mb-1">2. 优选包含关键词 (选填)</label>
                   <input 
+                    id="auto-test-include-keywords-input"
                     v-model="config.autoTestIncludeKeywords" 
                     @input="markDirty"
                     type="text" 
@@ -1148,8 +1155,9 @@
                 </div>
 
                 <div>
-                  <label class="text-xs font-semibold text-slate-300 block mb-1">3. 优选排除关键词 (选填)</label>
+                  <label for="auto-test-exclude-keywords-input" class="text-xs font-semibold text-slate-300 block mb-1">3. 优选排除关键词 (选填)</label>
                   <input 
+                    id="auto-test-exclude-keywords-input"
                     v-model="config.autoTestExcludeKeywords" 
                     @input="markDirty"
                     type="text" 
@@ -1282,8 +1290,9 @@
               </div>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
-                  <label class="text-[11px] text-slate-400 block mb-1">测试节点名称 (Name)</label>
+                  <label for="rename-preview-node-name-input" class="text-[11px] text-slate-400 block mb-1">测试节点名称 (Name)</label>
                   <input 
+                    id="rename-preview-node-name-input"
                     v-model="testSampleNodeName" 
                     type="text" 
                     placeholder="例如: VIP 专用线路 (1.5x)" 
@@ -1291,8 +1300,9 @@
                   />
                 </div>
                 <div>
-                  <label class="text-[11px] text-slate-400 block mb-1">测试服务器 IP / 域名 (Server)</label>
+                  <label for="rename-preview-server-host-input" class="text-[11px] text-slate-400 block mb-1">测试服务器 IP / 域名 (Server)</label>
                   <input 
+                    id="rename-preview-server-host-input"
                     v-model="testSampleServerHost" 
                     type="text" 
                     placeholder="例如: 1.1.1.1 或 hk-01.example.com" 
@@ -1300,7 +1310,7 @@
                   />
                 </div>
                 <div>
-                  <label class="text-[11px] text-cyan-400 block mb-1">清洗与注入后输出 (最终效果)</label>
+                  <div class="text-[11px] text-cyan-400 block mb-1">清洗与注入后输出 (最终效果)</div>
                   <div class="w-full bg-slate-900/90 border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-emerald-400 font-mono font-semibold truncate flex items-center min-h-[38px]">
                     {{ previewRenamedResult || '等待输入...' }}
                   </div>
@@ -1573,7 +1583,7 @@
               <!-- 1. 源订阅输入卡片 -->
               <div class="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
                 <div class="flex items-center justify-between">
-                  <label class="text-xs font-bold text-white flex items-center gap-2">
+                  <label for="converter-source-url-textarea" class="text-xs font-bold text-white flex items-center gap-2">
                     <span class="text-cyan-400">1.</span>
                     <span>源订阅链接 / 节点文本 / 规则配置 *</span>
                   </label>
@@ -1591,6 +1601,7 @@
 
                 <div class="relative">
                   <textarea 
+                    id="converter-source-url-textarea"
                     v-model="converterForm.url" 
                     rows="5"
                     placeholder="支持粘贴以下任意格式（多链接支持换行或 | 分隔合并）：&#10;• 机场/自建 HTTP(S) 订阅直链 (如 https://domain/sub/...)&#10;• 自建单节点/多节点链接 (vless://, vmess://, trojan://, ss://, hy2://)&#10;• Base64 订阅文本&#10;• Clash YAML 源码 / Sing-Box JSON / Surge 代理列表"
@@ -1602,10 +1613,10 @@
 
               <!-- 2. 目标格式选择矩阵 -->
               <div class="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
-                <label class="text-xs font-bold text-white flex items-center gap-2">
+                <div class="text-xs font-bold text-white flex items-center gap-2">
                   <span class="text-cyan-400">2.</span>
                   <span>选择目标客户端 / 输出格式 *</span>
-                </label>
+                </div>
 
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <button 
@@ -1630,10 +1641,10 @@
 
               <!-- 3. 高级定制选项开关 -->
               <div class="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
-                <label class="text-xs font-bold text-white flex items-center gap-2">
+                <div class="text-xs font-bold text-white flex items-center gap-2">
                   <span class="text-cyan-400">3.</span>
                   <span>高级转换规则与节点处理</span>
-                </label>
+                </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <!-- 智能国旗与重命名 -->
@@ -1676,8 +1687,9 @@
                 <!-- 正则过滤 -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label class="text-[11px] text-slate-400 block mb-1 font-medium">🔍 包含节点正则 (选填)</label>
+                    <label for="converter-include-regex-input" class="text-[11px] text-slate-400 block mb-1 font-medium">🔍 包含节点正则 (选填)</label>
                     <input 
+                      id="converter-include-regex-input"
                       v-model="converterForm.include" 
                       type="text" 
                       placeholder="如 (香港|日本|US|广港)" 
@@ -1685,8 +1697,9 @@
                     />
                   </div>
                   <div>
-                    <label class="text-[11px] text-slate-400 block mb-1 font-medium">🚫 排除节点正则 (选填)</label>
+                    <label for="converter-exclude-regex-input" class="text-[11px] text-slate-400 block mb-1 font-medium">🚫 排除节点正则 (选填)</label>
                     <input 
+                      id="converter-exclude-regex-input"
                       v-model="converterForm.exclude" 
                       type="text" 
                       placeholder="如 (官网|重置|过期|剩余)" 
@@ -1951,8 +1964,8 @@
           <!-- 模式说明与全局策略 -->
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-              <label class="text-xs text-slate-400 block mb-1.5 font-medium">未匹配流量兜底策略 (Fallback)</label>
-              <select v-model="config.fallbackRule" @change="markDirty" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500">
+              <label for="config-fallback-rule-select" class="text-xs text-slate-400 block mb-1.5 font-medium">未匹配流量兜底策略 (Fallback)</label>
+              <select id="config-fallback-rule-select" v-model="config.fallbackRule" @change="markDirty" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500">
                 <option value="DIRECT">🌟 MATCH, DIRECT (直连兜底)</option>
                 <option value="PROXY">⚠️ MATCH, Proxy (代理兜底)</option>
               </select>
@@ -2151,8 +2164,9 @@
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
-                        <label class="text-[11px] text-slate-400 block mb-1">包含关键词</label>
+                        <label class="text-[11px] text-slate-400 block mb-1" :for="'scenario-pool-include-' + scene.poolKey">包含关键词</label>
                         <input
+                          :id="'scenario-pool-include-' + scene.poolKey"
                           :value="ensureScenarioPool(scene.poolKey).includeKeywords || ''"
                           @input="updateScenarioPoolField(scene.poolKey, 'includeKeywords', $event.target.value)"
                           type="text"
@@ -2161,8 +2175,9 @@
                         />
                       </div>
                       <div>
-                        <label class="text-[11px] text-slate-400 block mb-1">排除关键词</label>
+                        <label class="text-[11px] text-slate-400 block mb-1" :for="'scenario-pool-exclude-' + scene.poolKey">排除关键词</label>
                         <input
+                          :id="'scenario-pool-exclude-' + scene.poolKey"
                           :value="ensureScenarioPool(scene.poolKey).excludeKeywords || ''"
                           @input="updateScenarioPoolField(scene.poolKey, 'excludeKeywords', $event.target.value)"
                           type="text"
@@ -2199,8 +2214,9 @@
               <!-- 自定义策略组名与 Sniffer -->
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-                  <label class="text-xs font-semibold text-slate-300 block mb-1">主代理策略组名称 (Proxy Group)</label>
+                  <label for="custom-proxy-group-name-input" class="text-xs font-semibold text-slate-300 block mb-1">主代理策略组名称 (Proxy Group)</label>
                   <input 
+                    id="custom-proxy-group-name-input"
                     v-model="config.customProxyGroupName" 
                     @input="markDirty" 
                     placeholder="留空则自动智能识别（如 节点选择/PROXY/🚀 等）" 
@@ -4251,8 +4267,9 @@
 
               <form @submit.prevent="createUser" class="space-y-3.5">
                 <div>
-                  <label class="text-xs text-slate-400 block mb-1">用户名</label>
+                  <label for="admin-new-user-username-input" class="text-xs text-slate-400 block mb-1">用户名</label>
                   <input 
+                    id="admin-new-user-username-input"
                     v-model="newUser.username" 
                     type="text" 
                     placeholder="如 alice / bob"
@@ -4261,8 +4278,9 @@
                   />
                 </div>
                 <div>
-                  <label class="text-xs text-slate-400 block mb-1">初始密码</label>
+                  <label for="admin-new-user-password-input" class="text-xs text-slate-400 block mb-1">初始密码</label>
                   <input 
+                    id="admin-new-user-password-input"
                     v-model="newUser.password" 
                     type="password" 
                     placeholder="至少4位"
@@ -4271,8 +4289,8 @@
                   />
                 </div>
                 <div>
-                  <label class="text-xs text-slate-400 block mb-1">用户角色</label>
-                  <select v-model="newUser.role" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500">
+                  <label for="admin-new-user-role-select" class="text-xs text-slate-400 block mb-1">用户角色</label>
+                  <select id="admin-new-user-role-select" v-model="newUser.role" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500">
                     <option value="user">普通用户 (仅管理个人规则)</option>
                     <option value="admin">超级管理员 (拥有全站管理权限)</option>
                   </select>
@@ -4444,7 +4462,7 @@
                 <input type="checkbox" :checked="systemSettings.allowRegistration !== false" @change="saveAllowRegistration($event.target.checked)" class="h-4 w-4 accent-cyan-400 cursor-pointer" />
               </label>
               <div class="space-y-1.5">
-                <label class="text-xs text-slate-300 font-semibold flex items-center justify-between">
+                <label for="public-domain-input" class="text-xs text-slate-300 font-semibold flex items-center justify-between">
                   <span>🌍 公开访问域名 (Public Domain / URL Origin)</span>
                   <span class="text-[11px] text-slate-400">示例: <code class="text-cyan-400 font-mono">sub.yourdomain.com</code> 或 <code class="text-cyan-400 font-mono">https://sub.yourdomain.com</code></span>
                 </label>
@@ -4454,6 +4472,7 @@
                       https://
                     </span>
                     <input 
+                      id="public-domain-input"
                       v-model="domainInput" 
                       type="text" 
                       placeholder="sub.yourdomain.com"
@@ -5038,8 +5057,9 @@
 
         <form @submit.prevent="promoteGuestToCloud" class="space-y-3.5 text-xs">
           <div>
-            <label class="block text-slate-400 font-semibold mb-1">设置用户名</label>
+            <label for="promote-username-input" class="block text-slate-400 font-semibold mb-1">设置用户名</label>
             <input 
+              id="promote-username-input"
               v-model="promoteForm.username" 
               type="text" 
               placeholder="2-32 位字母/数字/下划线"
@@ -5049,8 +5069,9 @@
           </div>
 
           <div>
-            <label class="block text-slate-400 font-semibold mb-1">设置密码</label>
+            <label for="promote-password-input" class="block text-slate-400 font-semibold mb-1">设置密码</label>
             <input 
+              id="promote-password-input"
               v-model="promoteForm.password" 
               type="password" 
               placeholder="至少 4 位字符"
@@ -5060,8 +5081,9 @@
           </div>
 
           <div>
-            <label class="block text-slate-400 font-semibold mb-1">确认密码</label>
+            <label for="promote-confirm-password-input" class="block text-slate-400 font-semibold mb-1">确认密码</label>
             <input 
+              id="promote-confirm-password-input"
               v-model="promoteForm.confirmPassword" 
               type="password" 
               placeholder="再次输入密码"
@@ -5530,7 +5552,7 @@
           <!-- Tab 1: Caddy 自动 SSL -->
           <div v-show="sslModalTab === 'caddy'" class="space-y-3 pt-1">
             <div class="space-y-1.5">
-              <label class="text-slate-300 font-semibold block">选择对外反代监听端口:</label>
+              <div class="text-slate-300 font-semibold block">选择对外反代监听端口:</div>
               <div class="grid grid-cols-3 gap-2">
                 <button 
                   type="button" 
@@ -5592,8 +5614,9 @@
           <!-- Tab 3: 自定义导入 SSL 证书 -->
           <div v-show="sslModalTab === 'custom'" class="space-y-2.5 pt-1">
             <div class="space-y-1">
-              <label class="text-[11px] text-slate-300 font-semibold block">证书公钥内容 (Certificate CRT/PEM):</label>
+              <label for="ssl-custom-cert-pem-textarea" class="text-[11px] text-slate-300 font-semibold block">证书公钥内容 (Certificate CRT/PEM):</label>
               <textarea 
+                id="ssl-custom-cert-pem-textarea"
                 v-model="customCertPem" 
                 placeholder="-----BEGIN CERTIFICATE-----
 ...
@@ -5603,8 +5626,9 @@
               ></textarea>
             </div>
             <div class="space-y-1">
-              <label class="text-[11px] text-slate-300 font-semibold block">私钥内容 (Private KEY):</label>
+              <label for="ssl-custom-key-pem-textarea" class="text-[11px] text-slate-300 font-semibold block">私钥内容 (Private KEY):</label>
               <textarea 
+                id="ssl-custom-key-pem-textarea"
                 v-model="customKeyPem" 
                 placeholder="-----BEGIN PRIVATE KEY-----
 ...
@@ -5701,10 +5725,10 @@
         <form @submit.prevent="confirmBanUser" class="space-y-4">
           <!-- 禁用时长选择 -->
           <div class="space-y-2">
-            <label class="text-xs text-slate-300 font-semibold flex items-center justify-between">
+            <div class="text-xs text-slate-300 font-semibold flex items-center justify-between">
               <span>⏱️ 禁用封禁时长</span>
               <span class="text-[10px] text-cyan-400 font-normal">到期系统自动恢复正常</span>
-            </label>
+            </div>
             
             <div class="grid grid-cols-3 gap-2">
               <button 
@@ -5767,7 +5791,9 @@
 
             <!-- 自定义时间输入框 -->
             <div v-if="banDurationType === 'custom'" class="pt-1">
+              <label for="ban-custom-until-input" class="sr-only">自定义解禁日期与时间</label>
               <input 
+                id="ban-custom-until-input"
                 type="datetime-local" 
                 v-model="banCustomUntil" 
                 class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-mono"
@@ -5778,8 +5804,9 @@
 
           <!-- 禁用原因 (选填) -->
           <div class="space-y-1">
-            <label class="text-xs text-slate-400 block font-semibold">封禁原因说明 (选填)</label>
+            <label for="ban-reason-input" class="text-xs text-slate-400 block font-semibold">封禁原因说明 (选填)</label>
             <input 
+              id="ban-reason-input"
               type="text" 
               v-model="banReason" 
               placeholder="例如：临时封禁测试 / 滥用流量 / 异常请求"
@@ -5853,9 +5880,10 @@
 
           <!-- 新密码输入框 -->
           <div>
-            <label class="text-xs text-slate-400 block mb-1 font-semibold">新密码 (至少 4 位) *</label>
+            <label for="admin-reset-password-input" class="text-xs text-slate-400 block mb-1 font-semibold">新密码 (至少 4 位) *</label>
             <div class="relative">
               <input 
+                id="admin-reset-password-input"
                 v-model="resetPwdForm.password" 
                 :type="showResetPassword ? 'text' : 'password'" 
                 placeholder="输入新密码"
@@ -5875,9 +5903,10 @@
 
           <!-- 确认新密码输入框 -->
           <div>
-            <label class="text-xs text-slate-400 block mb-1 font-semibold">确认新密码 *</label>
+            <label for="admin-reset-confirm-password-input" class="text-xs text-slate-400 block mb-1 font-semibold">确认新密码 *</label>
             <div class="relative">
               <input 
+                id="admin-reset-confirm-password-input"
                 v-model="resetPwdForm.confirmPassword" 
                 :type="showResetConfirmPassword ? 'text' : 'password'" 
                 placeholder="再次输入新密码"
@@ -5929,9 +5958,10 @@
 
         <form @submit.prevent="submitChangePassword" class="space-y-3.5">
           <div>
-            <label class="text-xs text-slate-400 block mb-1 font-semibold">当前原密码 *</label>
+            <label for="change-password-old-input" class="text-xs text-slate-400 block mb-1 font-semibold">当前原密码 *</label>
             <div class="relative">
               <input 
+                id="change-password-old-input"
                 v-model="pwdForm.oldPassword" 
                 :type="showOldPassword ? 'text' : 'password'" 
                 placeholder="输入当前旧密码"
@@ -5951,9 +5981,10 @@
           </div>
 
           <div>
-            <label class="text-xs text-slate-400 block mb-1 font-semibold">新密码 (至少 4 位) *</label>
+            <label for="change-password-new-input" class="text-xs text-slate-400 block mb-1 font-semibold">新密码 (至少 4 位) *</label>
             <div class="relative">
               <input 
+                id="change-password-new-input"
                 v-model="pwdForm.newPassword" 
                 :type="showNewPassword ? 'text' : 'password'" 
                 placeholder="输入新密码"
@@ -5973,9 +6004,10 @@
           </div>
 
           <div>
-            <label class="text-xs text-slate-400 block mb-1 font-semibold">确认新密码 *</label>
+            <label for="change-password-confirm-input" class="text-xs text-slate-400 block mb-1 font-semibold">确认新密码 *</label>
             <div class="relative">
               <input 
+                id="change-password-confirm-input"
                 v-model="pwdForm.confirmPassword" 
                 :type="showConfirmPassword ? 'text' : 'password'" 
                 placeholder="请再次输入新密码以确认"
@@ -6026,8 +6058,9 @@
         <form @submit.prevent="saveSubForm" class="flex-1 flex flex-col min-h-0 overflow-hidden mt-3">
           <div class="flex-1 overflow-y-auto custom-scrollbar pr-1.5 space-y-3.5 py-1">
           <div>
-            <label class="text-xs text-slate-400 block mb-1 font-semibold">订阅名称 *</label>
+            <label for="sub-form-name-input" class="text-xs text-slate-400 block mb-1 font-semibold">订阅名称 *</label>
             <input 
+              id="sub-form-name-input"
               v-model="subForm.name" 
               type="text" 
               placeholder="如 个人主力 VPS / 某商业机场"
@@ -6037,8 +6070,9 @@
           </div>
 
           <div>
-            <label class="text-xs text-slate-400 block mb-1 font-semibold">订阅 URL 地址 / 单节点或多节点链接 *</label>
+            <label for="sub-form-url-input" class="text-xs text-slate-400 block mb-1 font-semibold">订阅 URL 地址 / 单节点或多节点链接 *</label>
             <input 
+              id="sub-form-url-input"
               v-model="subForm.url" 
               type="text" 
               placeholder="https://... 订阅链接 或 vless://, vmess://, trojan://, ss://, hy2:// 单节点/多节点链接"
@@ -6050,8 +6084,9 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label class="text-xs text-slate-400 block mb-1 font-semibold">节点名称前缀 (选填)</label>
+              <label for="sub-form-prefix-input" class="text-xs text-slate-400 block mb-1 font-semibold">节点名称前缀 (选填)</label>
               <input 
+                id="sub-form-prefix-input"
                 v-model="subForm.prefix" 
                 type="text" 
                 placeholder="如 VPS 或 机场A"
@@ -6060,8 +6095,9 @@
             </div>
 
             <div>
-              <label class="text-xs text-slate-400 block mb-1 font-semibold">自动同步刷新周期</label>
+              <label for="sub-form-refresh-select" class="text-xs text-slate-400 block mb-1 font-semibold">自动同步刷新周期</label>
               <select 
+                id="sub-form-refresh-select"
                 v-model="subForm.autoRefreshInterval" 
                 class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 cursor-pointer"
               >
@@ -6102,7 +6138,7 @@
           <!-- 到期时间设置 (带暗黑日历选择框与快捷预设) -->
           <div class="space-y-1.5">
             <div class="flex items-center justify-between">
-              <label class="text-xs text-slate-400 font-semibold flex items-center gap-1.5">
+              <label for="subExpireInput" class="text-xs text-slate-400 font-semibold flex items-center gap-1.5">
                 <span>📅 到期时间 (选填)</span>
                 <span v-if="subTestResult && subTestResult.userInfo && subTestResult.userInfo.expire" class="text-[10px] text-emerald-400 bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20 font-normal">
                   ✨ 上游已自动识别
@@ -6184,11 +6220,12 @@
 
           <!-- 默认国家/地区指定 (可选) -->
           <div>
-            <label class="block text-xs font-semibold text-slate-400 mb-1 flex items-center justify-between">
+            <label for="sub-form-default-region-select" class="block text-xs font-semibold text-slate-400 mb-1 flex items-center justify-between">
               <span>默认国家 / 地区 (可选)</span>
               <span class="text-[10px] text-slate-500 font-normal">当节点无地区且无法IP定位时兜底</span>
             </label>
             <select 
+              id="sub-form-default-region-select"
               v-model="subForm.defaultRegion" 
               class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 transition-colors cursor-pointer"
             >
@@ -6316,8 +6353,9 @@
         </div>
 
         <div class="flex-1 min-h-[260px] flex flex-col">
-          <label class="text-xs text-slate-300 font-semibold mb-1.5 block">请粘贴完整的 function main(config, profileName) { ... } 脚本：</label>
+          <label for="js-import-script-textarea" class="text-xs text-slate-300 font-semibold mb-1.5 block">请粘贴完整的 function main(config, profileName) { ... } 脚本：</label>
           <textarea 
+            id="js-import-script-textarea"
             v-model="jsImportInput"
             placeholder="// 粘贴你的 Clash / Mihomo 预处理脚本代码...
 function main(config, profileName) {

@@ -610,8 +610,8 @@ pub fn is_announcement_node(name: &str, server: &str, port: u16) -> bool {
     ];
 
     for kw in keywords {
-        if stripped.contains(kw) {
-            if stripped.contains("剩余流量")
+        if stripped.contains(kw)
+            && (stripped.contains("剩余流量")
                 || stripped.contains("已用流量")
                 || stripped.contains("到期时间")
                 || stripped.contains("距离重置")
@@ -622,10 +622,9 @@ pub fn is_announcement_node(name: &str, server: &str, port: u16) -> bool {
                 || stripped.contains("套餐")
                 || stripped == "TB"
                 || stripped == "GB"
-                || stripped == "MB"
-            {
-                return true;
-            }
+                || stripped == "MB")
+        {
+            return true;
         }
     }
 

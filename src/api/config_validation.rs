@@ -15,7 +15,7 @@ pub async fn validate_generated_config(
     )
     .await?;
     let yaml: serde_yaml::Value = serde_yaml::from_str(&aggregated.yaml)
-        .map_err(|e| format!("生成配置 YAML 校验失败: {}", e))?;
+        .map_err(|e| format!("生成配置 YAML 校验失败: {e}"))?;
     let groups = yaml
         .get("proxy-groups")
         .and_then(serde_yaml::Value::as_sequence)
@@ -29,7 +29,7 @@ pub async fn validate_generated_config(
     for group in groups {
         if let Some(name) = group.get("name").and_then(serde_yaml::Value::as_str) {
             if !group_names.insert(name.to_string()) {
-                return Err(format!("策略组名称重复：{}", name));
+                return Err(format!("策略组名称重复：{name}"));
             }
             valid_targets.insert(name.to_string());
         }
@@ -51,7 +51,7 @@ pub async fn validate_generated_config(
                     return Err("策略组包含无效的代理引用".into());
                 };
                 if !valid_targets.contains(target) {
-                    return Err(format!("策略组引用了不存在的节点或策略组：{}", target));
+                    return Err(format!("策略组引用了不存在的节点或策略组：{target}"));
                 }
             }
         }

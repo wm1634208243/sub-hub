@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
 
@@ -26,7 +26,25 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --all-targets --locked
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Install Mihomo for live config validation tests
+        run: |
+          curl -fsSL -o /tmp/mihomo.gz \
+            "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.30/mihomo-linux-amd64-v1.19.30.gz"
+          gunzip -f /tmp/mihomo.gz
+          chmod +x /tmp/mihomo
+
+      - name: Install Sing-Box for live config validation tests
+        run: |
+          # Pin 1.11.x: generated JSON still uses geosite/geoip rules (removed in 1.12+).
+          curl -fsSL -o /tmp/sing-box.tgz \
+            "https://github.com/SagerNet/sing-box/releases/download/v1.11.11/sing-box-1.11.11-linux-amd64.tar.gz"
+          tar -xzf /tmp/sing-box.tgz -C /tmp
+          install -m 0755 /tmp/sing-box-1.11.11-linux-amd64/sing-box /tmp/sing-box
+
+      - name: Install script sanity checks
+        run: bash -n install.sh && bash -n scripts/export-snapshot.sh && bash -n scripts/restore-snapshot.sh
 
       - name: Run test suite
         run: cargo test --locked
@@ -42,7 +60,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.88.0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -57,3 +75,32 @@ jobs:
 
       - name: Run panel Playwright smoke tests
         run: npm run test:panel
+
+  docker-smoke:
+    name: Docker smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t subhub-ci-smoke .
+
+      - name: Start container with legacy-style data
+        run: |
+          mkdir -p /tmp/subhub-ci-data/configs
+          chmod 0755 /tmp/subhub-ci-data /tmp/subhub-ci-data/configs
+          printf '%s\n' '[{"username":"admin","passwordHash":"x","role":"admin","disabled":false}]' \
+            > /tmp/subhub-ci-data/users.json
+          docker run -d --name subhub-smoke -p 3010:3000 \
+            -v /tmp/subhub-ci-data:/app/data subhub-ci-smoke
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3010/readyz; then exit 0; fi
+            sleep 2
+          done
+          docker logs subhub-smoke
+          exit 1
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f subhub-smoke || true

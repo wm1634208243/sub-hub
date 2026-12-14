@@ -29,8 +29,11 @@ pub async fn admin_backup_export_handler(
         );
     }
 
+    let user_count = users.len();
     Ok(Json(serde_json::json!({
-        "version": "2.0.0",
+        "schemaVersion": 1,
+        "version": env!("CARGO_PKG_VERSION"),
+        "usersCount": user_count,
         "exportedAt": chrono::Utc::now().to_rfc3339(),
         "exportedBy": uname,
         "users": *users,
@@ -43,7 +46,7 @@ pub async fn admin_backup_restore_handler(
     headers: HeaderMap,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    crate::api::auth_handlers::check_admin(&state, &headers).await?;
+    let admin = crate::api::auth_handlers::check_admin(&state, &headers).await?;
 
     if let Some(users_val) = payload.get("users") {
         if let Ok(new_users) = serde_json::from_value::<Vec<User>>(users_val.clone()) {
@@ -74,6 +77,18 @@ pub async fn admin_backup_restore_handler(
             }
         }
     }
+
+    crate::audit::record_admin_action(
+        &state,
+        &admin.username,
+        &headers,
+        None,
+        "backup.restore_upload",
+        "system",
+        "success",
+        200,
+    )
+    .await;
 
     Ok(Json(
         serde_json::json!({ "success": true, "message": "系统数据已成功从备份快照完全还原！" }),
@@ -260,7 +275,7 @@ pub async fn admin_download_backup_archive_handler(
         .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
         .header(
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{}\"", clean),
+            format!("attachment; filename=\"{clean}\""),
         )
         .body(axum::body::Body::from(bytes))
         .map_err(|e| {

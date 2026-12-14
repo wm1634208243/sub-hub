@@ -1,9 +1,6 @@
 //! Node health probes and layered connectivity tests.
 
 use crate::models::{ProxyNode, UrlTestProfile};
-use futures::stream::{self, StreamExt};
-use std::collections::HashMap;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProbeLayer {
     Tcp,
@@ -160,7 +157,6 @@ pub fn http_connect_request(
     username: Option<&str>,
     password: Option<&str>,
 ) -> String {
-    use base64::Engine;
     let mut request = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n");
     if let (Some(user), Some(pass)) = (username.filter(|v| !v.is_empty()), password) {
         let raw = format!("{user}:{pass}");
@@ -189,6 +185,7 @@ pub fn socks5_connect_packet(host: &str, port: u16) -> Vec<u8> {
     packet
 }
 
+#[allow(dead_code)]
 pub async fn batch_test_proxies_health(proxies: &[ProxyNode], timeout_ms: u64) -> Vec<ProbeResult> {
     batch_test_proxies_health_layered(
         proxies,
@@ -230,11 +227,11 @@ pub async fn batch_test_proxies_health_layered(
             async move {
                 let started = Instant::now();
                 let test = async {
-                    let mut addresses = lookup_host((proxy.server.as_str(), proxy.port))
+                    let addresses = lookup_host((proxy.server.as_str(), proxy.port))
                         .await
-                        .map_err(|e| format!("DNS 解析失败: {}", e))?;
+                        .map_err(|e| format!("DNS 解析失败: {e}"))?;
                     let mut last_error = None;
-                    while let Some(address) = addresses.next() {
+                    for address in addresses {
                         match TcpStream::connect(address).await {
                             Ok(_) => return Ok::<(), String>(()),
                             Err(e) => last_error = Some(e.to_string()),
@@ -246,7 +243,7 @@ pub async fn batch_test_proxies_health_layered(
                 let (alive, tcp_error) =
                     match timeout(Duration::from_millis(timeout_ms.max(1)), test).await {
                         Ok(Ok(())) => (true, None),
-                        Ok(Err(error)) => (false, Some(format!("TCP 连接失败: {}", error))),
+                        Ok(Err(error)) => (false, Some(format!("TCP 连接失败: {error}"))),
                         Err(_) => (false, Some(format!("连接超时 ({} ms)", timeout_ms.max(1)))),
                     };
                 let latency = if alive {

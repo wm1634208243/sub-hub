@@ -415,7 +415,7 @@ pub async fn refresh_subscriptions_handler(
     let mut failed_count = 0usize;
 
     for sub in &mut cfg.subscriptions {
-        if selected_id.as_ref().map_or(true, |id| id == &sub.id) && !sub.url.is_empty() {
+        if selected_id.as_ref().is_none_or(|id| id == &sub.id) && !sub.url.is_empty() {
             let prefix = sub
                 .prefix
                 .as_deref()

@@ -2520,22 +2520,33 @@
               rememberDuplicateAudit(validation.duplicateAudit);
             }
 
+            const saveHeaders = {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token.value}`,
+              'X-Config-Revision': String(config.value.revision ?? 0)
+            };
             const res = await fetch('/api/config', {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token.value}`
-              },
+              headers: saveHeaders,
               body: JSON.stringify(config.value)
             });
             const data = await res.json();
             if (res.ok) {
+              if (typeof data.revision === 'number') {
+                config.value.revision = data.revision;
+              }
               isDirty.value = false;
               if (!silent) {
                 showToast('配置已发布！订阅直链即刻生效');
               }
               await updateEditorContent();
               return true;
+            } else if (res.status === 409) {
+              showToast(data.error || '配置已在其他设备更新，请重新加载', 'error');
+              if (typeof data.currentRevision === 'number') {
+                config.value.revision = data.currentRevision;
+              }
+              return false;
             } else {
               showToast(data.error || '保存失败', 'error');
               return false;
@@ -2585,17 +2596,22 @@
 
         // 一键彻底抹除云端历史数据 (切换至纯本地离线时使用)
         const purgeCloudData = async () => {
+          const accountLabel = currentUser.value?.username || '当前账号';
           const ok = await askConfirm({
             title: '抹掉云端配置',
-            body: '这会从服务器上删除这份加密配置。浏览器里的本机副本还在。已经发出的订阅直链也会失效。',
+            body: `账号「${accountLabel}」：这会从服务器上删除这份加密配置。浏览器里的本机副本还在。已经发出的订阅直链也会失效。`,
             confirmLabel: '抹掉云端配置'
           });
           if (!ok) return;
           purgingCloud.value = true;
           try {
+            const purgeHeaders = { 'Authorization': `Bearer ${token.value}` };
+            if (config.value.revision !== undefined) {
+              purgeHeaders['X-Config-Revision'] = String(config.value.revision ?? 0);
+            }
             const res = await fetch('/api/config/purge', {
               method: 'DELETE',
-              headers: { 'Authorization': `Bearer ${token.value}` }
+              headers: purgeHeaders
             });
             const data = await res.json();
             if (res.ok && data.success) {

@@ -16,6 +16,36 @@ test('guest offline workspace opens subscriptions tab controls', async ({ page }
   await expect(page.getByText('重复', { exact: false }).first()).toBeVisible();
 });
 
+test('register form exposes accessible labels when registration tab is shown', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /手机也要自动更新/ }).click();
+  const registerTab = page.getByRole('button', { name: '注册新账号' });
+  if (!(await registerTab.isVisible().catch(() => false))) return;
+  await registerTab.click();
+  const username = page.locator('#register-username-input');
+  if (!(await username.isVisible({ timeout: 5_000 }).catch(() => false))) return;
+  await expect(username).toBeVisible();
+  await expect(page.locator('label[for="register-username-input"]')).toBeVisible();
+  await expect(page.locator('#register-password-input')).toBeVisible();
+  await expect(page.locator('#register-confirm-password-input')).toBeVisible();
+});
+
+test('login form exposes accessible username and password labels', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /手机也要自动更新/ }).click();
+  await expect(page.locator('#login-username-input')).toBeVisible();
+  await expect(page.locator('label[for="login-username-input"]')).toBeVisible();
+  await expect(page.locator('#login-password-input')).toBeVisible();
+  await expect(page.locator('label[for="login-password-input"]')).toBeVisible();
+});
+
+test('health endpoints respond on running server', async ({ request }) => {
+  const healthz = await request.get('/healthz');
+  expect(healthz.status()).toBe(200);
+  const readyz = await request.get('/readyz');
+  expect([200, 503]).toContain(readyz.status());
+});
+
 test('panel static assets are not HTML fallbacks', async ({ request }) => {
   const js = await request.get('/panel.js');
   expect(js.status()).toBe(200);

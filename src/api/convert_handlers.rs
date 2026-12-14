@@ -77,7 +77,7 @@ async fn process_conversion_nodes(
 
     // Split input into individual sub URLs or raw node blocks
     let mut urls_to_fetch = Vec::new();
-    for part in input.split(|c| c == '|' || c == '\n' || c == '\r') {
+    for part in input.split(['|', '\n', '\r']) {
         let p = part.trim();
         if !p.is_empty() {
             urls_to_fetch.push(p.to_string());
@@ -182,17 +182,14 @@ async fn process_conversion_nodes(
         || agg_download > 0
         || min_expire.is_some()
     {
-        let mut s = format!(
-            "upload={}; download={}; total={}",
-            agg_upload, agg_download, agg_total
-        );
+        let mut s = format!("upload={agg_upload}; download={agg_download}; total={agg_total}");
         if let Some(exp) = min_expire {
             let exp_sec = if exp > 100_000_000_000 {
                 exp / 1000
             } else {
                 exp
             };
-            s.push_str(&format!("; expire={}", exp_sec));
+            s.push_str(&format!("; expire={exp_sec}"));
         }
         Some(s)
     } else {
@@ -350,7 +347,7 @@ pub async fn universal_convert_handler(
     .await
     {
         Ok(res) => res,
-        Err(e) => return (StatusCode::BAD_REQUEST, format!("订阅转换失败: {}", e)).into_response(),
+        Err(e) => return (StatusCode::BAD_REQUEST, format!("订阅转换失败: {e}")).into_response(),
     };
 
     let target_from_query = query.target.is_some();
@@ -439,7 +436,7 @@ pub async fn universal_convert_handler(
     if let Ok(v) = HeaderValue::from_str(content_type) {
         resp_headers.insert(header::CONTENT_TYPE, v);
     }
-    let disp = format!("attachment; filename=\"{}\"", filename);
+    let disp = format!("attachment; filename=\"{filename}\"");
     if let Ok(v) = HeaderValue::from_str(&disp) {
         resp_headers.insert(header::CONTENT_DISPOSITION, v);
     }

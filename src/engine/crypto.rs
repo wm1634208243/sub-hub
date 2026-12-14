@@ -1,6 +1,6 @@
 use aes_gcm::{
     aead::{Aead, KeyInit},
-    Aes256Gcm, Nonce, Tag,
+    Aes256Gcm, Nonce,
 };
 use scrypt::{scrypt, Params};
 use serde::{Deserialize, Serialize};
@@ -19,12 +19,12 @@ pub struct EncryptedBundle {
 
 pub fn derive_user_key(user_secret: &str, username: &str) -> Result<[u8; 32], String> {
     let uname = username.trim().to_lowercase();
-    let salt = format!("subhub_zk_tenant_{}_v1", uname);
+    let salt = format!("subhub_zk_tenant_{uname}_v1");
     let mut key = [0u8; 32];
     // Node.js scrypt defaults: N=16384 (log_n=14), r=8, p=1
-    let params = Params::new(14, 8, 1, 32).map_err(|e| format!("Invalid scrypt params: {}", e))?;
+    let params = Params::new(14, 8, 1, 32).map_err(|e| format!("Invalid scrypt params: {e}"))?;
     scrypt(user_secret.as_bytes(), salt.as_bytes(), &params, &mut key)
-        .map_err(|e| format!("scrypt key derivation error: {:?}", e))?;
+        .map_err(|e| format!("scrypt key derivation error: {e:?}"))?;
     Ok(key)
 }
 
@@ -51,17 +51,17 @@ pub fn decrypt_user_config_bundle(
         .and_then(|v| v.as_str())
         .ok_or("Missing payload")?;
 
-    let iv_bytes = hex::decode(iv_hex).map_err(|e| format!("Invalid iv hex: {}", e))?;
-    let tag_bytes = hex::decode(tag_hex).map_err(|e| format!("Invalid tag hex: {}", e))?;
+    let iv_bytes = hex::decode(iv_hex).map_err(|e| format!("Invalid iv hex: {e}"))?;
+    let tag_bytes = hex::decode(tag_hex).map_err(|e| format!("Invalid tag hex: {e}"))?;
     let mut payload_bytes =
-        hex::decode(payload_hex).map_err(|e| format!("Invalid payload hex: {}", e))?;
+        hex::decode(payload_hex).map_err(|e| format!("Invalid payload hex: {e}"))?;
 
     if iv_bytes.len() != 12 || tag_bytes.len() != 16 {
         return Err("Invalid IV or AuthTag length".into());
     }
 
     let key = derive_user_key(user_secret, username)?;
-    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("AES init error: {:?}", e))?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("AES init error: {e:?}"))?;
     let nonce = Nonce::from_slice(&iv_bytes);
 
     // In Rust aes-gcm, standard decrypt expects ciphertext concatenated with the 16-byte tag!
@@ -69,11 +69,10 @@ pub fn decrypt_user_config_bundle(
 
     let decrypted = cipher
         .decrypt(nonce, payload_bytes.as_ref())
-        .map_err(|e| format!("AES-256-GCM decryption failed: {:?}", e))?;
+        .map_err(|e| format!("AES-256-GCM decryption failed: {e:?}"))?;
 
-    let decrypted_str =
-        String::from_utf8(decrypted).map_err(|e| format!("Invalid UTF-8: {}", e))?;
-    serde_json::from_str(&decrypted_str).map_err(|e| format!("JSON parse error: {}", e))
+    let decrypted_str = String::from_utf8(decrypted).map_err(|e| format!("Invalid UTF-8: {e}"))?;
+    serde_json::from_str(&decrypted_str).map_err(|e| format!("JSON parse error: {e}"))
 }
 
 pub fn encrypt_user_config_bundle(
@@ -84,17 +83,17 @@ pub fn encrypt_user_config_bundle(
     use rand::RngCore;
 
     let key = derive_user_key(user_secret, username)?;
-    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("AES init error: {:?}", e))?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("AES init error: {e:?}"))?;
 
     let mut iv = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut iv);
     let nonce = Nonce::from_slice(&iv);
 
     let plaintext =
-        serde_json::to_string(config_json).map_err(|e| format!("JSON serialize error: {}", e))?;
+        serde_json::to_string(config_json).map_err(|e| format!("JSON serialize error: {e}"))?;
     let ciphertext_with_tag = cipher
         .encrypt(nonce, plaintext.as_bytes())
-        .map_err(|e| format!("AES encrypt error: {:?}", e))?;
+        .map_err(|e| format!("AES encrypt error: {e:?}"))?;
 
     if ciphertext_with_tag.len() < 16 {
         return Err("Ciphertext too short".into());

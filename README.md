@@ -189,6 +189,14 @@ SubHub 首创**双轨制设计**，用户可根据自身对「隐私安全」与
 
 ---
 
+## 💾 备份与灾难恢复
+
+- **本机自动归档**：开启自动备份后，调度器会在数据目录 `backups/` 写入归档；**首次启用或 `lastBackupTime` 为空时，会在下一次调度周期立即生成第一份基线备份**（用于误删回滚，不替代异机灾备）。
+- **异机快照**：管理员可在面板导出全站快照，或使用 [`scripts/export-snapshot.sh`](scripts/export-snapshot.sh) / [`docs/backup-recovery.md`](docs/backup-recovery.md) 中的流程将 JSON 校验后同步到加密对象存储。
+- **API 兼容与别名**：历史路由说明见 [`docs/api-compatibility.md`](docs/api-compatibility.md)。
+
+---
+
 ## 📄 开源许可证
 
 本项目基于 [MIT License](LICENSE) 协议开源。欢迎 Star ⭐️ 与提交 PR 贡献代码！

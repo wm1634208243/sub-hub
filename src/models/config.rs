@@ -109,6 +109,7 @@ pub struct CustomRenameRule {
 /// its own filtered nodes (and a dedicated url-test) instead of the shared list.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[derive(Default)]
 pub struct ScenarioPoolConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -120,20 +121,12 @@ pub struct ScenarioPoolConfig {
     pub exclude_keywords: Option<String>,
 }
 
-impl Default for ScenarioPoolConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            regions: Vec::new(),
-            include_keywords: None,
-            exclude_keywords: None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserConfig {
+    /// Monotonic revision for optimistic concurrency (0 when absent in legacy files).
+    #[serde(default)]
+    pub revision: u64,
     #[serde(default = "default_token")]
     pub subscription_token: String,
     #[serde(default)]
@@ -416,10 +409,10 @@ pub async fn save_system_settings(
 ) -> Result<(), String> {
     let path = std::path::Path::new(config_dir).join("system_settings.json");
     let bytes =
-        serde_json::to_vec_pretty(settings).map_err(|e| format!("序列化系统设置失败: {}", e))?;
+        serde_json::to_vec_pretty(settings).map_err(|e| format!("序列化系统设置失败: {e}"))?;
     atomic_write_settings(&path, &bytes)
         .await
-        .map_err(|e| format!("写入系统设置失败: {}", e))
+        .map_err(|e| format!("写入系统设置失败: {e}"))
 }
 
 async fn atomic_write_settings(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -427,7 +420,9 @@ async fn atomic_write_settings(path: &std::path::Path, bytes: &[u8]) -> std::io:
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "配置文件缺少父目录")
     })?;
-    tokio::fs::create_dir_all(parent).await?;
+    crate::storage::ensure_private_directory(parent)
+        .await
+        .map_err(std::io::Error::other)?;
     let filename = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -456,7 +451,7 @@ async fn atomic_write_settings(path: &std::path::Path, bytes: &[u8]) -> std::io:
 pub fn default_token() -> String {
     use rand::Rng;
     let bytes: [u8; 16] = rand::thread_rng().gen();
-    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 fn default_gui() -> String {
     "gui".to_string()
@@ -553,6 +548,7 @@ pub fn sanitize_probe_url(raw: &str) -> String {
 impl Default for UserConfig {
     fn default() -> Self {
         UserConfig {
+            revision: 0,
             subscription_token: default_token(),
             token_expires_at: None,
             mode: default_gui(),

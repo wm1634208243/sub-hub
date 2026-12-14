@@ -5,7 +5,7 @@ use crate::engine::renamer::{
     detect_node_primary_region, format_node_name, OTHER_REGION, REGION_FLAGS,
 };
 use crate::engine::ruleset::{allow_process_rules_for_platforms, build_rules, RuleBuildOptions};
-use crate::models::{ProxyNode, ScenarioPoolConfig, UrlTestProfile, UserConfig};
+use crate::models::{ProxyNode, UserConfig};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -22,8 +22,8 @@ mod groups;
 mod probe;
 
 pub use clash::sanitize_proxy_node_for_clash;
+pub use groups::format_bytes_human;
 use groups::unique_node_name;
-pub use groups::{filter_scenario_pool_nodes, format_bytes_human};
 use groups::{mark_failed_nodes, push_scenario_group, push_unique_group_node, url_test_group};
 pub use probe::*;
 
@@ -35,6 +35,7 @@ pub struct AggregatedResult {
     pub duplicate_audit: DuplicateAudit,
 }
 
+#[allow(dead_code)]
 pub async fn aggregate_clash_yaml(
     config: &UserConfig,
     fetcher: &SubscriptionFetcher,
@@ -1055,6 +1056,13 @@ pub async fn aggregate_clash_yaml_with_cache(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ScenarioPoolConfig;
+
+    fn mihomo_validation_binary() -> Option<std::path::PathBuf> {
+        let path = std::env::var("SUBHUB_MIHOMO_BIN").unwrap_or_else(|_| "/tmp/mihomo".into());
+        let candidate = std::path::PathBuf::from(path);
+        candidate.is_file().then_some(candidate)
+    }
 
     #[test]
     fn tcp_failure_drops_a_node_and_http_failure_drops_only_on_the_http_layer() {
@@ -1132,7 +1140,7 @@ mod tests {
             include_keywords: Some("Netflix|GPT".into()),
             exclude_keywords: None,
         };
-        let filtered = filter_scenario_pool_nodes(&names, &regions, &pool);
+        let filtered = groups::filter_scenario_pool_nodes(&names, &regions, &pool);
         assert_eq!(
             filtered,
             vec!["🇭🇰 香港 Netflix".to_string(), "🇺🇸 美国 GPT".to_string()]
@@ -1469,11 +1477,10 @@ mod tests {
         assert!(res.yaml.contains("🚀 节点选择"));
         assert!(res.yaml.contains("⚡ 自动优选 · 自动切换"));
 
-        // If mihomo binary is available on system, execute live kernel syntax test
-        if std::path::Path::new("/tmp/mihomo").exists() {
+        if let Some(mihomo_bin) = mihomo_validation_binary() {
             let tmp_path = format!("/tmp/unit_test_{}.yaml", std::process::id());
             std::fs::write(&tmp_path, &res.yaml).unwrap();
-            let output = std::process::Command::new("/tmp/mihomo")
+            let output = std::process::Command::new(&mihomo_bin)
                 .args(&["-t", "-f", &tmp_path])
                 .output()
                 .expect("failed to execute mihomo test");
