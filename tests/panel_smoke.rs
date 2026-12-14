@@ -29,6 +29,12 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "applyStandardHttpsBinding",
         "subhubListenPort",
         "canQuickBindListenPort",
+        "sortSubscriptionsForDisplay",
+        "subscriptionStatusFilter",
+        "displaySubscriptions",
+        "canReorderSubscriptions",
+        "canMoveSubscriptionInDisplay",
+        "swapSubscriptionsById",
         "configHistoryPickerDialog",
         "askConfigHistoryPick",
         "formatConfigHistorySavedAt",
@@ -39,6 +45,19 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         !js.contains("选择要恢复的版本序号"),
         "config history restore must use in-panel picker, not prompt()"
     );
+}
+
+#[test]
+fn index_html_exposes_subscription_status_filters() {
+    let html = include_str!("../public/index.html");
+    for needle in [
+        "data-testid=\"sub-filter-all\"",
+        "data-testid=\"sub-filter-enabled\"",
+        "data-testid=\"sub-filter-disabled\"",
+        "displaySubscriptions",
+    ] {
+        assert!(html.contains(needle), "index.html must contain `{needle}`");
+    }
 }
 
 #[test]

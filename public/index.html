@@ -808,11 +808,16 @@
                 <span class="text-xs text-slate-500 font-normal">({{ (config.subscriptions || []).length }} 个)</span>
               </h3>
               <div v-if="(config.subscriptions || []).length" class="flex flex-wrap items-center gap-2">
+                <div class="flex items-center rounded-lg border border-slate-800 p-0.5 gap-0.5" role="group" aria-label="按启用状态筛选订阅">
+                  <button type="button" data-testid="sub-filter-all" @click="subscriptionStatusFilter = 'all'" :class="subscriptionStatusFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md text-xs transition-colors">全部</button>
+                  <button type="button" data-testid="sub-filter-enabled" @click="subscriptionStatusFilter = 'enabled'" :class="subscriptionStatusFilter === 'enabled' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md text-xs transition-colors">启用</button>
+                  <button type="button" data-testid="sub-filter-disabled" @click="subscriptionStatusFilter = 'disabled'" :class="subscriptionStatusFilter === 'disabled' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md text-xs transition-colors">停用</button>
+                </div>
                 <button type="button" @click="bulkSubscriptions(true)" class="px-2.5 py-1 rounded-lg border border-emerald-500/30 text-emerald-200 text-xs">启用所选</button>
                 <button type="button" @click="bulkSubscriptions(false)" class="px-2.5 py-1 rounded-lg border border-slate-700 text-slate-300 text-xs">停用所选</button>
               </div>
             </div>
-            <p v-if="(config.subscriptions || []).length" class="text-xs text-slate-500">列表越靠前，去重时越会留下这一份。没有勾选时，启用和停用作用于全部。</p>
+            <p v-if="(config.subscriptions || []).length" class="text-xs text-slate-500">列表越靠前，去重时越会留下这一份。停用仅沉底显示，不改变保存顺序。没有勾选时，启用和停用作用于全部；排序（上移、下移、拖拽）仅在「全部」下可用。</p>
 
             <!-- 空状态提示 -->
             <div v-if="!config.subscriptions || config.subscriptions.length === 0" class="bg-slate-900 border border-dashed border-slate-800 rounded-3xl p-12 text-center space-y-3">
@@ -826,10 +831,12 @@
               <p class="text-xs text-slate-500">用上面的「添加订阅」。</p>
             </div>
 
+            <p v-if="(config.subscriptions || []).length && displaySubscriptions.length === 0" class="text-xs text-slate-500 text-center py-6">当前筛选下没有订阅。</p>
+
             <!-- 订阅卡片网格 -->
-            <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+            <div v-else-if="displaySubscriptions.length" class="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
               <div 
-                v-for="(sub, subIndex) in sortedSubscriptions" 
+                v-for="(sub, subIndex) in displaySubscriptions" 
                 :key="sub.id"
                 :class="[
                   sub.enabled !== false ? 'border-slate-800 bg-slate-900 shadow-xl' : 'border-slate-800/60 bg-slate-950/70 opacity-65 grayscale-[25%] shadow-none',
@@ -845,9 +852,9 @@
                   <div class="sub-card-title-row">
                     <label class="flex items-center gap-2 min-w-0">
                       <span
-                        class="sub-drag-handle"
-                        draggable="true"
-                        title="拖拽排序（桌面端）；手机上请用上移/下移"
+                        :class="canReorderSubscriptions ? 'sub-drag-handle' : 'sub-drag-handle sub-drag-handle--disabled'"
+                        :draggable="canReorderSubscriptions"
+                        :title="canReorderSubscriptions ? '拖拽排序（桌面端）；手机上请用上移/下移' : '排序请在「全部」筛选下使用'"
                         aria-label="拖拽排序"
                         @dragstart.stop="onSubDragStart(sub.id, $event)"
                         @dragend.stop="onSubDragEnd"
@@ -969,8 +976,8 @@
                     <span class="text-xs text-slate-500">{{ sub.autoRefreshInterval === 0 ? '仅手动刷新' : (sub.autoRefreshInterval !== undefined ? (sub.autoRefreshInterval >= 60 ? (sub.autoRefreshInterval/60) + ' 小时刷新' : sub.autoRefreshInterval + ' 分钟刷新') : '1 小时刷新') }}</span>
                   </div>
                   <div class="sub-card-actions">
-                    <button type="button" @click="moveSubscription(sub.id, -1)" :disabled="subIndex === 0" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">上移</button>
-                    <button type="button" @click="moveSubscription(sub.id, 1)" :disabled="subIndex === sortedSubscriptions.length - 1" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">下移</button>
+                    <button type="button" @click="moveSubscription(sub.id, -1)" :disabled="!canMoveSubscription(sub.id, -1)" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">上移</button>
+                    <button type="button" @click="moveSubscription(sub.id, 1)" :disabled="!canMoveSubscription(sub.id, 1)" class="text-xs text-slate-300 disabled:opacity-30 cursor-pointer">下移</button>
                     <button type="button" @click="toggleInspectNodes(sub)" class="text-xs text-indigo-300 cursor-pointer">{{ activeInspectSubId === sub.id ? '收起节点' : '查看节点' }}</button>
                     <button type="button" @click="testSingleSub(sub)" class="text-xs text-cyan-300 cursor-pointer">测试同步</button>
                     <button type="button" @click="openEditSubModal(sub)" class="text-xs text-slate-300 cursor-pointer">编辑</button>

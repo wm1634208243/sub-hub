@@ -463,6 +463,11 @@
       user-select: none;
       -webkit-user-drag: element;
     }
+    .sub-drag-handle--disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
     .sub-drag-handle:active {
       cursor: grabbing;
     }
