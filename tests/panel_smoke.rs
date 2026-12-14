@@ -11,6 +11,14 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "createApp",
         "activeTab",
         "saveConfig",
+        "showAutoUpdateDialog",
+        "maybeShowAutoUpdatePrompt",
+        "dismissUpdatePromptThisVisit",
+        "subhub_skip_update_reminder_version",
+        "triggerAdminAutoUpdateCheck",
+        "pendingUpgradeVersions",
+        "autoUpdateHasReleaseNotes",
+        "versionHasDisplayableNotes",
     ] {
         assert!(js.contains(needle), "panel.js must contain `{needle}`");
     }
@@ -24,5 +32,8 @@ fn index_html_wires_panel_assets_and_vendor_scripts() {
     assert!(html.contains("/vendor/vue.global.prod.js"));
     assert!(html.contains("/vendor/tailwind.min.js"));
     assert!(html.contains("missingUserInfoCount"));
+    assert!(html.contains("data-testid=\"auto-update-dialog\""));
+    assert!(html.contains("data-testid=\"auto-update-release-notes\""));
+    assert!(html.contains("忽略本次"));
     assert!(!html.contains("unpkg.com"));
 }

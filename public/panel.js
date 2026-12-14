@@ -267,6 +267,31 @@
       }
     };
 
+    const UPDATE_REMINDER_SKIP_KEY = 'subhub_skip_update_reminder_version';
+
+    const parseVersionParts = (v) => {
+      if (!v) return [];
+      return String(v)
+        .trim()
+        .replace(/^v/i, '')
+        .split('.')
+        .map((s) => parseInt(s, 10))
+        .map((n) => (Number.isFinite(n) ? n : 0));
+    };
+
+    const compareVersions = (v1, v2) => {
+      const p1 = parseVersionParts(v1);
+      const p2 = parseVersionParts(v2);
+      const len = Math.max(p1.length, p2.length);
+      for (let i = 0; i < len; i++) {
+        const n1 = p1[i] ?? 0;
+        const n2 = p2[i] ?? 0;
+        if (n1 > n2) return 1;
+        if (n1 < n2) return -1;
+      }
+      return 0;
+    };
+
     const app = createApp({
       components: { RuleSectionCard },
       setup() {
@@ -547,6 +572,8 @@
         const updateLogs = ref('');
         const showVersionModal = ref(false);
         const showUpdateModal = ref(false);
+        const showAutoUpdateDialog = ref(false);
+        const updatePromptSkippedThisVisit = ref(false);
         const expandedVersions = ref({});
         const targetUpdateVersion = ref('');
         const targetUpdateType = ref('upgrade'); // 'upgrade' | 'rollback'
@@ -609,6 +636,70 @@
             fetchVersionInfo(false, true);
           }
         };
+
+        const getSkippedUpdateReminderVersion = () =>
+          localStorage.getItem(UPDATE_REMINDER_SKIP_KEY) || '';
+
+        const maybeShowAutoUpdatePrompt = () => {
+          if (currentUser.value?.role !== 'admin' || !isLoggedIn.value || isGuest.value) return;
+          if (updatePromptSkippedThisVisit.value) return;
+          const vi = versionInfo.value;
+          if (!vi.checked || vi.checkError || !vi.hasUpdate) return;
+          const latest = vi.latestVersion;
+          if (!latest || compareVersions(latest, vi.currentVersion) <= 0) return;
+          if (getSkippedUpdateReminderVersion() === latest) return;
+          showAutoUpdateDialog.value = true;
+        };
+
+        const dismissUpdatePromptThisVisit = () => {
+          updatePromptSkippedThisVisit.value = true;
+          showAutoUpdateDialog.value = false;
+        };
+
+        const dismissUpdateReminderForVersion = () => {
+          const latest = versionInfo.value.latestVersion;
+          if (latest) {
+            localStorage.setItem(UPDATE_REMINDER_SKIP_KEY, latest);
+          }
+          showAutoUpdateDialog.value = false;
+        };
+
+        const startAutoUpdateFromPrompt = () => {
+          showAutoUpdateDialog.value = false;
+          const latest = versionInfo.value.latestVersion;
+          const versions = versionInfo.value.versions || [];
+          const verObj =
+            versions.find((v) => v.version === latest && v.actionType === 'upgrade') ||
+            versions.find((v) => v.isLatest) ||
+            { version: latest, actionType: 'upgrade', name: `v${latest}` };
+          openSystemUpdateConfirm(verObj);
+        };
+
+        const triggerAdminAutoUpdateCheck = async () => {
+          if (currentUser.value?.role !== 'admin' || !token.value) return;
+          await fetchVersionInfo(true, true, { autoPrompt: true });
+        };
+
+        const versionHasDisplayableNotes = (v) => {
+          if (!v) return false;
+          const highlights = getVersionHighlights(v);
+          if (highlights && highlights.length) return true;
+          if (v.changelogZh && String(v.changelogZh).trim()) return true;
+          return false;
+        };
+
+        const pendingUpgradeVersions = computed(() => {
+          const cur = versionInfo.value.currentVersion;
+          if (!cur) return [];
+          const versions = versionInfo.value.versions || [];
+          return versions
+            .filter((v) => v && v.version && compareVersions(v.version, cur) > 0)
+            .sort((a, b) => compareVersions(b.version, a.version));
+        });
+
+        const autoUpdateHasReleaseNotes = computed(() =>
+          pendingUpgradeVersions.value.some((v) => versionHasDisplayableNotes(v))
+        );
 
         // 修改密码表单与明密文切换状态
         const pwdForm = ref({ oldPassword: '', newPassword: '', confirmPassword: '' });
@@ -1864,6 +1955,7 @@
               if (data.role === 'admin') {
                 loadAdminUsers();
                 loadSystemSettings();
+                await triggerAdminAutoUpdateCheck();
               }
             } else {
               showToast(data.error || '登录失败', 'error');
@@ -1909,6 +2001,9 @@
               registerPasswordConfirm.value = '';
               showToast('🎉 注册成功！已为您分配专属独立空间！');
               await loadConfig();
+              if (data.role === 'admin') {
+                await triggerAdminAutoUpdateCheck();
+              }
             } else {
               showToast(data.error || '注册失败', 'error');
             }
@@ -4010,7 +4105,8 @@
           showToast(`成功解析并映射到 GUI（包含 ${totalRules} 条规则与加速配置）！`);
         };
 
-        const fetchVersionInfo = async (silent = false, doCheck = false) => {
+        const fetchVersionInfo = async (silent = false, doCheck = false, options = {}) => {
+          const { autoPrompt = false } = options;
           if (!token.value) return;
           if (doCheck) checkingVersion.value = true;
           try {
@@ -4032,6 +4128,9 @@
                 } else {
                   showToast(`🟢 当前已是最新版本 (v${data.currentVersion})`);
                 }
+              }
+              if (autoPrompt && doCheck) {
+                maybeShowAutoUpdatePrompt();
               }
             }
           } catch (e) {
@@ -4169,6 +4268,7 @@
                   loadAdminUsers();
                   loadSystemSettings();
                   fetchServerBackups();
+                  await triggerAdminAutoUpdateCheck();
                 }
               }
             } else if (res.status === 401 || res.status === 403) {
@@ -4414,6 +4514,13 @@
           showVersionModal,
           openVersionModal,
           showUpdateModal,
+          showAutoUpdateDialog,
+          dismissUpdatePromptThisVisit,
+          dismissUpdateReminderForVersion,
+          startAutoUpdateFromPrompt,
+          pendingUpgradeVersions,
+          autoUpdateHasReleaseNotes,
+          versionHasDisplayableNotes,
           fetchVersionInfo,
           openSystemUpdateConfirm,
           executeSystemUpdate,
