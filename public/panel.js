@@ -333,6 +333,31 @@
         const loading = ref(false);
         const saving = ref(false);
         const activeTab = ref('subs'); // Default to Subs tab
+        const settingsSection = ref('storage');
+        const SETTINGS_SECTION_DEFS = [
+          { id: 'storage', label: '存储模式', adminOnly: false },
+          { id: 'users', label: '用户管理', adminOnly: true },
+          { id: 'domain', label: '域名与 HTTPS', adminOnly: false },
+          { id: 'backup', label: '备份', adminOnly: true },
+          { id: 'version', label: '版本更新', adminOnly: false },
+        ];
+        const settingsMenuItems = computed(() => {
+          const isAdmin = currentUser.value?.role === 'admin';
+          return SETTINGS_SECTION_DEFS.filter((item) => !item.adminOnly || isAdmin);
+        });
+        const visibleSettingsSection = computed(() => {
+          if (activeTab.value === 'users') return 'users';
+          return settingsSection.value;
+        });
+        const ensureValidSettingsSection = () => {
+          const allowed = settingsMenuItems.value.map((item) => item.id);
+          if (!allowed.includes(settingsSection.value)) {
+            settingsSection.value = allowed[0] || 'storage';
+          }
+        };
+        const selectSettingsSection = (id) => {
+          settingsSection.value = id;
+        };
         const proxyTab = ref('domain');  // 'domain' | 'keyword' | 'ip' | 'process'
         const directTab = ref('domain'); // 'domain' | 'keyword' | 'ip' | 'process'
         const showDnsConfig = ref(false);
@@ -4206,12 +4231,20 @@
           }
         };
 
+        watch(settingsMenuItems, () => {
+          ensureValidSettingsSection();
+        });
+
         watch(activeTab, (newTab) => {
           if (newTab === 'editor') {
             updateEditorContent();
           } else if (newTab === 'logs') {
             loadLogs();
           } else if (newTab === 'users' || newTab === 'settings') {
+            if (newTab === 'users') {
+              settingsSection.value = 'users';
+            }
+            ensureValidSettingsSection();
             if (currentUser.value?.role === 'admin') {
               loadAdminUsers();
               loadSystemSettings();
@@ -4286,6 +4319,10 @@
           loading,
           saving,
           activeTab,
+          settingsSection,
+          settingsMenuItems,
+          visibleSettingsSection,
+          selectSettingsSection,
           proxyTab,
           directTab,
           config,
