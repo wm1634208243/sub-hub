@@ -77,6 +77,15 @@ test.describe('settings section navigation', () => {
       await assertVisible();
       if (assertHidden) await assertHidden();
     }
+
+    await subnav.getByRole('button', { name: '域名与 HTTPS' }).click();
+    await expect(page.getByTestId('domain-settings-card')).toBeVisible();
+    await expect(page.getByTestId('allow-registration-settings')).toBeVisible();
+    await expect(page.locator('#public-domain-port-input')).toBeVisible();
+    await expect(page.getByRole('button', { name: /反向代理与 TLS 指引/ })).toBeVisible();
+    await expect(page.getByText('一键配置 SSL/端口')).toHaveCount(0);
+    await page.locator('#public-domain-input').fill('sub.example.test');
+    await expect(page.locator('text=https://sub.example.test/api/sub')).toBeVisible();
   });
 
   test('guest sees storage, domain, version content and no admin sections', async ({ page }) => {

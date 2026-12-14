@@ -1,5 +1,60 @@
     const { createApp, ref, computed, onMounted, nextTick, watch } = Vue;
 
+    /** 解析已保存的 customDomain（不在加载时自动改写存储值，仅用于表单展示） */
+    function parseStoredCustomDomain(stored) {
+      if (!stored || !String(stored).trim()) {
+        return { scheme: 'https', host: '', port: '' };
+      }
+      let rest = String(stored).trim().replace(/\/+$/, '');
+      let scheme = 'https';
+      if (rest.toLowerCase().startsWith('http://')) {
+        scheme = 'http';
+        rest = rest.slice(7);
+      } else if (rest.toLowerCase().startsWith('https://')) {
+        rest = rest.slice(8);
+      }
+      let host = rest;
+      let port = '';
+      const portMatch = rest.match(/:(\d+)$/);
+      if (portMatch && !rest.startsWith('[')) {
+        host = rest.slice(0, -portMatch[0].length);
+        port = portMatch[1];
+      }
+      return { scheme, host, port };
+    }
+
+    function stripPortFromHostname(input) {
+      const raw = (input || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+      if (!raw) return '';
+      if (raw.startsWith('[')) return raw;
+      const idx = raw.lastIndexOf(':');
+      if (idx > 0) {
+        const maybePort = raw.slice(idx + 1);
+        if (/^\d+$/.test(maybePort)) return raw.slice(0, idx);
+      }
+      return raw;
+    }
+
+    function buildCustomDomainFromFields(scheme, host, port) {
+      const hostOnly = stripPortFromHostname(host);
+      if (!hostOnly) return '';
+      const p = String(port || '').trim();
+      if (p) return `${scheme}://${hostOnly}:${p}`;
+      return `${scheme}://${hostOnly}`;
+    }
+
+    function domainHostForReverseProxy(host) {
+      return stripPortFromHostname(host);
+    }
+
+    function isNonStandardPublicEndpoint(scheme, port) {
+      const p = String(port || '').trim();
+      if (!p) return false;
+      if (scheme === 'https' && p === '443') return false;
+      if (scheme === 'http' && p === '80') return false;
+      return true;
+    }
+
     // 智能逆向解析器：从任意 Clash / Mihomo JS 预处理脚本提取配置与规则 (严格基于 JS 内容解析)
     function parseJsToConfig(code) {
       if (!code || typeof code !== 'string') return null;
@@ -766,9 +821,12 @@
           customDomain: '',
           enableHttpsRedirect: false,
           allowRegistration: true,
+          serverPort: 3000,
           updatedAt: null
         });
-        const domainInput = ref('');
+        const domainScheme = ref('https');
+        const domainHost = ref('');
+        const domainPort = ref('');
         const testingDns = ref(false);
         const dnsTestResult = ref(null);
         const savingDomain = ref(false);
@@ -1226,6 +1284,73 @@
           }
           return window.location.origin;
         });
+
+        const applySavedDomainToForm = (customDomain) => {
+          const parsed = parseStoredCustomDomain(customDomain);
+          domainScheme.value = parsed.scheme;
+          domainHost.value = parsed.host;
+          domainPort.value = parsed.port;
+        };
+
+        const pendingCustomDomain = computed(() =>
+          buildCustomDomainFromFields(domainScheme.value, domainHost.value, domainPort.value)
+        );
+
+        const publicOriginPreview = computed(() => {
+          const pending = pendingCustomDomain.value;
+          if (pending) return pending;
+          if (systemSettings.value.customDomain) return publicOrigin.value;
+          const locPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+          const host = hostWithoutPort.value || '您的服务器IP';
+          return locPort && locPort !== '80' && locPort !== '443'
+            ? `http://${host}:${locPort}`
+            : `http://${host}`;
+        });
+
+        const defaultDirectSubPreview = computed(() => {
+          const host = hostWithoutPort.value || '38.47.112.79';
+          const locPort = window.location.port || '3000';
+          return `http://${host}:${locPort}/api/sub?token=...`;
+        });
+
+        const boundLinkPreviewLabel = computed(() => {
+          const sample = pendingCustomDomain.value || systemSettings.value.customDomain;
+          if (!sample) return '绑定后全局直链（保存后生效）';
+          const parsed = parseStoredCustomDomain(sample);
+          if (parsed.scheme === 'https' && !isNonStandardPublicEndpoint('https', parsed.port)) {
+            return '绑定后全局直链 (HTTPS · 标准域名，无端口)';
+          }
+          if (parsed.scheme === 'http' && parsed.port) {
+            return `绑定后全局直链 (HTTP · :${parsed.port})`;
+          }
+          if (parsed.scheme === 'https' && parsed.port) {
+            return `绑定后全局直链 (HTTPS · :${parsed.port})`;
+          }
+          return `绑定后全局直链 (${parsed.scheme.toUpperCase()})`;
+        });
+
+        const savedDomainUsesNonStandardPort = computed(() => {
+          const saved = systemSettings.value.customDomain;
+          if (!saved) return false;
+          const parsed = parseStoredCustomDomain(saved);
+          return isNonStandardPublicEndpoint(parsed.scheme, parsed.port);
+        });
+
+        const scrollToDomainGuide = (tab = 'caddy') => {
+          domainGuideTab.value = tab;
+          nextTick(() => {
+            const el = document.getElementById('domain-reverse-proxy-guide');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        };
+
+        const applyStandardHttpsBinding = () => {
+          const parsed = parseStoredCustomDomain(systemSettings.value.customDomain);
+          domainScheme.value = 'https';
+          domainHost.value = parsed.host || domainHostForReverseProxy(domainHost.value);
+          domainPort.value = '';
+          showToast('已填入标准 HTTPS 域名（无端口）。请确认反向代理已就绪后点击「保存并全局应用」。');
+        };
 
         const smartSubUrl = computed(() => {
           const origin = publicOrigin.value;
@@ -3707,14 +3832,15 @@
                 authMode.value = 'login';
               }
               if (data.customDomain) {
-                domainInput.value = data.customDomain.replace(/^https?:\/\//i, '');
+                applySavedDomainToForm(data.customDomain);
               }
             }
           } catch {}
         };
 
         const testDnsResolution = async () => {
-          if (!domainInput.value.trim()) {
+          const probeHost = domainHostForReverseProxy(domainHost.value);
+          if (!probeHost) {
             return showToast('请先输入要测试的域名', 'error');
           }
           testingDns.value = true;
@@ -3726,11 +3852,15 @@
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token.value}`
               },
-              body: JSON.stringify({ domain: domainInput.value.trim() })
+              body: JSON.stringify({ domain: probeHost })
             });
             const data = await res.json();
-            dnsTestResult.value = data;
-            if (data.ok) {
+            dnsTestResult.value = {
+              ...data,
+              ok: data.success === true,
+              resolvedIps: data.ips || data.resolvedIps
+            };
+            if (data.success) {
               showToast(data.message || 'DNS 解析探测完成！');
             } else {
               showToast(data.error || 'DNS 解析失败', 'error');
@@ -3743,10 +3873,11 @@
         };
 
         const saveSystemDomainSettings = async () => {
-          let raw = domainInput.value.trim();
-          if (raw) {
-            raw = raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-          }
+          const targetDomain = buildCustomDomainFromFields(
+            domainScheme.value,
+            domainHost.value,
+            domainPort.value
+          );
           savingDomain.value = true;
           try {
             const res = await fetch('/api/admin/system/settings', {
@@ -3756,14 +3887,22 @@
                 'Authorization': `Bearer ${token.value}`
               },
               body: JSON.stringify({
-                customDomain: raw ? `https://${raw}` : '',
+                customDomain: targetDomain,
                 enableHttpsRedirect: systemSettings.value.enableHttpsRedirect
               })
             });
             const data = await res.json();
             if (res.ok) {
               systemSettings.value = data.settings;
-              showToast('🎉 自定义域名已绑定成功！全站直链已全局切换为 HTTPS 域名！');
+              if (data.settings?.customDomain) {
+                applySavedDomainToForm(data.settings.customDomain);
+              }
+              const saved = data.settings?.customDomain;
+              if (saved) {
+                showToast(`公开访问地址已保存为 ${saved}，全站订阅直链已同步更新。`);
+              } else {
+                showToast('已解除自定义域名，直链回退为当前访问地址。');
+              }
             } else {
               showToast(data.error || '保存域名失败', 'error');
             }
@@ -3781,7 +3920,9 @@
             confirmLabel: '解除绑定'
           });
           if (!okClearDomain) return;
-          domainInput.value = '';
+          domainScheme.value = 'https';
+          domainHost.value = '';
+          domainPort.value = '';
           dnsTestResult.value = null;
           await saveSystemDomainSettings();
         };
@@ -3791,7 +3932,7 @@
             return systemSettings.value.customDomain;
           }
           const host = cleanHostnameInput.value;
-          const port = sslPort.value || currentAppPort.value;
+          const port = sslPort.value || subhubListenPort.value;
           if (sslModalTab.value === 'direct' || sslEngine.value === 'direct') {
             return (port === '80' || port === '443') ? `http://${host}` : `http://${host}:${port}`;
           }
@@ -3802,7 +3943,7 @@
 
         const targetPreviewUrl = computed(() => {
           const host = cleanHostnameInput.value;
-          const port = sslPort.value || currentAppPort.value;
+          const port = sslPort.value || subhubListenPort.value;
           const proto = window.location.protocol;
           if (sslEngine.value === 'direct') {
             return (port === '80' || port === '443') ? `${proto}//${host}/api/sub?token=...` : `${proto}//${host}:${port}/api/sub?token=...`;
@@ -3817,38 +3958,27 @@
         });
 
         const quickBindCurrentPort = async () => {
-          let raw = domainInput.value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-          if (!raw) {
+          if (!canQuickBindListenPort.value) {
+            return showToast(
+              '您正通过反向代理的标准 HTTPS 域名访问面板（地址栏无监听端口）。请使用 https://域名 保存公开地址；若需绑定应用端口，请在浏览器中直接打开 Sub Hub 监听端口。',
+              'error'
+            );
+          }
+          const host = domainHostForReverseProxy(domainHost.value);
+          if (!host) {
             return showToast('请先在输入框填入您的域名', 'error');
           }
-          const host = raw.split(':')[0];
-          const targetDomain = `http://${host}:3000`;
-          domainInput.value = `${host}:3000`;
-          savingDomain.value = true;
-          try {
-            const res = await fetch('/api/admin/system/settings', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token.value}`
-              },
-              body: JSON.stringify({
-                customDomain: targetDomain,
-                enableHttpsRedirect: false
-              })
-            });
-            const data = await res.json();
-            if (res.ok) {
-              systemSettings.value = data.settings;
-              showToast(`🎉 成功直连绑定至 ${targetDomain}！全站订阅直链已立即切换！`);
-            } else {
-              showToast(data.error || '绑定失败', 'error');
-            }
-          } catch (e) {
-            showToast('网络错误，绑定失败', 'error');
-          } finally {
-            savingDomain.value = false;
-          }
+          const listen = subhubListenPort.value;
+          const okPortBind = await askConfirm({
+            title: '绑定非标准端口直链',
+            body: `将把公开地址设为 http://${host}:${listen}（Sub Hub 监听端口）。对外访问通常应使用反向代理提供的 HTTPS 标准域名（无端口）。确定继续？`,
+            confirmLabel: '绑定监听端口'
+          });
+          if (!okPortBind) return;
+          domainScheme.value = 'http';
+          domainHost.value = host;
+          domainPort.value = listen;
+          await saveSystemDomainSettings();
         };
 
         
@@ -3914,32 +4044,23 @@
         };
 
         const openSslModal = () => {
-          if (!domainInput.value.trim()) {
-            return showToast('请先输入要配置证书的域名', 'error');
+          if (!domainHostForReverseProxy(domainHost.value)) {
+            return showToast('请先输入公开域名', 'error');
           }
-          const raw = domainInput.value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-          if (raw.includes(':')) {
-            sslPort.value = raw.split(':')[1];
-          } else {
-            sslPort.value = window.location.port === '3000' ? '3000' : '443';
-          }
-          if (sslPort.value === '3000') {
-            sslEngine.value = 'direct';
-          }
-          sslProvisionLogs.value = '';
-          sslProvisionSuccess.value = false;
-          showSslModal.value = true;
+          scrollToDomainGuide('caddy');
+          showToast('Sub Hub 不会在容器内自动安装 Caddy/Nginx 或签发证书。请按下方指引在宿主机配置反代与 TLS，再保存域名绑定。', 'success');
         };
 
         const executeSslProvision = async () => {
-          const raw = domainInput.value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+          const raw = domainHostForReverseProxy(domainHost.value);
           if (!raw) {
             return showToast('请输入有效的域名', 'error');
           }
           provisioningSsl.value = true;
           sslProvisionSuccess.value = false;
-          const engineName = sslEngine.value === 'direct' ? '直连 3000 端口模式' : (sslEngine.value === 'caddy' ? 'Caddy 自动化引擎' : 'Nginx + Certbot');
-          sslProvisionLogs.value = `🚀 正在向服务端发起【${engineName} (端口: ${sslPort.value})】配置流水线...\n\n`;
+          sslProvisionLogs.value =
+            'ℹ️ Sub Hub 服务端不提供在宿主机安装反向代理、申请 Let\'s Encrypt 或改写防火墙的一键能力。\n' +
+            '请复制下方 Caddy/Nginx 示例，在服务器上自行配置 TLS 与反代，然后在设置页保存 https://您的域名。\n\n';
 
           try {
             const res = await fetch('/api/admin/system/ssl/provision', {
@@ -3972,8 +4093,10 @@
               }
               showToast('🎉 配置已成功应用！全站订阅直链已就绪！');
             } else {
-              sslProvisionLogs.value += `❌ 配置失败: ${data.error || '未知错误'}\n`;
-              showToast(data.error || '配置失败', 'error');
+              const err = data.error || '服务端未提供自动签发/反代配置';
+              sslProvisionLogs.value += `❌ ${err}\n`;
+              showToast(err, 'error');
+              scrollToDomainGuide(sslEngine.value === 'nginx' ? 'nginx' : 'caddy');
             }
           } catch (e) {
             sslProvisionLogs.value += `❌ 请求异常: ${e.message}\n`;
@@ -3984,24 +4107,35 @@
         };
 
         const cleanHostnameInput = computed(() => {
-          const raw = domainInput.value || '';
-          const clean = raw.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-          return clean || 'sub.yourdomain.com';
+          const hostOnly = domainHostForReverseProxy(domainHost.value);
+          return hostOnly || 'sub.yourdomain.com';
         });
 
-        const currentAppPort = computed(() => {
-          return window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+        /** Sub Hub 进程实际监听端口（来自系统设置，非浏览器地址栏对外端口） */
+        const subhubListenPort = computed(() => {
+          const configured = Number(systemSettings.value?.serverPort);
+          if (Number.isFinite(configured) && configured > 0 && configured <= 65535) {
+            return String(configured);
+          }
+          if (window.location.port) return window.location.port;
+          return '3000';
+        });
+
+        /** 仅当浏览器 URL 显式带有与监听端口一致的端口时，才允许「绑定监听端口」 */
+        const canQuickBindListenPort = computed(() => {
+          const browserPort = window.location.port;
+          return !!browserPort && browserPort === subhubListenPort.value;
         });
 
         const caddyConfigPreview = computed(() => {
-          const host = cleanHostnameInput.value;
-          const port = currentAppPort.value;
+          const host = domainHostForReverseProxy(domainHost.value) || cleanHostnameInput.value;
+          const port = subhubListenPort.value;
           return `${host} {\n    reverse_proxy 127.0.0.1:${port}\n}`;
         });
 
         const nginxConfigPreview = computed(() => {
-          const host = cleanHostnameInput.value;
-          const port = currentAppPort.value;
+          const host = domainHostForReverseProxy(domainHost.value) || cleanHostnameInput.value;
+          const port = subhubListenPort.value;
           return `server {\n    server_name ${host};\n    location / {\n        proxy_pass http://127.0.0.1:${port};\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n    }\n}`;
         });
 
@@ -4569,18 +4703,29 @@
           getVersionHighlights,
           renderChangelogHtml,
           systemSettings,
-          domainInput,
+          domainScheme,
+          domainHost,
+          domainPort,
           testingDns,
           dnsTestResult,
           savingDomain,
           domainGuideTab,
           hostWithoutPort,
           publicOrigin,
+          publicOriginPreview,
+          defaultDirectSubPreview,
+          boundLinkPreviewLabel,
+          savedDomainUsesNonStandardPort,
+          pendingCustomDomain,
           testDnsResolution,
           saveSystemDomainSettings,
           clearSystemDomain,
           loadSystemSettings,
           saveAllowRegistration,
+          applyStandardHttpsBinding,
+          scrollToDomainGuide,
+          subhubListenPort,
+          canQuickBindListenPort,
           showSslModal,
           sslEngine,
           sslPort,
