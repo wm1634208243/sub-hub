@@ -21,9 +21,9 @@ const mockVersionWithUpdate = {
       isLatest: true,
       isCurrent: false,
       actionType: 'upgrade',
-      highlights: ['E2E test release'],
+      highlights: ['**未清理亮点**：应通过 `cleanMarkdownInline` 剥掉标记'],
       changelogZh:
-        '### 🚀 SubHub v9.9.9 发布\n- **自动更新弹窗**：进入面板时展示中文更新说明。\n- **版本矩阵**：支持一次查看多个待升级版本的变更记录。',
+        '## SubHub v9.9.9 · E2E mock\n- **自动更新弹窗**：进入面板时展示中文更新说明。\n- **默认公开地址**：面板可通过 `https://example.test` 访问。\n- **版本矩阵**：支持一次查看多个待升级版本的变更记录。',
     },
     {
       version: '9.8.0',
@@ -46,21 +46,16 @@ const mockVersionWithUpdate = {
 };
 
 async function installVersionMocks(page: Page, hasUpdate: boolean) {
+  const payload = hasUpdate
+    ? mockVersionWithUpdate
+    : { ...mockVersionWithUpdate, hasUpdate: false, latestVersion: '2.6.18' };
+
   await page.route('**/api/system/version**', async (route) => {
-    const url = route.request().url();
-    if (url.includes('check=true')) {
-      if (hasUpdate) {
-        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockVersionWithUpdate) });
-        return;
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ ...mockVersionWithUpdate, hasUpdate: false, latestVersion: '2.6.18' }),
-      });
-      return;
-    }
-    await route.continue();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(payload),
+    });
   });
 }
 
@@ -88,7 +83,27 @@ test('admin sees auto update dialog when a newer version is available', async ({
   const notes = dialog.getByTestId('auto-update-release-notes');
   await expect(notes).toBeVisible({ timeout: 20_000 });
   await expect(notes.getByText('进入面板时展示中文更新说明')).toBeVisible();
-  await expect(notes.getByText('SubHub v9.8.0 · 中间版本')).toBeVisible();
+  await expect(notes.getByText('默认公开地址')).toBeVisible();
+  await expect(notes.getByText('SubHub v9.9.9 · E2E mock')).toHaveCount(1);
+  await expect(notes.getByText('中间跳过版本')).toBeVisible();
+  await expect(notes.locator('code').filter({ hasText: 'https://example.test' })).toBeVisible();
+  await expect(notes.getByText('**')).toHaveCount(0);
+  await expect(notes.getByText(/`https:/)).toHaveCount(0);
+  await expect(notes.getByText('未清理亮点')).toHaveCount(0);
+});
+
+test('release center highlight pills strip markdown markers', async ({ page }) => {
+  await installVersionMocks(page, true);
+  await loginAsAdmin(page);
+  await page.getByTestId('auto-update-dismiss-visit').click();
+  await page.getByRole('button', { name: '设置' }).first().click();
+  await page.locator('nav[aria-label="设置分区"]').getByRole('button', { name: '版本更新' }).click();
+  await page.getByRole('button', { name: /检查更新与版本详情/ }).click();
+  const modal = page.locator('div.fixed.inset-0').filter({ hasText: 'SubHub 发布中心' });
+  await expect(page.getByText('SubHub 发布中心')).toBeVisible({ timeout: 15_000 });
+  await expect(modal.getByText(/未清理亮点/)).toBeVisible();
+  await expect(modal.getByText('**')).toHaveCount(0);
+  await expect(modal.getByText(/`cleanMarkdownInline`/)).toHaveCount(0);
 });
 
 test('忽略本次 hides dialog until a fresh page entry', async ({ page }) => {
