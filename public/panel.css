@@ -390,6 +390,18 @@
       padding: 1rem 1.1rem 1.15rem;
     }
 
+    .settings-subnav {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      padding-top: 0.15rem;
+      padding-bottom: 0.35rem;
+      background: linear-gradient(180deg, rgba(2, 6, 23, 0.98) 70%, rgba(2, 6, 23, 0));
+    }
+    .settings-subnav-btn {
+      min-height: 2.25rem;
+    }
+
     .sub-card-head { display: flex; flex-direction: column; gap: 0.45rem; }
     .sub-card-title-row {
       display: flex;

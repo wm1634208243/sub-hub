@@ -13,5 +13,8 @@ export default defineConfig({
     port: 3099,
     reuseExistingServer: false,
     timeout: 30_000,
+    env: {
+      SUBHUB_ADMIN_PASSWORD: 'test-admin-pass',
+    },
   },
 });

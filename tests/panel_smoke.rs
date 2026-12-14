@@ -10,6 +10,9 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "hasCappedTraffic",
         "createApp",
         "activeTab",
+        "settingsSection",
+        "settingsMenuItems",
+        "visibleSettingsSection",
         "saveConfig",
     ] {
         assert!(js.contains(needle), "panel.js must contain `{needle}`");
