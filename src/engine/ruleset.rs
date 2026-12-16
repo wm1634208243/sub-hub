@@ -148,10 +148,6 @@ pub fn build_rules(config: &UserConfig, options: &RuleBuildOptions) -> CompiledR
         head.push(format!("DOMAIN-SUFFIX,{domain},DIRECT"));
     }
 
-    // Chinese communities that were previously forced through the proxy.
-    head.push("DOMAIN-SUFFIX,v2ex.com,DIRECT".into());
-    head.push("DOMAIN-SUFFIX,hostloc.com,DIRECT".into());
-
     if options.allow_process_rules && config.enable_loyalsoldier {
         head.push("RULE-SET,applications,DIRECT".into());
     }
@@ -200,6 +196,8 @@ pub fn build_rules(config: &UserConfig, options: &RuleBuildOptions) -> CompiledR
     head.push(format!("GEOSITE,gitlab,{proxy}"));
     head.push(format!("DOMAIN-SUFFIX,nodeseek.com,{proxy}"));
     head.push(format!("DOMAIN-SUFFIX,linux.do,{proxy}"));
+    head.push(format!("DOMAIN-SUFFIX,v2ex.com,{proxy}"));
+    head.push(format!("DOMAIN-SUFFIX,hostloc.com,{proxy}"));
 
     if config.enable_apple_group {
         head.push("GEOSITE,apple,🍎 Apple / 微软".into());
@@ -926,7 +924,16 @@ mod tests {
             .all(|rule| !rule.contains("DOMAIN-SUFFIX,openai.com")));
         assert!(!rules
             .iter()
+            .any(|rule| rule == "DOMAIN-SUFFIX,v2ex.com,DIRECT"));
+        assert!(!rules
+            .iter()
+            .any(|rule| rule == "DOMAIN-SUFFIX,hostloc.com,DIRECT"));
+        assert!(rules
+            .iter()
             .any(|rule| rule == "DOMAIN-SUFFIX,v2ex.com,🚀 节点选择"));
+        assert!(rules
+            .iter()
+            .any(|rule| rule == "DOMAIN-SUFFIX,hostloc.com,🚀 节点选择"));
 
         assert!(pos(&rules, "GEOSITE,category-ads-all,REJECT") < pos(&rules, "GEOSITE,cn,DIRECT"));
         assert!(
