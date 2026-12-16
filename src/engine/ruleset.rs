@@ -922,16 +922,12 @@ mod tests {
         assert!(rules
             .iter()
             .all(|rule| !rule.contains("DOMAIN-SUFFIX,openai.com")));
-        assert!(
-            !rules
-                .iter()
-                .any(|rule| rule == "DOMAIN-SUFFIX,v2ex.com,DIRECT")
-        );
-        assert!(
-            !rules
-                .iter()
-                .any(|rule| rule == "DOMAIN-SUFFIX,hostloc.com,DIRECT")
-        );
+        assert!(!rules
+            .iter()
+            .any(|rule| rule == "DOMAIN-SUFFIX,v2ex.com,DIRECT"));
+        assert!(!rules
+            .iter()
+            .any(|rule| rule == "DOMAIN-SUFFIX,hostloc.com,DIRECT"));
         assert!(rules
             .iter()
             .any(|rule| rule == "DOMAIN-SUFFIX,v2ex.com,🚀 节点选择"));
