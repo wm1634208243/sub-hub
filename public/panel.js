@@ -721,6 +721,193 @@
           }
         };
 
+        const ruleAssistantOpen = ref(false);
+        const ruleAssistantInput = ref('');
+        const ruleAssistantLoading = ref(false);
+        const ruleAssistantMessages = ref([]);
+        const ruleAssistantLastUndo = ref(null);
+        const lastRuleAssistantUserInput = ref('');
+        const ruleAssistantExamples = [
+          'speedtest.cn 走直连',
+          'https://chat.openai.com',
+          'WeChat.exe',
+          '网易爆米花'
+        ];
+
+        const resetRuleAssistantThread = () => {
+          ruleAssistantMessages.value = [{
+            id: 'welcome',
+            role: 'assistant',
+            message: '你好，我是纯本地的规则配置助手。输入域名、URL、进程名或一句中文指令，我会分析当前命中与冲突，并给出可一键写入的 Proxy / Direct 方案。',
+            actions: [],
+            ambiguousChoices: [],
+            hit: null
+          }];
+          ruleAssistantInput.value = '';
+          ruleAssistantLastUndo.value = null;
+        };
+
+        const openRuleAssistant = () => {
+          if (!ruleAssistantMessages.value.length) resetRuleAssistantThread();
+          ruleAssistantOpen.value = true;
+        };
+
+        const closeRuleAssistant = () => {
+          ruleAssistantOpen.value = false;
+        };
+
+        const clearRuleAssistantChat = () => {
+          resetRuleAssistantThread();
+        };
+
+        const ruleAssistantFetchHeaders = () => {
+          const headers = { 'Content-Type': 'application/json' };
+          if (token.value && !currentUser.value?.isGuest) {
+            headers.Authorization = `Bearer ${token.value}`;
+          }
+          return headers;
+        };
+
+        const pushRuleAssistantUserBubble = (text) => {
+          ruleAssistantMessages.value.push({
+            id: `u-${Date.now()}`,
+            role: 'user',
+            text
+          });
+        };
+
+        const pushRuleAssistantAssistantCard = (result) => {
+          ruleAssistantMessages.value.push({
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            message: result.message || '',
+            status: result.status,
+            hit: result.hit || null,
+            relevantConflicts: result.relevantConflicts || [],
+            actions: result.actions || [],
+            ambiguousChoices: result.ambiguousChoices || []
+          });
+        };
+
+        const runRuleAssistantAnalyze = async (text, asType) => {
+          ruleAssistantLoading.value = true;
+          try {
+            const body = { input: text, config: config.value };
+            if (asType) body.asType = asType;
+            const res = await fetch('/api/rules/assistant/analyze', {
+              method: 'POST',
+              headers: ruleAssistantFetchHeaders(),
+              body: JSON.stringify(body)
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) throw new Error(data.error || 'analyze failed');
+            pushRuleAssistantAssistantCard(data.result || {});
+          } catch (e) {
+            ruleAssistantMessages.value.push({
+              id: `err-${Date.now()}`,
+              role: 'assistant',
+              message: '分析失败，请确认服务已启动并重试。',
+              actions: [],
+              ambiguousChoices: [],
+              hit: null
+            });
+          } finally {
+            ruleAssistantLoading.value = false;
+          }
+        };
+
+        const submitRuleAssistantInput = async (rawText, asType) => {
+          const text = (rawText ?? ruleAssistantInput.value).trim();
+          if (!text || ruleAssistantLoading.value) return;
+          lastRuleAssistantUserInput.value = text;
+          pushRuleAssistantUserBubble(text);
+          ruleAssistantInput.value = '';
+          await runRuleAssistantAnalyze(text, asType);
+        };
+
+        const ruleAssistantPickAmbiguous = async (choice) => {
+          const text = lastRuleAssistantUserInput.value.trim();
+          if (!text) return;
+          await runRuleAssistantAnalyze(text, choice.asType);
+        };
+
+        const mergeAssistantConfigLocally = async (nextConfig, silent) => {
+          if (!nextConfig) return false;
+          const prev = JSON.parse(JSON.stringify(config.value));
+          config.value = { ...config.value, ...nextConfig };
+          ruleAssistantLastUndo.value = prev;
+          markDirty();
+          if (currentUser.value?.isGuest || storageMode.value === 'local') {
+            const ok = await saveConfig(true);
+            return ok;
+          }
+          return true;
+        };
+
+        const applyRuleAssistantAction = async (action, label) => {
+          if (ruleAssistantLoading.value || !action) return;
+          ruleAssistantLoading.value = true;
+          try {
+            const body = {
+              action,
+              config: config.value,
+              revision: config.value.revision ?? 0
+            };
+            const headers = ruleAssistantFetchHeaders();
+            if (headers.Authorization) {
+              headers['X-Config-Revision'] = String(config.value.revision ?? 0);
+            }
+            const res = await fetch('/api/rules/assistant/apply', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(body)
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+              showToast(data.error || '应用失败', 'error');
+              return;
+            }
+            if (data.persisted && typeof data.config?.revision === 'number') {
+              config.value = data.config;
+              isDirty.value = false;
+            } else {
+              await mergeAssistantConfigLocally(data.config, true);
+            }
+            ruleAssistantLastUndo.value = data.undoConfig || ruleAssistantLastUndo.value;
+            scheduleRulePreviewRefresh();
+            ruleAssistantMessages.value.push({
+              id: `ok-${Date.now()}`,
+              role: 'system',
+              text: `已保存${label ? `：${label}` : ''}。前往 Clash 客户端刷新订阅即可生效。`,
+              canUndo: !!ruleAssistantLastUndo.value
+            });
+          } catch (e) {
+            showToast('网络错误，未能应用规则', 'error');
+          } finally {
+            ruleAssistantLoading.value = false;
+          }
+        };
+
+        const undoRuleAssistantLast = async () => {
+          const snap = ruleAssistantLastUndo.value;
+          if (!snap) return;
+          config.value = snap;
+          markDirty();
+          if (currentUser.value?.isGuest || storageMode.value === 'local') {
+            await saveConfig(true);
+          } else if (token.value) {
+            await saveConfig(true);
+          }
+          ruleAssistantLastUndo.value = null;
+          scheduleRulePreviewRefresh();
+          ruleAssistantMessages.value.push({
+            id: `undo-${Date.now()}`,
+            role: 'system',
+            text: '已撤销刚才的规则助手操作。',
+            canUndo: false
+          });
+        };
+
         const isRegionSelectedForAutoTest = (code) => {
           if (!config.value || !config.value.autoTestRegions) return ['HK', 'JP', 'SG', 'US'].includes(code);
           return config.value.autoTestRegions.includes(code);
@@ -4887,6 +5074,18 @@
           removeConflictHintEntry,
           cleanupAllRemovableConflicts,
           removableConflictHints,
+          ruleAssistantOpen,
+          ruleAssistantInput,
+          ruleAssistantLoading,
+          ruleAssistantMessages,
+          ruleAssistantExamples,
+          openRuleAssistant,
+          closeRuleAssistant,
+          clearRuleAssistantChat,
+          submitRuleAssistantInput,
+          ruleAssistantPickAmbiguous,
+          applyRuleAssistantAction,
+          undoRuleAssistantLast,
           isRegionSelectedForAutoTest,
           toggleRegionInAutoTest,
           selectCommonRegions,

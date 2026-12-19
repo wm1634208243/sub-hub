@@ -9,6 +9,7 @@ pub mod geoip;
 pub mod geosite;
 pub mod protocol_parser;
 pub mod renamer;
+pub mod rule_assistant;
 pub mod ruleset;
 
 pub use duplicate_audit::DuplicateAudit;

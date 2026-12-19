@@ -46,12 +46,13 @@ use api::{
     get_system_settings_handler, get_versions_handler, inspect_nodes_handler,
     issue_share_token_handler, nodes_health_handler, preview_config_handler,
     preview_rename_handler, purge_config_handler, refresh_subscriptions_handler,
-    regenerate_token_handler, restore_config_history_handler, rules_builtin_handler,
-    rules_geosite_refresh_handler, rules_preview_handler, run_subscription_auto_refresh_scheduler,
-    save_config_handler, serve_rules_js_handler, service_health_handler, set_token_expiry_handler,
-    share_qr_handler, ssl_provision_handler, subscription_refresh_status_handler,
-    system_update_handler, test_alert_webhook_handler, test_subscription_handler,
-    universal_convert_handler, universal_convert_preview_handler, validate_config_handler,
+    regenerate_token_handler, restore_config_history_handler, rules_assistant_analyze_handler,
+    rules_assistant_apply_handler, rules_builtin_handler, rules_geosite_refresh_handler,
+    rules_preview_handler, run_subscription_auto_refresh_scheduler, save_config_handler,
+    serve_rules_js_handler, service_health_handler, set_token_expiry_handler, share_qr_handler,
+    ssl_provision_handler, subscription_refresh_status_handler, system_update_handler,
+    test_alert_webhook_handler, test_subscription_handler, universal_convert_handler,
+    universal_convert_preview_handler, validate_config_handler,
 };
 use audit::{export_audit_log_handler, get_alias_usage_handler, get_audit_log_handler};
 use axum::{
@@ -279,6 +280,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/nodes/health", post(nodes_health_handler))
         // Rule hit sandbox + custom vs GEOSITE conflict hints
         .route("/api/rules/preview", post(rules_preview_handler))
+        .route(
+            "/api/rules/assistant/analyze",
+            post(rules_assistant_analyze_handler),
+        )
+        .route(
+            "/api/rules/assistant/apply",
+            post(rules_assistant_apply_handler),
+        )
         .route("/api/rules/builtin", post(rules_builtin_handler))
         .route(
             "/api/rules/geosite/refresh",

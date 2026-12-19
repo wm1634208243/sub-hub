@@ -26,7 +26,7 @@ pub use crate::api::config_validation::{summarize_proxy_groups, validate_generat
 
 use crate::api::record_access_log;
 
-fn parse_optional_config_revision(headers: &HeaderMap) -> Option<u64> {
+pub(crate) fn parse_optional_config_revision(headers: &HeaderMap) -> Option<u64> {
     headers
         .get("x-config-revision")
         .and_then(|value| value.to_str().ok())
@@ -50,7 +50,9 @@ fn ensure_config_revision_match(
     }
 }
 
-fn next_config_revision(current: u64) -> Result<u64, (StatusCode, Json<serde_json::Value>)> {
+pub(crate) fn next_config_revision(
+    current: u64,
+) -> Result<u64, (StatusCode, Json<serde_json::Value>)> {
     current.checked_add(1).ok_or_else(|| {
         (
             StatusCode::CONFLICT,
@@ -84,7 +86,7 @@ pub(crate) fn enforce_config_revision_on_save(
 
 // ── Config Handlers ──────────────────────────────────────────────────────────
 // 配置历史仅保存加密快照，并限制为最近 10 个版本。
-async fn save_config_history_snapshot(
+pub(crate) async fn save_config_history_snapshot(
     config_dir: &str,
     username: &str,
     secret: &str,
@@ -123,7 +125,10 @@ async fn save_config_history_snapshot(
         .map_err(|e| format!("保存配置历史失败: {e}"))
 }
 
-async fn config_history_lock(config_dir: &str, username: &str) -> tokio::sync::OwnedMutexGuard<()> {
+pub(crate) async fn config_history_lock(
+    config_dir: &str,
+    username: &str,
+) -> tokio::sync::OwnedMutexGuard<()> {
     let key = format!("{}:{}", config_dir, username.to_lowercase());
     let mut locks = CONFIG_HISTORY_LOCKS.lock().await;
     let lock = locks
