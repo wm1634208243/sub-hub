@@ -510,8 +510,7 @@
           { id: 'basics', label: '基础策略', adminOnly: false },
           { id: 'scenes', label: '场景策略组', adminOnly: false },
           { id: 'advanced', label: '内核与 DNS', adminOnly: false },
-          { id: 'proxy', label: '强制代理', adminOnly: false },
-          { id: 'direct', label: '强制直连', adminOnly: false },
+          { id: 'custom', label: '自定义规则', adminOnly: false },
           { id: 'misc', label: 'Fake-IP 排除名单', adminOnly: false },
         ];
         const guiMenuItems = computed(() => {
@@ -521,6 +520,9 @@
         const visibleGuiSection = computed(() => guiSection.value);
         const ensureValidGuiSection = () => {
           const allowed = guiMenuItems.value.map((item) => item.id);
+          if (guiSection.value === 'proxy' || guiSection.value === 'direct') {
+            guiSection.value = 'custom';
+          }
           if (!allowed.includes(guiSection.value)) {
             guiSection.value = allowed[0] || 'basics';
           }

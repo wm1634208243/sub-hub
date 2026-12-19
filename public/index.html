@@ -2361,7 +2361,7 @@
 
           </div>
 
-          <div v-show="visibleGuiSection === 'proxy'" class="space-y-5">
+          <div v-show="visibleGuiSection === 'custom'" class="space-y-5">
 
           <!-- 规则优先级可视化 -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
@@ -2486,6 +2486,8 @@
             <p v-else class="text-[11px] text-slate-500">当前未发现可清理的冗余或冲突项。</p>
           </div>
 
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
             <!-- 强制代理 (Force Proxy) -->
             <div class="bg-slate-900 border border-rose-500/25 rounded-2xl p-5 shadow-xl flex flex-col">
               <div class="flex items-center justify-between mb-3.5 pb-3 border-b border-slate-800">
@@ -2583,10 +2585,6 @@
               </div>
             </div>
 
-          </div>
-
-          <div v-show="visibleGuiSection === 'direct'" class="space-y-5">
-
             <!-- 强制直连 (Force Direct) -->
             <div class="bg-slate-900 border border-emerald-500/25 rounded-2xl p-5 shadow-xl flex flex-col">
               <div class="flex items-center justify-between mb-3.5 pb-3 border-b border-slate-800">
@@ -2683,6 +2681,8 @@
                 />
               </div>
             </div>
+
+          </div>
 
           </div>
 
