@@ -6,6 +6,7 @@ pub mod duplicate_audit;
 pub mod fetcher;
 pub mod format_converter;
 pub mod geoip;
+pub mod geosite;
 pub mod protocol_parser;
 pub mod renamer;
 pub mod ruleset;

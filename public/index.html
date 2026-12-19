@@ -2316,15 +2316,63 @@
             </div>
           </div>
 
-          <!-- 规则命中预览 + 自定义 vs GEOSITE 冲突提示 -->
+          <!-- 规则优先级可视化 -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-sm font-bold text-white">规则匹配优先级（自上而下）</span>
+              <button type="button" @click="toggleBuiltinRulesPanel" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-xl border border-slate-700 cursor-pointer">
+                {{ showBuiltinRulesPanel ? '收起内置规则' : '查看内置规则' }}
+              </button>
+            </div>
+            <div v-if="builtinRulesView && builtinRulesView.prioritySteps" class="flex flex-wrap gap-1.5 items-center text-[10px]">
+              <template v-for="(step, idx) in builtinRulesView.prioritySteps" :key="'prio-' + step.order">
+                <span
+                  class="px-2 py-1 rounded-lg border font-medium"
+                  :class="step.enabled ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-200' : 'border-slate-700 bg-slate-950/50 text-slate-500 line-through'"
+                  :title="step.detail || ''">{{ step.order }}. {{ step.label }}</span>
+                <span v-if="idx < builtinRulesView.prioritySteps.length - 1" class="text-slate-600">→</span>
+              </template>
+            </div>
+            <p v-else class="text-[11px] text-slate-500">展开「查看内置规则」可加载与后端同步的优先级条与只读内置列表。</p>
+
+            <div v-show="showBuiltinRulesPanel" class="border-t border-slate-800 pt-3 space-y-3 text-[11px]">
+              <div class="flex flex-wrap gap-2 items-center">
+                <span class="text-slate-400">{{ builtinRulesLoading ? '加载中…' : '内置规则（只读）' }}</span>
+                <button type="button" @click="refreshBuiltinRules" class="text-cyan-400 hover:text-cyan-300 cursor-pointer">刷新</button>
+                <button type="button" @click="refreshGeositeCache" class="text-amber-300/90 hover:text-amber-200 cursor-pointer" title="下载完整 geosite.dat 供命中预览">更新 geosite.dat 缓存</button>
+              </div>
+              <div v-if="builtinRulesView" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="bg-slate-950/60 rounded-xl p-3 border border-slate-800">
+                  <div class="text-slate-300 font-semibold mb-1">国内进程 DIRECT</div>
+                  <div class="font-mono text-slate-400 break-all">{{ (builtinRulesView.domesticProcesses || []).join(' · ') }}</div>
+                </div>
+                <div class="bg-slate-950/60 rounded-xl p-3 border border-slate-800">
+                  <div class="text-slate-300 font-semibold mb-1">内置直连 / Steam CDN</div>
+                  <div class="font-mono text-slate-400 break-all">{{ [...(builtinRulesView.builtinDirectDomains || []), ...(builtinRulesView.steamDirectSuffixes || [])].join(' · ') }}</div>
+                </div>
+                <div class="bg-slate-950/60 rounded-xl p-3 border border-slate-800">
+                  <div class="text-slate-300 font-semibold mb-1">内置代理 DOMAIN-SUFFIX</div>
+                  <div class="font-mono text-slate-400 break-all">{{ (builtinRulesView.builtinProxyDomains || []).join(' · ') }}</div>
+                </div>
+                <div class="bg-slate-950/60 rounded-xl p-3 border border-slate-800">
+                  <div class="text-slate-300 font-semibold mb-1">场景 GEOSITE 组</div>
+                  <div class="space-y-0.5 max-h-28 overflow-y-auto custom-scrollbar">
+                    <div v-for="g in (builtinRulesView.sceneGroups || [])" :key="g.geosite" class="font-mono text-slate-400">GEOSITE,{{ g.geosite }} → {{ g.policy }}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 规则命中预览 + 规则体检 / 冲突提示 -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
             <div class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-800">
               <div>
-                <h3 class="text-sm font-bold text-white">规则命中预览 / 冲突提示</h3>
-                <p class="text-xs text-slate-400 mt-0.5">输入域名、进程名或 IP，查看将命中的规则与策略组；自定义代理规则与场景 GEOSITE 冲突时给出提示</p>
+                <h3 class="text-sm font-bold text-white">规则命中预览 / 规则体检</h3>
+                <p class="text-xs text-slate-400 mt-0.5">支持完整 geosite.dat 命中预览；冗余、被内置规则遮挡、同列表重叠等会标出并可一键清理</p>
               </div>
               <button type="button" @click="refreshRulePreview" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-xl border border-slate-700 cursor-pointer">
-                {{ rulePreviewLoading ? '分析中…' : '重新分析' }}
+                {{ rulePreviewLoading ? '分析中…' : '重新体检' }}
               </button>
             </div>
 
@@ -2345,7 +2393,12 @@
               <div class="flex flex-wrap items-center gap-2 text-xs">
                 <span class="text-slate-400">输入类型</span>
                 <span class="font-mono text-slate-200">{{ rulePreviewHit.inputKind }}</span>
-                <span v-if="rulePreviewHit.approximate" class="text-[10px] bg-amber-500/10 text-amber-300 border border-amber-500/20 px-1.5 py-0.5 rounded">近似 GEOSITE</span>
+                <span v-if="rulePreviewHit.geositeSource && rulePreviewHit.geositeSource !== 'none'" class="text-[10px] border px-1.5 py-0.5 rounded"
+                  :class="rulePreviewHit.geositeSource === 'full' ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25' : 'bg-amber-500/10 text-amber-300 border-amber-500/20'">
+                  {{ ruleGeositeSourceLabel(rulePreviewHit.geositeSource) }}
+                </span>
+                <span v-else-if="ruleGeositeLoaded" class="text-[10px] text-slate-500">geosite.dat 已缓存</span>
+                <span v-if="rulePreviewHit.approximate" class="text-[10px] bg-amber-500/10 text-amber-300 border border-amber-500/20 px-1.5 py-0.5 rounded">近似匹配</span>
               </div>
               <div class="text-xs">
                 <span class="text-slate-400">命中规则</span>
@@ -2355,11 +2408,18 @@
                 <div><span class="text-slate-400">策略</span> <span class="text-white font-medium">{{ rulePreviewHit.policy || '-' }}</span></div>
                 <div v-if="rulePreviewHit.ruleIndex != null"><span class="text-slate-400">序号</span> <span class="text-slate-200 font-mono">#{{ rulePreviewHit.ruleIndex }}</span></div>
               </div>
+              <p v-if="rulePreviewHit.shadowedCustomRule" class="text-[11px] text-rose-300/90">⚠ 其后自定义规则将被遮挡：{{ rulePreviewHit.shadowedCustomRule }}</p>
               <p v-if="rulePreviewHit.note" class="text-[11px] text-slate-500">{{ rulePreviewHit.note }}</p>
             </div>
 
             <div v-if="ruleConflictHints.length" class="space-y-2">
-              <div class="text-xs font-semibold text-white">自定义规则 vs GEOSITE / 场景组</div>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-white">规则体检结果</span>
+                <button v-if="removableConflictHints.length" type="button" @click="cleanupAllRemovableConflicts"
+                  class="text-[10px] bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/30 px-2.5 py-1 rounded-lg cursor-pointer">
+                  一键清理全部冗余 ({{ removableConflictHints.length }})
+                </button>
+              </div>
               <div v-for="(hint, idx) in ruleConflictHints" :key="'conflict-' + idx"
                 class="rounded-xl border px-3 py-2.5 text-[11px] leading-relaxed"
                 :class="{
@@ -2367,11 +2427,16 @@
                   'border-amber-500/30 bg-amber-500/5 text-amber-100': hint.severity === 'warn',
                   'border-slate-700 bg-slate-950/60 text-slate-300': hint.severity === 'info'
                 }">
-                <div class="font-medium">{{ hint.message }}</div>
-                <div class="mt-1 font-mono text-[10px] opacity-80 break-all">被抢先：{{ hint.shadowedBy }}</div>
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div class="font-medium flex-1 min-w-0">{{ hint.message }}</div>
+                  <button v-if="hint.removable" type="button" @click="removeConflictHintEntry(hint)"
+                    class="shrink-0 text-[10px] px-2 py-0.5 rounded-md border border-current/30 hover:bg-white/5 cursor-pointer">一键移除</button>
+                </div>
+                <div class="mt-1 font-mono text-[10px] opacity-80 break-all">被抢先 / 冗余来源：{{ hint.shadowedBy }}</div>
+                <div v-if="!hint.removable" class="mt-1 text-[10px] opacity-70">提示性建议，不包含在一键清理中</div>
               </div>
             </div>
-            <p v-else class="text-[11px] text-slate-500">当前未发现自定义规则与内置 GEOSITE 样例的明显冲突。</p>
+            <p v-else class="text-[11px] text-slate-500">当前未发现可清理的冗余或冲突项。</p>
           </div>
 
           <!-- ==================================================== -->

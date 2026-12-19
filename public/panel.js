@@ -214,54 +214,66 @@
       emits: ['change'],
       template: `
         <div class="mb-3 last:mb-0">
-          <div v-if="title" class="text-xs font-semibold text-slate-300 mb-1.5 flex items-center justify-between">
+          <div v-if="title" class="text-xs font-semibold text-slate-300 mb-1.5 flex items-center justify-between gap-2">
             <span>{{ title }}</span>
-            <span class="text-[11px] font-mono text-slate-500">{{ items ? items.length : 0 }} 个已添加</span>
+            <span class="flex items-center gap-2 shrink-0">
+              <span class="text-[11px] font-mono text-slate-500">{{ items ? items.length : 0 }} 个已添加</span>
+              <button type="button" @click="batchEdit = !batchEdit"
+                class="text-[10px] px-2 py-0.5 rounded-lg border cursor-pointer transition-colors"
+                :class="batchEdit ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300' : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'">
+                {{ batchEdit ? '返回标签视图' : '批量文本编辑' }}
+              </button>
+            </span>
           </div>
 
-          <!-- 输入框 + 搜索框 -->
           <div class="space-y-1.5 mb-2.5">
-            <div class="flex gap-2">
-              <input 
-                v-model="inputVal" 
-                @keydown.enter.prevent="addItems" 
+            <div v-if="!batchEdit" class="flex gap-2">
+              <input
+                v-model="inputVal"
+                @keydown.enter.prevent="addItems"
                 :placeholder="placeholder"
                 class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-colors font-mono"
               />
-              <button 
-                @click="addItems" 
-                class="bg-slate-800 hover:bg-slate-700 text-white text-xs px-4 py-2 rounded-xl border border-slate-700 transition-all cursor-pointer font-semibold shrink-0"
-              >
+              <button type="button" @click="addItems"
+                class="bg-slate-800 hover:bg-slate-700 text-white text-xs px-4 py-2 rounded-xl border border-slate-700 transition-all cursor-pointer font-semibold shrink-0">
                 添加
               </button>
             </div>
 
-            <!-- 规则超过5条时提供过滤搜索 -->
-            <div v-if="items && items.length >= 5" class="relative">
-              <input 
-                v-model="searchQuery" 
-                placeholder="🔍 搜索过滤已添加的项目..." 
+            <div v-if="items && items.length" class="relative">
+              <input
+                v-model="searchQuery"
+                placeholder="🔍 搜索过滤已添加的项目..."
                 class="w-full bg-slate-950/80 border border-slate-800/80 rounded-lg px-2.5 py-1 text-[11px] text-slate-300 placeholder-slate-600 focus:outline-none focus:border-cyan-500"
               />
             </div>
           </div>
 
-          <!-- 标签网格 (滚动高度合理，不会挤压页面) -->
-          <div class="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto custom-scrollbar p-1.5 bg-slate-950/40 rounded-xl border border-slate-850">
-            <span 
-              v-for="item in filteredItems" 
+          <div v-if="batchEdit" class="space-y-2">
+            <textarea
+              v-model="batchText"
+              @blur="applyBatchText"
+              rows="8"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-500 custom-scrollbar"
+              placeholder="每行一条；自动去重、去空行；支持整块粘贴"
+            ></textarea>
+            <div class="flex flex-wrap gap-2 text-[11px]">
+              <button type="button" @click="applyBatchText" class="bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 px-3 py-1.5 rounded-lg cursor-pointer">应用文本</button>
+              <button type="button" @click="syncBatchFromItems" class="bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 px-3 py-1.5 rounded-lg cursor-pointer">从列表刷新</button>
+            </div>
+          </div>
+
+          <div v-else class="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto custom-scrollbar p-1.5 bg-slate-950/40 rounded-xl border border-slate-850">
+            <span
+              v-for="item in filteredItems"
               :key="item"
               :class="badgeColor"
               class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border font-mono transition-all group"
             >
               <span>{{ item }}</span>
-              <button 
-                @click="removeItem(item)" 
+              <button type="button" @click="removeItem(item)"
                 class="text-slate-400 hover:text-rose-400 transition-colors cursor-pointer text-sm leading-none pl-0.5"
-                title="删除"
-              >
-                &times;
-              </button>
+                title="删除">&times;</button>
             </span>
             <span v-if="!items || items.length === 0" class="text-xs text-slate-500 italic py-1 px-1">暂无项目，可在上方输入框添加</span>
             <span v-else-if="filteredItems.length === 0" class="text-xs text-slate-500 italic py-1 px-1">无匹配搜索项</span>
@@ -271,6 +283,8 @@
       setup(props, { emit }) {
         const inputVal = ref('');
         const searchQuery = ref('');
+        const batchEdit = ref(false);
+        const batchText = ref('');
 
         const filteredItems = computed(() => {
           if (!props.items) return [];
@@ -282,7 +296,7 @@
         const validateItem = (val) => {
           if (!val) return false;
           if (props.ruleType === 'domain') {
-            return /^[a-zA-Z0-9_\u4e00-\u9fa5\.\-]+$/.test(val);
+            return /^[a-zA-Z0-9_\u4e00-\u9fa5\.\-\+]+$/.test(val);
           }
           if (props.ruleType === 'ip') {
             return /^[0-9\.\:\/]+$/.test(val);
@@ -290,20 +304,46 @@
           return true;
         };
 
+        const dedupeLines = (lines) => {
+          const seen = new Set();
+          const out = [];
+          for (const line of lines) {
+            const t = line.trim();
+            if (!t || seen.has(t)) continue;
+            if (!validateItem(t)) continue;
+            seen.add(t);
+            out.push(t);
+          }
+          return out;
+        };
+
+        const syncBatchFromItems = () => {
+          batchText.value = (props.items || []).join('\n');
+        };
+
+        const applyBatchText = () => {
+          if (!props.items) return;
+          const next = dedupeLines(batchText.value.split(/\r?\n/));
+          props.items.splice(0, props.items.length, ...next);
+          batchText.value = next.join('\n');
+          emit('change');
+        };
+
+        watch(batchEdit, (on) => {
+          if (on) syncBatchFromItems();
+        });
+
         const addItems = () => {
           const raw = inputVal.value;
           if (!raw || !props.items) return;
-          
-          const tokens = raw.split(/[\r\n, ]+/).map(s => s.trim()).filter(Boolean);
+          const tokens = dedupeLines(raw.split(/[\r\n, ]+/));
           let addedCount = 0;
-
           tokens.forEach(tok => {
-            if (validateItem(tok) && !props.items.includes(tok)) {
+            if (!props.items.includes(tok)) {
               props.items.unshift(tok);
               addedCount++;
             }
           });
-
           if (addedCount > 0) {
             inputVal.value = '';
             emit('change');
@@ -318,7 +358,10 @@
           }
         };
 
-        return { inputVal, searchQuery, filteredItems, addItems, removeItem };
+        return {
+          inputVal, searchQuery, filteredItems, addItems, removeItem,
+          batchEdit, batchText, applyBatchText, syncBatchFromItems
+        };
       }
     };
 
@@ -539,7 +582,29 @@
         const rulePreviewHit = ref(null);
         const ruleConflictHints = ref([]);
         const rulePreviewLoading = ref(false);
+        const ruleGeositeLoaded = ref(false);
+        const builtinRulesView = ref(null);
+        const showBuiltinRulesPanel = ref(false);
+        const builtinRulesLoading = ref(false);
         let rulePreviewTimer = null;
+
+        const CONFLICT_LIST_MAP = {
+          proxy_domain: 'proxyDomains',
+          proxy_keyword: 'proxyKeywords',
+          proxy_ip: 'proxyIps',
+          proxy_process: 'proxyProcesses',
+          direct_domain: 'directDomains',
+          direct_keyword: 'directKeywords',
+          direct_ip: 'directIps',
+          direct_process: 'directProcesses',
+          fake_ip_filter: 'fakeIpFilter',
+        };
+
+        const ruleGeositeSourceLabel = (src) => {
+          if (src === 'full') return '完整 geosite.dat';
+          if (src === 'sample') return '内置样例库（离线/降级）';
+          return '非 GEOSITE 规则';
+        };
 
         const scheduleRulePreviewRefresh = () => {
           if (rulePreviewTimer) clearTimeout(rulePreviewTimer);
@@ -561,6 +626,10 @@
             const data = await res.json();
             rulePreviewHit.value = data.hit || null;
             ruleConflictHints.value = data.conflicts || [];
+            ruleGeositeLoaded.value = !!data.geositeLoaded;
+            if (!builtinRulesView.value) {
+              refreshBuiltinRules();
+            }
           } catch (e) {
             rulePreviewHit.value = {
               inputKind: 'domain',
@@ -570,6 +639,85 @@
             };
           } finally {
             rulePreviewLoading.value = false;
+          }
+        };
+
+        const refreshBuiltinRules = async () => {
+          builtinRulesLoading.value = true;
+          try {
+            const res = await fetch('/api/rules/builtin', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ config: config.value })
+            });
+            if (!res.ok) throw new Error('builtin failed');
+            const data = await res.json();
+            builtinRulesView.value = data.builtin || null;
+          } catch (e) {
+            builtinRulesView.value = null;
+          } finally {
+            builtinRulesLoading.value = false;
+          }
+        };
+
+        const toggleBuiltinRulesPanel = async () => {
+          showBuiltinRulesPanel.value = !showBuiltinRulesPanel.value;
+          if (showBuiltinRulesPanel.value) {
+            await refreshBuiltinRules();
+          }
+        };
+
+        const refreshGeositeCache = async () => {
+          try {
+            const res = await fetch('/api/rules/geosite/refresh', { method: 'POST' });
+            const data = await res.json();
+            if (data.success) {
+              showToast(`geosite.dat 已更新（${data.categories} 个分类）`);
+              refreshRulePreview();
+            } else {
+              showToast(data.error || 'geosite 更新失败', 'error');
+            }
+          } catch (e) {
+            showToast('geosite 更新失败', 'error');
+          }
+        };
+
+        const removeConflictHintEntry = (hint) => {
+          if (!hint || !hint.removable) return;
+          const listKey = CONFLICT_LIST_MAP[hint.customKind];
+          if (!listKey || !config.value[listKey]) return;
+          const arr = config.value[listKey];
+          const idx = arr.indexOf(hint.customValue);
+          if (idx !== -1) {
+            arr.splice(idx, 1);
+            markDirty();
+            refreshRulePreview();
+            showToast(`已移除：${hint.customValue}`);
+          }
+        };
+
+        const removableConflictHints = computed(() =>
+          (ruleConflictHints.value || []).filter(h => h.removable)
+        );
+
+        const cleanupAllRemovableConflicts = () => {
+          const hints = removableConflictHints.value.slice();
+          if (!hints.length) return;
+          let removed = 0;
+          for (const hint of hints) {
+            const listKey = CONFLICT_LIST_MAP[hint.customKind];
+            if (!listKey || !config.value[listKey]) continue;
+            const arr = config.value[listKey];
+            const idx = arr.indexOf(hint.customValue);
+            if (idx !== -1) {
+              arr.splice(idx, 1);
+              removed++;
+            }
+          }
+          if (removed > 0) {
+            markDirty();
+            refreshRulePreview();
+            showToast(`已一键清理 ${removed} 条冗余规则`);
           }
         };
 
@@ -4727,7 +4875,18 @@
           rulePreviewHit,
           ruleConflictHints,
           rulePreviewLoading,
+          ruleGeositeLoaded,
+          ruleGeositeSourceLabel,
           refreshRulePreview,
+          refreshBuiltinRules,
+          toggleBuiltinRulesPanel,
+          showBuiltinRulesPanel,
+          builtinRulesView,
+          builtinRulesLoading,
+          refreshGeositeCache,
+          removeConflictHintEntry,
+          cleanupAllRemovableConflicts,
+          removableConflictHints,
           isRegionSelectedForAutoTest,
           toggleRegionInAutoTest,
           selectCommonRegions,

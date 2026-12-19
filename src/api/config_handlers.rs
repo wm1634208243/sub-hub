@@ -1,6 +1,9 @@
 use crate::api::auth_handlers::{save_user_config_to_disk, AppState};
 use crate::engine::renamer::format_node_name;
-use crate::engine::ruleset::{detect_custom_rule_conflicts, preview_rule_hit};
+use crate::engine::geosite::{self, ensure_geosite_db};
+use crate::engine::ruleset::{
+    builtin_rules_view, detect_custom_rule_conflicts, preview_rule_hit_with_geosite,
+};
 use crate::models::UserConfig;
 use axum::extract::ConnectInfo;
 use axum::{
@@ -512,18 +515,63 @@ pub struct RulesPreviewPayload {
     pub config: Option<UserConfig>,
 }
 
+fn rules_cache_dir(config_dir: &str) -> std::path::PathBuf {
+    FilePath::new(config_dir).join("cache")
+}
+
 /// POST /api/rules/preview — rule-hit sandbox + custom vs GEOSITE conflict hints.
 pub async fn rules_preview_handler(
+    State(state): State<AppState>,
     Json(payload): Json<RulesPreviewPayload>,
 ) -> Json<serde_json::Value> {
     let config = payload.config.unwrap_or_default();
-    let hit = preview_rule_hit(&config, &payload.query);
+    let cache_dir = rules_cache_dir(&state.config_dir);
+    let geosite_db = ensure_geosite_db(&cache_dir, true).await;
+    let geosite_loaded = geosite_db.is_some();
+    let geosite_path = geosite::geosite_path(&cache_dir);
+    let hit = preview_rule_hit_with_geosite(
+        &config,
+        &payload.query,
+        geosite_db.as_deref(),
+    );
     let conflicts = detect_custom_rule_conflicts(&config);
     Json(serde_json::json!({
         "success": true,
         "hit": hit,
-        "conflicts": conflicts
+        "conflicts": conflicts,
+        "geositeLoaded": geosite_loaded,
+        "geositeCachePath": geosite_path.to_string_lossy(),
     }))
+}
+
+/// POST /api/rules/builtin — read-only built-in rule metadata for the panel.
+pub async fn rules_builtin_handler(
+    Json(payload): Json<RulesPreviewPayload>,
+) -> Json<serde_json::Value> {
+    let config = payload.config.unwrap_or_default();
+    let view = builtin_rules_view(&config);
+    Json(serde_json::json!({
+        "success": true,
+        "builtin": view,
+    }))
+}
+
+/// POST /api/rules/geosite/refresh — re-download geosite.dat into cache.
+pub async fn rules_geosite_refresh_handler(
+    State(state): State<AppState>,
+) -> Json<serde_json::Value> {
+    let cache_dir = rules_cache_dir(&state.config_dir);
+    match geosite::refresh_geosite_db(&cache_dir).await {
+        Ok(db) => Json(serde_json::json!({
+            "success": true,
+            "categories": db.categories.len(),
+            "path": geosite::geosite_path(&cache_dir).to_string_lossy(),
+        })),
+        Err(err) => Json(serde_json::json!({
+            "success": false,
+            "error": err,
+        })),
+    }
 }
 
 pub async fn purge_config_handler(

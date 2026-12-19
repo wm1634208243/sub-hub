@@ -1,3 +1,4 @@
+use crate::engine::geosite::{self, GeoSiteDb};
 use crate::models::UserConfig;
 use std::collections::HashSet;
 
@@ -27,6 +28,11 @@ const TELEGRAM_CIDRS: &[&str] = &[
     "149.154.160.0/20",
     "185.76.151.0/24",
 ];
+
+pub const BUILTIN_DIRECT_WMXHUB_SUFFIX: &str = "wmxhub.com";
+
+const BUILTIN_PROXY_DOMAIN_SUFFIXES: &[&str] =
+    &["nodeseek.com", "linux.do", "v2ex.com", "hostloc.com"];
 
 const DOMESTIC_PROCESSES: &[&str] = &[
     "Douyin",
@@ -143,7 +149,9 @@ pub fn build_rules(config: &UserConfig, options: &RuleBuildOptions) -> CompiledR
     for keyword in non_empty(&config.direct_keywords) {
         head.push(format!("DOMAIN-KEYWORD,{keyword},DIRECT"));
     }
-    head.push("DOMAIN-SUFFIX,wmxhub.com,DIRECT".into());
+    head.push(format!(
+        "DOMAIN-SUFFIX,{BUILTIN_DIRECT_WMXHUB_SUFFIX},DIRECT"
+    ));
     for domain in non_empty(&config.direct_domains) {
         head.push(format!("DOMAIN-SUFFIX,{domain},DIRECT"));
     }
@@ -421,7 +429,11 @@ pub struct RuleHitPreview {
     pub policy: Option<String>,
     pub rule_index: Option<usize>,
     pub approximate: bool,
+    /// `full` = Loyalsoldier geosite.dat, `sample` = PREVIEW_GEOSITE_SAMPLES, `none` = no GEOSITE match
+    pub geosite_source: String,
     pub note: Option<String>,
+    /// When a later custom proxy/direct entry would never win over the matched rule.
+    pub shadowed_custom_rule: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
@@ -432,9 +444,60 @@ pub struct RuleConflictHint {
     pub custom_value: String,
     pub shadowed_by: String,
     pub message: String,
+    /// UI may offer one-click removal for redundant entries (not pure advisory hints).
+    pub removable: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RulePriorityStep {
+    pub order: u32,
+    pub label: String,
+    pub detail: Option<String>,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltinSceneGroup {
+    pub geosite: String,
+    pub policy: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltinRulesView {
+    pub domestic_processes: Vec<String>,
+    pub builtin_direct_domains: Vec<String>,
+    pub steam_direct_suffixes: Vec<String>,
+    pub builtin_proxy_domains: Vec<String>,
+    pub builtin_proxy_geosite: Vec<String>,
+    pub scene_groups: Vec<BuiltinSceneGroup>,
+    pub priority_steps: Vec<RulePriorityStep>,
+}
+
+pub fn domestic_processes_list() -> &'static [&'static str] {
+    DOMESTIC_PROCESSES
+}
+
+pub fn steam_direct_suffixes_list() -> &'static [&'static str] {
+    STEAM_DIRECT_SUFFIXES
+}
+
+pub fn builtin_proxy_domains_list() -> &'static [&'static str] {
+    BUILTIN_PROXY_DOMAIN_SUFFIXES
 }
 
 pub fn preview_rule_hit(config: &UserConfig, query: &str) -> RuleHitPreview {
+    preview_rule_hit_with_geosite(config, query, None)
+}
+
+pub fn preview_rule_hit_with_geosite(
+    config: &UserConfig,
+    query: &str,
+    geosite_db: Option<&GeoSiteDb>,
+) -> RuleHitPreview {
     let trimmed = query.trim();
     let input_kind = classify_preview_input(trimmed);
     if trimmed.is_empty() {
@@ -445,7 +508,9 @@ pub fn preview_rule_hit(config: &UserConfig, query: &str) -> RuleHitPreview {
             policy: None,
             rule_index: None,
             approximate: false,
+            geosite_source: "none".into(),
             note: Some("请输入域名、进程名或 IP".into()),
+            shadowed_custom_rule: None,
         };
     }
 
@@ -466,10 +531,11 @@ pub fn preview_rule_hit(config: &UserConfig, query: &str) -> RuleHitPreview {
     let host = normalize_host(trimmed);
 
     for (index, rule) in rules.iter().enumerate() {
-        if let Some((matched, policy, approx, note)) =
-            match_preview_rule(rule, &input_kind, trimmed, &host)
+        if let Some((matched, policy, approx, geosite_src, note)) =
+            match_preview_rule(rule, &input_kind, trimmed, &host, geosite_db)
         {
             if matched {
+                let shadowed = shadowed_custom_rule_for_hit(&rules, index, &input_kind, &host);
                 return RuleHitPreview {
                     query: trimmed.to_string(),
                     input_kind,
@@ -477,7 +543,9 @@ pub fn preview_rule_hit(config: &UserConfig, query: &str) -> RuleHitPreview {
                     policy: Some(policy),
                     rule_index: Some(index),
                     approximate: approx,
+                    geosite_source: geosite_src,
                     note,
+                    shadowed_custom_rule: shadowed,
                 };
             }
         }
@@ -490,7 +558,227 @@ pub fn preview_rule_hit(config: &UserConfig, query: &str) -> RuleHitPreview {
         policy: None,
         rule_index: None,
         approximate: false,
+        geosite_source: "none".into(),
         note: Some("未匹配到已编译规则（可能落在上游订阅规则或完整 GEOSITE 库）".into()),
+        shadowed_custom_rule: None,
+    }
+}
+
+fn shadowed_custom_rule_for_hit(
+    rules: &[String],
+    hit_index: usize,
+    input_kind: &str,
+    host: &str,
+) -> Option<String> {
+    if input_kind != "domain" {
+        return None;
+    }
+    for rule in rules.iter().skip(hit_index + 1) {
+        if let Some(rest) = rule.strip_prefix("DOMAIN-SUFFIX,") {
+            let mut parts = rest.splitn(3, ',');
+            let suffix = parts.next()?.trim();
+            let policy = parts.next()?.trim();
+            if domain_matches_suffix(host, suffix)
+                && (policy.contains("代理")
+                    || policy.contains("节点选择")
+                    || policy == "DIRECT"
+                    || !policy.is_empty())
+            {
+                return Some(rule.clone());
+            }
+        }
+        if let Some(rest) = rule.strip_prefix("DOMAIN-KEYWORD,") {
+            let mut parts = rest.splitn(3, ',');
+            let keyword = parts.next()?.trim().to_ascii_lowercase();
+            if host.contains(&keyword) {
+                return Some(rule.clone());
+            }
+        }
+    }
+    None
+}
+
+pub fn rule_priority_outline(config: &UserConfig) -> Vec<RulePriorityStep> {
+    let allow_process = allow_process_rules_for_platforms(&config.target_platforms);
+    let mut order = 1u32;
+    let mut steps = Vec::new();
+    steps.push(step(
+        order,
+        "强制直连（自定义 IP/进程/关键词/域名）",
+        None,
+        true,
+    ));
+    order += 1;
+    if allow_process {
+        steps.push(step(
+            order,
+            "内置国内常用进程直连",
+            Some("微信 / 企业微信 / 钉钉 / 飞书 / bilibili 等"),
+            true,
+        ));
+        order += 1;
+    }
+    steps.push(step(
+        order,
+        format!("内置域名 {BUILTIN_DIRECT_WMXHUB_SUFFIX} 直连"),
+        None,
+        true,
+    ));
+    order += 1;
+    if allow_process && config.enable_loyalsoldier {
+        steps.push(step(order, "RULE-SET applications → 直连", None, true));
+        order += 1;
+    }
+    steps.push(step(
+        order,
+        "局域网 GEOSITE,private / GEOIP,LAN",
+        None,
+        true,
+    ));
+    order += 1;
+    steps.push(step(
+        order,
+        "广告拦截 GEOSITE,category-ads-all",
+        None,
+        config.enable_ad_block,
+    ));
+    order += 1;
+    if config.enable_ai_group {
+        steps.push(step(order, "🤖 AI 专线场景组", None, true));
+        order += 1;
+    }
+    if config.enable_media_group {
+        steps.push(step(order, "🎬 国际流媒体场景组", None, true));
+        order += 1;
+    }
+    if config.enable_telegram_group {
+        steps.push(step(order, "📲 Telegram 场景组 + CIDR", None, true));
+        order += 1;
+    }
+    if config.enable_game_group {
+        steps.push(step(
+            order,
+            "🎮 游戏平台（Steam CDN 直连优先）",
+            None,
+            true,
+        ));
+        order += 1;
+    }
+    steps.push(step(
+        order,
+        "GitHub / GitLab GEOSITE + 内置社区域名代理",
+        Some("nodeseek / linux.do / v2ex / hostloc"),
+        true,
+    ));
+    order += 1;
+    if config.enable_apple_group {
+        steps.push(step(order, "🍎 Apple / 微软场景组", None, true));
+        order += 1;
+    }
+    steps.push(step(order, "强制代理（自定义规则）", None, true));
+    order += 1;
+    steps.push(step(
+        order,
+        "GEOSITE,cn → 直连",
+        None,
+        config.enable_geo_site_cn,
+    ));
+    order += 1;
+    if config.enable_loyalsoldier && fallback_is_direct(config) {
+        steps.push(step(
+            order,
+            "GEOSITE,geolocation-!cn / tld-!cn",
+            None,
+            true,
+        ));
+        order += 1;
+    }
+    steps.push(step(
+        order,
+        "GEOIP,CN → 直连",
+        None,
+        config.enable_geo_ip_cn,
+    ));
+    order += 1;
+    steps.push(step(
+        order,
+        format!("MATCH 兜底 ({})", final_policy(config, "🚀 节点选择")),
+        None,
+        true,
+    ));
+    steps
+}
+
+fn step(order: u32, label: impl Into<String>, detail: Option<&str>, enabled: bool) -> RulePriorityStep {
+    RulePriorityStep {
+        order,
+        label: label.into(),
+        detail: detail.map(str::to_string),
+        enabled,
+    }
+}
+
+pub fn builtin_rules_view(config: &UserConfig) -> BuiltinRulesView {
+    let mut scene_groups = Vec::new();
+    if config.enable_ai_group {
+        scene_groups.push(BuiltinSceneGroup {
+            geosite: "category-ai-!cn".into(),
+            policy: "🤖 AI 专线".into(),
+            enabled: true,
+        });
+    }
+    if config.enable_media_group {
+        for site in MEDIA_GEOSITES {
+            scene_groups.push(BuiltinSceneGroup {
+                geosite: (*site).into(),
+                policy: "🎬 国际流媒体".into(),
+                enabled: true,
+            });
+        }
+    }
+    if config.enable_telegram_group {
+        scene_groups.push(BuiltinSceneGroup {
+            geosite: "telegram".into(),
+            policy: "📲 Telegram".into(),
+            enabled: true,
+        });
+    }
+    if config.enable_game_group {
+        for site in GAME_GEOSITES {
+            scene_groups.push(BuiltinSceneGroup {
+                geosite: (*site).into(),
+                policy: "🎮 游戏平台".into(),
+                enabled: true,
+            });
+        }
+    }
+    if config.enable_apple_group {
+        scene_groups.push(BuiltinSceneGroup {
+            geosite: "apple".into(),
+            policy: "🍎 Apple / 微软".into(),
+            enabled: true,
+        });
+        scene_groups.push(BuiltinSceneGroup {
+            geosite: "microsoft".into(),
+            policy: "🍎 Apple / 微软".into(),
+            enabled: true,
+        });
+    }
+
+    BuiltinRulesView {
+        domestic_processes: DOMESTIC_PROCESSES.iter().map(|s| s.to_string()).collect(),
+        builtin_direct_domains: vec![BUILTIN_DIRECT_WMXHUB_SUFFIX.into()],
+        steam_direct_suffixes: STEAM_DIRECT_SUFFIXES
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        builtin_proxy_domains: BUILTIN_PROXY_DOMAIN_SUFFIXES
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        builtin_proxy_geosite: vec!["github".into(), "gitlab".into()],
+        scene_groups,
+        priority_steps: rule_priority_outline(config),
     }
 }
 
@@ -523,12 +811,63 @@ pub fn detect_custom_rule_conflicts(config: &UserConfig) -> Vec<RuleConflictHint
                 message: format!(
                     "域名 {domain} 同时出现在强制代理与强制直连；直连规则在前，代理条目不会生效"
                 ),
+                removable: true,
             });
         }
     }
 
-    // Custom proxy DOMAIN-SUFFIX / KEYWORD sit after scene GEOSITE rules, so
-    // overlapping values are shadowed by AI / media / TG / game / apple groups.
+    detect_builtin_hardcoded_shadows(&mut hints, config, proxy_policy);
+    detect_intra_list_domain_redundancy(&mut hints, "proxy_domain", &config.proxy_domains);
+    detect_intra_list_domain_redundancy(&mut hints, "direct_domain", &config.direct_domains);
+    detect_fake_ip_filter_redundancy(&mut hints, &config.fake_ip_filter);
+
+    for process in non_empty(&config.direct_processes) {
+        if domestic_process_matches(process) {
+            hints.push(RuleConflictHint {
+                severity: "warn".into(),
+                custom_kind: "direct_process".into(),
+                custom_value: process.to_string(),
+                shadowed_by: format!("PROCESS-NAME,{process},DIRECT (内置)"),
+                message: format!(
+                    "直连进程 {process} 与内置 DOMESTIC_PROCESSES 重复，可安全移除自定义条目"
+                ),
+                removable: true,
+            });
+        }
+    }
+
+    for domain in non_empty(&config.direct_domains) {
+        if domain_matches_suffix(domain, BUILTIN_DIRECT_WMXHUB_SUFFIX)
+            || domain.eq_ignore_ascii_case(BUILTIN_DIRECT_WMXHUB_SUFFIX)
+        {
+            hints.push(RuleConflictHint {
+                severity: "warn".into(),
+                custom_kind: "direct_domain".into(),
+                custom_value: domain.to_string(),
+                shadowed_by: format!(
+                    "DOMAIN-SUFFIX,{BUILTIN_DIRECT_WMXHUB_SUFFIX},DIRECT (内置)"
+                ),
+                message: format!("直连域名 {domain} 已被内置 {BUILTIN_DIRECT_WMXHUB_SUFFIX} 直连规则覆盖"),
+                removable: true,
+            });
+        }
+        for steam in STEAM_DIRECT_SUFFIXES {
+            if domain_matches_suffix(domain, steam) {
+                hints.push(RuleConflictHint {
+                    severity: "warn".into(),
+                    custom_kind: "direct_domain".into(),
+                    custom_value: domain.to_string(),
+                    shadowed_by: format!("DOMAIN-SUFFIX,{steam},DIRECT (Steam CDN 内置)"),
+                    message: format!(
+                        "直连域名 {domain} 与内置 Steam CDN 直连后缀 {steam} 重复"
+                    ),
+                    removable: true,
+                });
+            }
+        }
+    }
+
+    // Custom proxy DOMAIN-SUFFIX / KEYWORD sit after scene GEOSITE rules.
     for domain in non_empty(&config.proxy_domains) {
         if let Some(earlier) = first_earlier_geosite_hit(&rules, domain, |rule| {
             rule.contains("DOMAIN-SUFFIX,") && rule.contains(&format!(",{proxy_policy}"))
@@ -541,6 +880,7 @@ pub fn detect_custom_rule_conflicts(config: &UserConfig) -> Vec<RuleConflictHint
                 message: format!(
                     "自定义代理域名 {domain} 可能被更靠前的场景/GEOSITE 规则抢先命中，无法落到主代理组"
                 ),
+                removable: true,
             });
         }
     }
@@ -553,13 +893,58 @@ pub fn detect_custom_rule_conflicts(config: &UserConfig) -> Vec<RuleConflictHint
                 custom_value: keyword.to_string(),
                 shadowed_by: earlier,
                 message: format!("自定义代理关键词 {keyword} 可能与更靠前的场景 GEOSITE 规则冲突"),
+                removable: true,
             });
+        }
+
+        let kw_lower = keyword.to_ascii_lowercase();
+        if kw_lower.len() >= 3 {
+            let probe = format!("{kw_lower}.cn");
+            if domain_matches_suffix(&probe, "cn") && probe.contains(&kw_lower) {
+                hints.push(RuleConflictHint {
+                    severity: "info".into(),
+                    custom_kind: "proxy_keyword".into(),
+                    custom_value: keyword.to_string(),
+                    shadowed_by: format!("DOMAIN-KEYWORD,{keyword} 可能误伤国内 .cn 域名"),
+                    message: format!(
+                        "代理关键词「{keyword}」较宽泛，可能把 {probe} 等国内站点送进代理组"
+                    ),
+                    removable: false,
+                });
+            }
+        }
+
+        for domain in non_empty(&config.proxy_domains) {
+            let host = normalize_host(domain);
+            if host.contains(&kw_lower) {
+                hints.push(RuleConflictHint {
+                    severity: "warn".into(),
+                    custom_kind: "proxy_keyword".into(),
+                    custom_value: keyword.to_string(),
+                    shadowed_by: format!("DOMAIN-SUFFIX,{domain},{proxy_policy}"),
+                    message: format!(
+                        "代理关键词「{keyword}」与列表中已有域名 {domain} 功能重叠，保留其一即可"
+                    ),
+                    removable: true,
+                });
+            }
+        }
+        for builtin in BUILTIN_PROXY_DOMAIN_SUFFIXES {
+            if builtin.contains(&kw_lower) || kw_lower.contains(builtin.trim_end_matches(".com")) {
+                hints.push(RuleConflictHint {
+                    severity: "warn".into(),
+                    custom_kind: "proxy_keyword".into(),
+                    custom_value: keyword.to_string(),
+                    shadowed_by: format!("DOMAIN-SUFFIX,{builtin},{proxy_policy} (内置)"),
+                    message: format!(
+                        "代理关键词「{keyword}」与内置代理域名 {builtin} 重叠"
+                    ),
+                    removable: true,
+                });
+            }
         }
     }
 
-    // Direct custom domains that duplicate later GEOSITE,cn are fine (direct wins).
-    // Warn when a direct domain is a well-known foreign scene site: user may be
-    // surprised that it bypasses the scene group, but that is intentional priority.
     for domain in non_empty(&config.direct_domains) {
         if let Some(category) = geosite_category_for_domain(domain) {
             if matches!(
@@ -591,12 +976,171 @@ pub fn detect_custom_rule_conflicts(config: &UserConfig) -> Vec<RuleConflictHint
                     message: format!(
                         "直连域名 {domain} 会优先于内置 GEOSITE,{category}（{scene}）；如非有意绕过场景组请移除"
                     ),
+                    removable: false,
                 });
             }
         }
     }
 
+    dedupe_conflict_hints(hints)
+}
+
+fn dedupe_conflict_hints(hints: Vec<RuleConflictHint>) -> Vec<RuleConflictHint> {
+    let mut seen = HashSet::new();
     hints
+        .into_iter()
+        .filter(|h| {
+            let key = format!("{}:{}:{}", h.custom_kind, h.custom_value, h.shadowed_by);
+            seen.insert(key)
+        })
+        .collect()
+}
+
+fn domestic_process_matches(name: &str) -> bool {
+    DOMESTIC_PROCESSES
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(name) || *p == name)
+}
+
+fn detect_builtin_hardcoded_shadows(
+    hints: &mut Vec<RuleConflictHint>,
+    config: &UserConfig,
+    proxy_policy: &str,
+) {
+    for domain in non_empty(&config.proxy_domains) {
+        let host = normalize_host(domain);
+        if domain_matches_suffix(&host, BUILTIN_DIRECT_WMXHUB_SUFFIX) {
+            hints.push(RuleConflictHint {
+                severity: "error".into(),
+                custom_kind: "proxy_domain".into(),
+                custom_value: domain.to_string(),
+                shadowed_by: format!(
+                    "DOMAIN-SUFFIX,{BUILTIN_DIRECT_WMXHUB_SUFFIX},DIRECT (内置直连)"
+                ),
+                message: format!(
+                    "代理域名 {domain} 落在内置 {BUILTIN_DIRECT_WMXHUB_SUFFIX} 直连后缀下，永远不会走代理"
+                ),
+                removable: true,
+            });
+        }
+        for builtin in BUILTIN_PROXY_DOMAIN_SUFFIXES {
+            if domain_matches_suffix(&host, builtin) || host == normalize_host(builtin) {
+                hints.push(RuleConflictHint {
+                    severity: "warn".into(),
+                    custom_kind: "proxy_domain".into(),
+                    custom_value: domain.to_string(),
+                    shadowed_by: format!("DOMAIN-SUFFIX,{builtin},{proxy_policy} (内置)"),
+                    message: format!(
+                        "代理域名 {domain} 与内置代理后缀 {builtin} 重复，自定义条目冗余"
+                    ),
+                    removable: true,
+                });
+            }
+        }
+        for steam in STEAM_DIRECT_SUFFIXES {
+            if domain_matches_suffix(&host, steam) {
+                hints.push(RuleConflictHint {
+                    severity: "warn".into(),
+                    custom_kind: "proxy_domain".into(),
+                    custom_value: domain.to_string(),
+                    shadowed_by: format!("DOMAIN-SUFFIX,{steam},DIRECT (Steam CDN 内置)"),
+                    message: format!(
+                        "代理域名 {domain} 已被更靠前的 Steam CDN 直连规则 {steam} 覆盖"
+                    ),
+                    removable: true,
+                });
+            }
+        }
+    }
+}
+
+fn detect_intra_list_domain_redundancy(
+    hints: &mut Vec<RuleConflictHint>,
+    kind: &str,
+    domains: &[String],
+) {
+    let items: Vec<&str> = non_empty(domains).collect();
+    for (i, a) in items.iter().enumerate() {
+        for b in items.iter().skip(i + 1) {
+            let ha = normalize_host(a);
+            let hb = normalize_host(b);
+            if domain_matches_suffix(&ha, b) {
+                hints.push(RuleConflictHint {
+                    severity: "warn".into(),
+                    custom_kind: kind.into(),
+                    custom_value: (*a).to_string(),
+                    shadowed_by: format!("同列表更宽后缀 {b}"),
+                    message: format!("{a} 已被同列表中的 {b} 覆盖，可移除更具体的条目"),
+                    removable: true,
+                });
+            } else if domain_matches_suffix(&hb, a) {
+                hints.push(RuleConflictHint {
+                    severity: "warn".into(),
+                    custom_kind: kind.into(),
+                    custom_value: (*b).to_string(),
+                    shadowed_by: format!("同列表更宽后缀 {a}"),
+                    message: format!("{b} 已被同列表中的 {a} 覆盖，可移除更具体的条目"),
+                    removable: true,
+                });
+            }
+        }
+    }
+}
+
+fn normalize_fake_ip_pattern(entry: &str) -> (bool, String) {
+    let t = entry.trim();
+    if let Some(rest) = t.strip_prefix("+.") {
+        return (true, rest.trim_start_matches('.').to_ascii_lowercase());
+    }
+    if let Some(rest) = t.strip_prefix("*.") {
+        return (true, rest.trim_start_matches('.').to_ascii_lowercase());
+    }
+    if let Some(rest) = t.strip_prefix('.') {
+        return (true, rest.trim_start_matches('.').to_ascii_lowercase());
+    }
+    (false, t.to_ascii_lowercase())
+}
+
+fn fake_ip_covers(wider: &str, narrower: &str) -> bool {
+    let (w_plus, w_suffix) = normalize_fake_ip_pattern(wider);
+    let (n_plus, n_suffix) = normalize_fake_ip_pattern(narrower);
+    if wider == narrower {
+        return false;
+    }
+    if w_plus && n_plus {
+        return geosite::domain_suffix_match(&n_suffix, &w_suffix);
+    }
+    if w_plus && !n_plus {
+        return geosite::domain_suffix_match(narrower, &w_suffix);
+    }
+    false
+}
+
+fn detect_fake_ip_filter_redundancy(hints: &mut Vec<RuleConflictHint>, entries: &[String]) {
+    let items: Vec<&str> = non_empty(entries).collect();
+    for (i, a) in items.iter().enumerate() {
+        for b in items.iter().skip(i + 1) {
+            if fake_ip_covers(b, a) {
+                hints.push(RuleConflictHint {
+                    severity: "warn".into(),
+                    custom_kind: "fake_ip_filter".into(),
+                    custom_value: (*a).to_string(),
+                    shadowed_by: format!("Fake-IP 排除 {b}"),
+                    message: format!("{a} 已被更宽的 Fake-IP 排除项 {b} 覆盖"),
+                    removable: true,
+                });
+            } else if fake_ip_covers(a, b) {
+                hints.push(RuleConflictHint {
+                    severity: "warn".into(),
+                    custom_kind: "fake_ip_filter".into(),
+                    custom_value: (*b).to_string(),
+                    shadowed_by: format!("Fake-IP 排除 {a}"),
+                    message: format!("{b} 已被更宽的 Fake-IP 排除项 {a} 覆盖"),
+                    removable: true,
+                });
+            }
+        }
+    }
 }
 
 fn classify_preview_input(query: &str) -> String {
@@ -660,7 +1204,8 @@ fn match_preview_rule(
     input_kind: &str,
     raw: &str,
     host: &str,
-) -> Option<(bool, String, bool, Option<String>)> {
+    geosite_db: Option<&GeoSiteDb>,
+) -> Option<(bool, String, bool, String, Option<String>)> {
     let parts: Vec<&str> = rule.split(',').collect();
     if parts.is_empty() {
         return None;
@@ -668,7 +1213,7 @@ fn match_preview_rule(
     let kind = parts[0].trim();
 
     if kind == "AND" {
-        return Some((false, String::new(), false, None));
+        return Some((false, String::new(), false, "none".into(), None));
     }
     if kind == "MATCH" {
         let policy = parts.get(1).unwrap_or(&"").trim().to_string();
@@ -676,6 +1221,7 @@ fn match_preview_rule(
             true,
             policy,
             false,
+            "none".into(),
             Some("未命中更具体规则，落入 MATCH 兜底".into()),
         ));
     }
@@ -684,27 +1230,27 @@ fn match_preview_rule(
         let suffix = parts[1].trim();
         let policy = parts[2].trim().to_string();
         if input_kind == "domain" && domain_matches_suffix(host, suffix) {
-            return Some((true, policy, false, None));
+            return Some((true, policy, false, "none".into(), None));
         }
-        return Some((false, String::new(), false, None));
+        return Some((false, String::new(), false, "none".into(), None));
     }
 
     if kind == "DOMAIN-KEYWORD" && parts.len() >= 3 {
         let keyword = parts[1].trim().to_ascii_lowercase();
         let policy = parts[2].trim().to_string();
         if input_kind == "domain" && host.contains(&keyword) {
-            return Some((true, policy, false, None));
+            return Some((true, policy, false, "none".into(), None));
         }
-        return Some((false, String::new(), false, None));
+        return Some((false, String::new(), false, "none".into(), None));
     }
 
     if kind == "PROCESS-NAME" && parts.len() >= 3 {
         let process = parts[1].trim();
         let policy = parts[2].trim().to_string();
         if input_kind == "process" && raw.eq_ignore_ascii_case(process) {
-            return Some((true, policy, false, None));
+            return Some((true, policy, false, "none".into(), None));
         }
-        return Some((false, String::new(), false, None));
+        return Some((false, String::new(), false, "none".into(), None));
     }
 
     if (kind == "IP-CIDR" || kind == "IP-CIDR6") && parts.len() >= 3 {
@@ -715,21 +1261,32 @@ fn match_preview_rule(
                 true,
                 policy,
                 true,
+                "none".into(),
                 Some("IP 预览仅做前缀/精确粗匹配".into()),
             ));
         }
-        return Some((false, String::new(), false, None));
+        return Some((false, String::new(), false, "none".into(), None));
     }
 
     if kind == "GEOIP" && parts.len() >= 3 {
-        // Cannot resolve GeoIP offline in the panel preview.
-        return Some((false, String::new(), false, None));
+        return Some((false, String::new(), false, "none".into(), None));
     }
 
     if kind == "GEOSITE" && parts.len() >= 3 {
         let category = parts[1].trim();
         let policy = parts[2].trim().to_string();
         if input_kind == "domain" {
+            if let Some(db) = geosite_db {
+                if db.category_matches_host(category, host) {
+                    return Some((
+                        true,
+                        policy,
+                        false,
+                        "full".into(),
+                        Some(format!("GEOSITE,{category} 命中完整 geosite.dat")),
+                    ));
+                }
+            }
             if let Some(samples) = PREVIEW_GEOSITE_SAMPLES
                 .iter()
                 .find(|(name, _)| *name == category)
@@ -739,25 +1296,35 @@ fn match_preview_rule(
                     .iter()
                     .any(|sample| domain_matches_suffix(host, sample))
                 {
+                    let src = if geosite_db.is_some() {
+                        "sample"
+                    } else {
+                        "sample"
+                    };
                     return Some((
                         true,
                         policy,
                         true,
+                        src.into(),
                         Some(format!(
-                            "GEOSITE,{category} 命中来自内置样例库，完整 geosite.dat 可能更宽"
+                            "GEOSITE,{category} 命中内置样例库{}",
+                            if geosite_db.is_some() {
+                                "（完整 geosite.dat 未包含此域名或未加载）"
+                            } else {
+                                "，离线环境可下载 geosite.dat 获得完整匹配"
+                            }
                         )),
                     ));
                 }
             } else if category == "geolocation-!cn" || category == "tld-!cn" {
-                // Leave these for later MATCH / other rules unless host is clearly foreign sample.
-                return Some((false, String::new(), false, None));
+                return Some((false, String::new(), false, "none".into(), None));
             }
         }
-        return Some((false, String::new(), false, None));
+        return Some((false, String::new(), false, "none".into(), None));
     }
 
     if kind == "RULE-SET" {
-        return Some((false, String::new(), false, None));
+        return Some((false, String::new(), false, "none".into(), None));
     }
 
     None
@@ -1094,5 +1661,79 @@ mod tests {
         assert!(hints
             .iter()
             .any(|hint| hint.severity == "error" && hint.custom_value == "dup.example"));
+    }
+
+    #[test]
+    fn proxy_wmxhub_subdomain_shadowed_by_builtin_direct() {
+        let mut config = UserConfig::default();
+        config.proxy_domains = vec!["subhub.wmxhub.com".into()];
+        let hints = detect_custom_rule_conflicts(&config);
+        assert!(hints.iter().any(|h| {
+            h.custom_value == "subhub.wmxhub.com"
+                && h.severity == "error"
+                && h.shadowed_by.contains("wmxhub.com")
+        }));
+    }
+
+    #[test]
+    fn builtin_proxy_domain_duplicate_is_removable() {
+        let mut config = UserConfig::default();
+        config.proxy_domains = vec!["v2ex.com".into()];
+        let hints = detect_custom_rule_conflicts(&config);
+        assert!(hints.iter().any(|h| {
+            h.custom_value == "v2ex.com" && h.removable && h.shadowed_by.contains("内置")
+        }));
+    }
+
+    #[test]
+    fn intra_list_subdomain_redundancy() {
+        let mut config = UserConfig::default();
+        config.proxy_domains = vec!["cloudflare.com".into(), "dash.cloudflare.com".into()];
+        let hints = detect_custom_rule_conflicts(&config);
+        assert!(hints.iter().any(|h| {
+            h.custom_value == "dash.cloudflare.com" && h.shadowed_by.contains("cloudflare.com")
+        }));
+    }
+
+    #[test]
+    fn duplicate_domestic_process_hint() {
+        let mut config = UserConfig::default();
+        config.direct_processes = vec!["WeChat".into()];
+        let hints = detect_custom_rule_conflicts(&config);
+        assert!(hints.iter().any(|h| h.custom_kind == "direct_process" && h.removable));
+    }
+
+    #[test]
+    fn fake_ip_filter_plus_cn_covers_mifile() {
+        let mut config = UserConfig::default();
+        config.fake_ip_filter = vec!["+.cn".into(), "+.mifile.cn".into()];
+        let hints = detect_custom_rule_conflicts(&config);
+        assert!(hints.iter().any(|h| {
+            h.custom_kind == "fake_ip_filter" && h.custom_value == "+.mifile.cn"
+        }));
+    }
+
+    #[test]
+    fn builtin_rules_view_lists_scene_groups_when_enabled() {
+        let config = UserConfig::default();
+        let view = builtin_rules_view(&config);
+        assert!(!view.domestic_processes.is_empty());
+        assert!(view
+            .scene_groups
+            .iter()
+            .any(|g| g.geosite == "youtube"));
+        assert!(!view.priority_steps.is_empty());
+    }
+
+    #[test]
+    fn priority_outline_reflects_disabled_ad_block() {
+        let mut config = UserConfig::default();
+        config.enable_ad_block = false;
+        let steps = rule_priority_outline(&config);
+        let ads = steps
+            .iter()
+            .find(|s| s.label.contains("广告拦截"))
+            .expect("ads step");
+        assert!(!ads.enabled);
     }
 }
