@@ -656,12 +656,7 @@ pub fn rule_priority_outline(config: &UserConfig) -> Vec<RulePriorityStep> {
         order += 1;
     }
     if config.enable_game_group {
-        steps.push(step(
-            order,
-            "🎮 游戏平台（Steam CDN 直连优先）",
-            None,
-            true,
-        ));
+        steps.push(step(order, "🎮 游戏平台（Steam CDN 直连优先）", None, true));
         order += 1;
     }
     steps.push(step(
@@ -685,12 +680,7 @@ pub fn rule_priority_outline(config: &UserConfig) -> Vec<RulePriorityStep> {
     ));
     order += 1;
     if config.enable_loyalsoldier && fallback_is_direct(config) {
-        steps.push(step(
-            order,
-            "GEOSITE,geolocation-!cn / tld-!cn",
-            None,
-            true,
-        ));
+        steps.push(step(order, "GEOSITE,geolocation-!cn / tld-!cn", None, true));
         order += 1;
     }
     steps.push(step(
@@ -709,7 +699,12 @@ pub fn rule_priority_outline(config: &UserConfig) -> Vec<RulePriorityStep> {
     steps
 }
 
-fn step(order: u32, label: impl Into<String>, detail: Option<&str>, enabled: bool) -> RulePriorityStep {
+fn step(
+    order: u32,
+    label: impl Into<String>,
+    detail: Option<&str>,
+    enabled: bool,
+) -> RulePriorityStep {
     RulePriorityStep {
         order,
         label: label.into(),
@@ -844,10 +839,10 @@ pub fn detect_custom_rule_conflicts(config: &UserConfig) -> Vec<RuleConflictHint
                 severity: "warn".into(),
                 custom_kind: "direct_domain".into(),
                 custom_value: domain.to_string(),
-                shadowed_by: format!(
-                    "DOMAIN-SUFFIX,{BUILTIN_DIRECT_WMXHUB_SUFFIX},DIRECT (内置)"
+                shadowed_by: format!("DOMAIN-SUFFIX,{BUILTIN_DIRECT_WMXHUB_SUFFIX},DIRECT (内置)"),
+                message: format!(
+                    "直连域名 {domain} 已被内置 {BUILTIN_DIRECT_WMXHUB_SUFFIX} 直连规则覆盖"
                 ),
-                message: format!("直连域名 {domain} 已被内置 {BUILTIN_DIRECT_WMXHUB_SUFFIX} 直连规则覆盖"),
                 removable: true,
             });
         }
@@ -858,9 +853,7 @@ pub fn detect_custom_rule_conflicts(config: &UserConfig) -> Vec<RuleConflictHint
                     custom_kind: "direct_domain".into(),
                     custom_value: domain.to_string(),
                     shadowed_by: format!("DOMAIN-SUFFIX,{steam},DIRECT (Steam CDN 内置)"),
-                    message: format!(
-                        "直连域名 {domain} 与内置 Steam CDN 直连后缀 {steam} 重复"
-                    ),
+                    message: format!("直连域名 {domain} 与内置 Steam CDN 直连后缀 {steam} 重复"),
                     removable: true,
                 });
             }
@@ -936,9 +929,7 @@ pub fn detect_custom_rule_conflicts(config: &UserConfig) -> Vec<RuleConflictHint
                     custom_kind: "proxy_keyword".into(),
                     custom_value: keyword.to_string(),
                     shadowed_by: format!("DOMAIN-SUFFIX,{builtin},{proxy_policy} (内置)"),
-                    message: format!(
-                        "代理关键词「{keyword}」与内置代理域名 {builtin} 重叠"
-                    ),
+                    message: format!("代理关键词「{keyword}」与内置代理域名 {builtin} 重叠"),
                     removable: true,
                 });
             }
@@ -1700,7 +1691,9 @@ mod tests {
         let mut config = UserConfig::default();
         config.direct_processes = vec!["WeChat".into()];
         let hints = detect_custom_rule_conflicts(&config);
-        assert!(hints.iter().any(|h| h.custom_kind == "direct_process" && h.removable));
+        assert!(hints
+            .iter()
+            .any(|h| h.custom_kind == "direct_process" && h.removable));
     }
 
     #[test]
@@ -1708,9 +1701,9 @@ mod tests {
         let mut config = UserConfig::default();
         config.fake_ip_filter = vec!["+.cn".into(), "+.mifile.cn".into()];
         let hints = detect_custom_rule_conflicts(&config);
-        assert!(hints.iter().any(|h| {
-            h.custom_kind == "fake_ip_filter" && h.custom_value == "+.mifile.cn"
-        }));
+        assert!(hints
+            .iter()
+            .any(|h| { h.custom_kind == "fake_ip_filter" && h.custom_value == "+.mifile.cn" }));
     }
 
     #[test]
@@ -1718,10 +1711,7 @@ mod tests {
         let config = UserConfig::default();
         let view = builtin_rules_view(&config);
         assert!(!view.domestic_processes.is_empty());
-        assert!(view
-            .scene_groups
-            .iter()
-            .any(|g| g.geosite == "youtube"));
+        assert!(view.scene_groups.iter().any(|g| g.geosite == "youtube"));
         assert!(!view.priority_steps.is_empty());
     }
 

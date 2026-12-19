@@ -155,11 +155,7 @@ fn parse_domain_message(bytes: &[u8]) -> Result<DomainEntry, String> {
     } else {
         None
     };
-    Ok(DomainEntry {
-        ty,
-        value,
-        regex,
-    })
+    Ok(DomainEntry { ty, value, regex })
 }
 
 pub fn geosite_path(cache_dir: &Path) -> PathBuf {
@@ -262,10 +258,7 @@ async fn download_geosite_dat(cache_dir: &Path) -> Result<GeoSiteDb, String> {
         .map_err(|e| format!("下载 geosite.dat 失败: {e}"))?;
 
     if !response.status().is_success() {
-        return Err(format!(
-            "下载 geosite.dat 失败: HTTP {}",
-            response.status()
-        ));
+        return Err(format!("下载 geosite.dat 失败: HTTP {}", response.status()));
     }
 
     let bytes = response

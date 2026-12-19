@@ -1,6 +1,6 @@
 use crate::api::auth_handlers::{save_user_config_to_disk, AppState};
-use crate::engine::renamer::format_node_name;
 use crate::engine::geosite::{self, ensure_geosite_db};
+use crate::engine::renamer::format_node_name;
 use crate::engine::ruleset::{
     builtin_rules_view, detect_custom_rule_conflicts, preview_rule_hit_with_geosite,
 };
@@ -529,11 +529,7 @@ pub async fn rules_preview_handler(
     let geosite_db = ensure_geosite_db(&cache_dir, true).await;
     let geosite_loaded = geosite_db.is_some();
     let geosite_path = geosite::geosite_path(&cache_dir);
-    let hit = preview_rule_hit_with_geosite(
-        &config,
-        &payload.query,
-        geosite_db.as_deref(),
-    );
+    let hit = preview_rule_hit_with_geosite(&config, &payload.query, geosite_db.as_deref());
     let conflicts = detect_custom_rule_conflicts(&config);
     Json(serde_json::json!({
         "success": true,
