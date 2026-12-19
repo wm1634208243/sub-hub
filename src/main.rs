@@ -200,6 +200,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     tokio::spawn(run_subscription_auto_refresh_scheduler(state.clone()));
 
+    let geodata_config_dir = args.config_dir.clone();
+    tokio::spawn(async move {
+        crate::engine::geosite::run_geodata_background_refresh_loop(geodata_config_dir).await;
+    });
+
     let settings = models::load_system_settings(&args.config_dir).await;
     let mut cors_origins =
         security::parse_cors_origins(std::env::var("SUBHUB_CORS_ORIGINS").ok().as_deref());

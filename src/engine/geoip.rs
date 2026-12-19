@@ -134,13 +134,28 @@ pub async fn ensure_geoip_db(cache_dir: &Path) -> Option<Arc<GeoIpDb>> {
     }
 }
 
+/// Atomically download + validate + swap country.mmdb and the in-memory cache.
+pub async fn refresh_geoip_db(cache_dir: &Path) -> Result<Arc<GeoIpDb>, String> {
+    let _guard = fetch_lock().lock().await;
+    let db = download_country_mmdb(cache_dir).await?;
+    let arc = Arc::new(db);
+    if let Ok(mut slot) = geoip_cache().write() {
+        *slot = Some(arc.clone());
+    }
+    Ok(arc)
+}
+
+pub fn geoip_cache_needs_refresh(cache_dir: &Path) -> bool {
+    crate::engine::geosite::cache_file_missing_or_stale(
+        &mmdb_path(cache_dir),
+        crate::engine::geosite::GEODATA_CACHE_MAX_AGE,
+    )
+}
+
 async fn download_country_mmdb(cache_dir: &Path) -> Result<GeoIpDb, String> {
     crate::storage::ensure_private_directory(cache_dir)
         .await
         .map_err(|e| format!("创建 GeoIP 缓存目录失败: {e}"))?;
-
-    let path = mmdb_path(cache_dir);
-    let tmp = path.with_extension("mmdb.part");
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
@@ -165,12 +180,27 @@ async fn download_country_mmdb(cache_dir: &Path) -> Result<GeoIpDb, String> {
         .await
         .map_err(|e| format!("读取 country.mmdb 失败: {e}"))?;
 
+    install_country_mmdb_bytes(cache_dir, bytes.to_vec()).await
+}
+
+pub async fn install_country_mmdb_bytes(
+    cache_dir: &Path,
+    bytes: Vec<u8>,
+) -> Result<GeoIpDb, String> {
     if bytes.len() < 1024 {
         return Err(format!(
             "country.mmdb 过小 ({} bytes)，可能不是有效数据库",
             bytes.len()
         ));
     }
+    let db = GeoIpDb::open_bytes(bytes.clone())?;
+
+    crate::storage::ensure_private_directory(cache_dir)
+        .await
+        .map_err(|e| format!("创建 GeoIP 缓存目录失败: {e}"))?;
+
+    let path = mmdb_path(cache_dir);
+    let tmp = path.with_extension("mmdb.part");
 
     tokio::fs::write(&tmp, &bytes)
         .await
@@ -179,7 +209,7 @@ async fn download_country_mmdb(cache_dir: &Path) -> Result<GeoIpDb, String> {
         .await
         .map_err(|e| format!("落盘 GeoIP 数据库失败: {e}"))?;
 
-    GeoIpDb::open_bytes(bytes.to_vec())
+    Ok(db)
 }
 
 /// Resolve a server hostname or IP to an ISO country code via GeoIP (+ DNS).
@@ -270,6 +300,36 @@ mod tests {
     fn mmdb_path_joins_cache_dir() {
         let path = mmdb_path(Path::new("/tmp/subhub-cache"));
         assert!(path.ends_with("country.mmdb"));
+    }
+
+    #[test]
+    fn geoip_cache_needs_refresh_when_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(super::geoip_cache_needs_refresh(dir.path()));
+    }
+
+    #[tokio::test]
+    async fn install_mmdb_invalid_bytes_keeps_existing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let candidates = [
+            PathBuf::from("/tmp/subhub-geoip-test/country.mmdb"),
+            PathBuf::from("country.mmdb"),
+        ];
+        let Some(fixture) = candidates.into_iter().find(|p| p.is_file()) else {
+            eprintln!("skip: country.mmdb fixture not present");
+            return;
+        };
+        let bytes = tokio::fs::read(&fixture).await.expect("read fixture");
+        install_country_mmdb_bytes(dir.path(), bytes.clone())
+            .await
+            .expect("install");
+        let path = mmdb_path(dir.path());
+        let before = tokio::fs::read(&path).await.expect("read");
+        assert!(install_country_mmdb_bytes(dir.path(), vec![0u8; 8])
+            .await
+            .is_err());
+        let after = tokio::fs::read(&path).await.expect("read after");
+        assert_eq!(before, after);
     }
 
     #[test]

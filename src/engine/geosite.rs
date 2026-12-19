@@ -6,12 +6,21 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{Duration, SystemTime};
 
 use regex::Regex;
 use tokio::sync::Mutex as AsyncMutex;
 
 pub const LOYALSOLDIER_GEOSITE_URL: &str =
     "https://testingcf.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat";
+
+/// Refresh geosite.dat / country.mmdb when cache file is missing or mtime age ≥ this.
+pub const GEODATA_CACHE_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How often the background task wakes to check staleness.
+pub const GEODATA_SCHEDULER_TICK: Duration = Duration::from_secs(6 * 60 * 60);
+
+const GEODATA_STARTUP_DELAY: Duration = Duration::from_secs(3);
 
 static GEOSITE_CACHE: OnceLock<RwLock<Option<Arc<GeoSiteDb>>>> = OnceLock::new();
 static GEOSITE_FETCH_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
@@ -162,6 +171,23 @@ pub fn geosite_path(cache_dir: &Path) -> PathBuf {
     cache_dir.join("geosite.dat")
 }
 
+/// True when `path` is missing or its modification time is at least `max_age` before `now`.
+pub fn cache_file_missing_or_stale_at(path: &Path, max_age: Duration, now: SystemTime) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return true;
+    };
+    let Ok(modified) = meta.modified() else {
+        return true;
+    };
+    now.duration_since(modified)
+        .map(|age| age >= max_age)
+        .unwrap_or(true)
+}
+
+pub fn cache_file_missing_or_stale(path: &Path, max_age: Duration) -> bool {
+    cache_file_missing_or_stale_at(path, max_age, SystemTime::now())
+}
+
 pub fn clear_geosite_memory_cache() {
     if let Ok(mut guard) = geosite_cache().write() {
         *guard = None;
@@ -231,20 +257,60 @@ pub async fn ensure_geosite_db(cache_dir: &Path, allow_download: bool) -> Option
     }
 }
 
+/// Atomically download + validate + swap geosite.dat and the in-memory cache.
+/// On failure, leaves the existing disk file and memory cache untouched.
 pub async fn refresh_geosite_db(cache_dir: &Path) -> Result<Arc<GeoSiteDb>, String> {
-    clear_geosite_memory_cache();
+    let _guard = fetch_lock().lock().await;
+    let db = download_geosite_dat(cache_dir).await?;
+    let arc = Arc::new(db);
+    if let Ok(mut slot) = geosite_cache().write() {
+        *slot = Some(arc.clone());
+    }
+    Ok(arc)
+}
+
+pub async fn refresh_geosite_if_stale(cache_dir: &Path) -> Result<Option<Arc<GeoSiteDb>>, String> {
     let path = geosite_path(cache_dir);
-    let _ = tokio::fs::remove_file(&path).await;
-    download_geosite_dat(cache_dir).await.map(Arc::new)
+    if !cache_file_missing_or_stale(&path, GEODATA_CACHE_MAX_AGE) {
+        return Ok(None);
+    }
+    refresh_geosite_db(cache_dir).await.map(Some)
+}
+
+/// Background loop: after a short startup delay, refresh stale geodata every tick.
+pub async fn run_geodata_background_refresh_loop(config_dir: String) {
+    let cache_dir = PathBuf::from(config_dir).join("cache");
+    tokio::time::sleep(GEODATA_STARTUP_DELAY).await;
+    let mut interval = tokio::time::interval(GEODATA_SCHEDULER_TICK);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        refresh_stale_geodata_once(&cache_dir).await;
+        interval.tick().await;
+    }
+}
+
+pub async fn refresh_stale_geodata_once(cache_dir: &Path) {
+    let geosite_path = geosite_path(cache_dir);
+    if cache_file_missing_or_stale(&geosite_path, GEODATA_CACHE_MAX_AGE) {
+        match refresh_geosite_db(cache_dir).await {
+            Ok(db) => tracing::info!("geosite.dat 后台刷新成功（{} 个分类）", db.categories.len()),
+            Err(err) => tracing::warn!("geosite.dat 后台刷新失败，保留旧缓存: {err}"),
+        }
+    }
+
+    let mmdb_path = crate::engine::geoip::mmdb_path(cache_dir);
+    if cache_file_missing_or_stale(&mmdb_path, GEODATA_CACHE_MAX_AGE) {
+        match crate::engine::geoip::refresh_geoip_db(cache_dir).await {
+            Ok(_) => tracing::info!("country.mmdb 后台刷新成功"),
+            Err(err) => tracing::warn!("country.mmdb 后台刷新失败，保留旧缓存: {err}"),
+        }
+    }
 }
 
 async fn download_geosite_dat(cache_dir: &Path) -> Result<GeoSiteDb, String> {
     crate::storage::ensure_private_directory(cache_dir)
         .await
         .map_err(|e| format!("创建 geosite 缓存目录失败: {e}"))?;
-
-    let path = geosite_path(cache_dir);
-    let tmp = path.with_extension("dat.part");
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(90))
@@ -266,16 +332,27 @@ async fn download_geosite_dat(cache_dir: &Path) -> Result<GeoSiteDb, String> {
         .await
         .map_err(|e| format!("读取 geosite.dat 失败: {e}"))?;
 
+    install_geosite_bytes(cache_dir, &bytes).await
+}
+
+/// Validate bytes, then atomically install as geosite.dat (used by downloader + tests).
+pub async fn install_geosite_bytes(cache_dir: &Path, bytes: &[u8]) -> Result<GeoSiteDb, String> {
     if bytes.len() < 256 {
         return Err(format!(
             "geosite.dat 过小 ({} bytes)，可能不是有效数据库",
             bytes.len()
         ));
     }
+    let db = parse_geosite_dat(bytes)?;
 
-    let db = parse_geosite_dat(&bytes)?;
+    crate::storage::ensure_private_directory(cache_dir)
+        .await
+        .map_err(|e| format!("创建 geosite 缓存目录失败: {e}"))?;
 
-    tokio::fs::write(&tmp, &bytes)
+    let path = geosite_path(cache_dir);
+    let tmp = path.with_extension("dat.part");
+
+    tokio::fs::write(&tmp, bytes)
         .await
         .map_err(|e| format!("写入 geosite 临时文件失败: {e}"))?;
     tokio::fs::rename(&tmp, &path)
@@ -456,5 +533,54 @@ mod tests {
     fn geosite_path_joins_cache_dir() {
         let p = geosite_path(Path::new("/tmp/cache"));
         assert!(p.ends_with("geosite.dat"));
+    }
+
+    #[test]
+    fn cache_staleness_missing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("geosite.dat");
+        let now = SystemTime::now();
+        assert!(cache_file_missing_or_stale_at(
+            &missing,
+            GEODATA_CACHE_MAX_AGE,
+            now
+        ));
+    }
+
+    #[test]
+    fn cache_staleness_fresh_and_old_mtime() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("geosite.dat");
+        std::fs::write(&path, b"x").expect("write");
+        let now = SystemTime::now();
+        assert!(!cache_file_missing_or_stale_at(
+            &path,
+            GEODATA_CACHE_MAX_AGE,
+            now
+        ));
+
+        let old = now - GEODATA_CACHE_MAX_AGE - Duration::from_secs(60);
+        assert!(cache_file_missing_or_stale_at(
+            &path,
+            GEODATA_CACHE_MAX_AGE,
+            old
+        ));
+    }
+
+    #[tokio::test]
+    async fn install_geosite_invalid_bytes_keeps_existing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let long_host = "a".repeat(280);
+        let valid = encode_geosite("keep", &[(long_host.as_str(), 2)]);
+        install_geosite_bytes(dir.path(), &valid)
+            .await
+            .expect("install valid");
+        let path = geosite_path(dir.path());
+        let before = tokio::fs::read(&path).await.expect("read");
+        assert!(install_geosite_bytes(dir.path(), b"too-short")
+            .await
+            .is_err());
+        let after = tokio::fs::read(&path).await.expect("read after");
+        assert_eq!(before, after);
     }
 }
