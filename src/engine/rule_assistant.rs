@@ -269,7 +269,7 @@ fn parse_user_intent(raw: &str) -> (Option<String>, bool, String) {
     {
         remainder = remainder.replace(marker, " ");
     }
-    remainder = remainder.replace('，', " ").replace(',', " ");
+    remainder = remainder.replace(['，', ','], " ");
     remainder = remainder.split_whitespace().collect::<Vec<_>>().join(" ");
     remainder = remainder.trim().to_string();
     if wants_fake_ip {
@@ -305,7 +305,7 @@ fn detect_ambiguous(remainder: &str, as_type: Option<&str>) -> Option<AssistantA
     {
         return None;
     }
-    if token.chars().any(|c| c >= '\u{4e00}' && c <= '\u{9fff}') {
+    if token.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
         return None;
     }
     Some(AssistantAnalyzeResult {
@@ -358,7 +358,7 @@ fn parse_target(
         || raw.ends_with(".EXE")
         || raw.ends_with(".app")
         || raw.ends_with(".APP")
-        || (!raw.contains('.') && raw.chars().any(|c| c >= '\u{4e00}' && c <= '\u{9fff}'))
+        || (!raw.contains('.') && raw.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)))
     {
         return AssistantParsedTarget {
             target_type: "process".into(),
