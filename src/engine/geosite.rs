@@ -61,14 +61,11 @@ impl GeoSiteDb {
     }
 
     pub fn find_categories_for_host(&self, host: &str) -> Vec<String> {
-        let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-        let mut hits = Vec::new();
-        for (name, entries) in &self.categories {
-            if entries.iter().any(|e| entry_matches_host(e, &host)) {
-                hits.push(name.clone());
-            }
-        }
-        hits
+        self.categories
+            .keys()
+            .filter(|name| self.category_matches_host(name, host))
+            .cloned()
+            .collect()
     }
 }
 
@@ -261,6 +258,7 @@ pub async fn ensure_geosite_db(cache_dir: &Path, allow_download: bool) -> Option
 /// On failure, leaves the existing disk file and memory cache untouched.
 pub async fn refresh_geosite_db(cache_dir: &Path) -> Result<Arc<GeoSiteDb>, String> {
     let _guard = fetch_lock().lock().await;
+    clear_geosite_memory_cache();
     let db = download_geosite_dat(cache_dir).await?;
     let arc = Arc::new(db);
     if let Ok(mut slot) = geosite_cache().write() {
@@ -290,16 +288,15 @@ pub async fn run_geodata_background_refresh_loop(config_dir: String) {
 }
 
 pub async fn refresh_stale_geodata_once(cache_dir: &Path) {
-    let geosite_path = geosite_path(cache_dir);
-    if cache_file_missing_or_stale(&geosite_path, GEODATA_CACHE_MAX_AGE) {
-        match refresh_geosite_db(cache_dir).await {
-            Ok(db) => tracing::info!("geosite.dat 后台刷新成功（{} 个分类）", db.categories.len()),
-            Err(err) => tracing::warn!("geosite.dat 后台刷新失败，保留旧缓存: {err}"),
+    match refresh_geosite_if_stale(cache_dir).await {
+        Ok(Some(db)) => {
+            tracing::info!("geosite.dat 后台刷新成功（{} 个分类）", db.categories.len());
         }
+        Ok(None) => {}
+        Err(err) => tracing::warn!("geosite.dat 后台刷新失败，保留旧缓存: {err}"),
     }
 
-    let mmdb_path = crate::engine::geoip::mmdb_path(cache_dir);
-    if cache_file_missing_or_stale(&mmdb_path, GEODATA_CACHE_MAX_AGE) {
+    if crate::engine::geoip::geoip_cache_needs_refresh(cache_dir) {
         match crate::engine::geoip::refresh_geoip_db(cache_dir).await {
             Ok(_) => tracing::info!("country.mmdb 后台刷新成功"),
             Err(err) => tracing::warn!("country.mmdb 后台刷新失败，保留旧缓存: {err}"),
@@ -493,7 +490,7 @@ mod tests {
     }
 
     fn encode_domain(type_val: u32, value: &str) -> Vec<u8> {
-        let mut msg = encode_varint(((1u64) << 3) | 0);
+        let mut msg = encode_varint((1u64) << 3);
         msg.extend(encode_varint(type_val as u64));
         msg.extend(encode_string_field(2, value));
         msg

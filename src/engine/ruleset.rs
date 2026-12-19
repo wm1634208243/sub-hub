@@ -761,13 +761,16 @@ pub fn builtin_rules_view(config: &UserConfig) -> BuiltinRulesView {
     }
 
     BuiltinRulesView {
-        domestic_processes: DOMESTIC_PROCESSES.iter().map(|s| s.to_string()).collect(),
-        builtin_direct_domains: vec![BUILTIN_DIRECT_WMXHUB_SUFFIX.into()],
-        steam_direct_suffixes: STEAM_DIRECT_SUFFIXES
+        domestic_processes: domestic_processes_list()
             .iter()
             .map(|s| s.to_string())
             .collect(),
-        builtin_proxy_domains: BUILTIN_PROXY_DOMAIN_SUFFIXES
+        builtin_direct_domains: vec![BUILTIN_DIRECT_WMXHUB_SUFFIX.into()],
+        steam_direct_suffixes: steam_direct_suffixes_list()
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        builtin_proxy_domains: builtin_proxy_domains_list()
             .iter()
             .map(|s| s.to_string())
             .collect(),
@@ -1268,7 +1271,11 @@ fn match_preview_rule(
         let policy = parts[2].trim().to_string();
         if input_kind == "domain" {
             if let Some(db) = geosite_db {
-                if db.category_matches_host(category, host) {
+                if db
+                    .find_categories_for_host(host)
+                    .iter()
+                    .any(|c| c == category)
+                {
                     return Some((
                         true,
                         policy,
@@ -1287,11 +1294,7 @@ fn match_preview_rule(
                     .iter()
                     .any(|sample| domain_matches_suffix(host, sample))
                 {
-                    let src = if geosite_db.is_some() {
-                        "sample"
-                    } else {
-                        "sample"
-                    };
+                    let src = "sample";
                     return Some((
                         true,
                         policy,

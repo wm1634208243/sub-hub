@@ -505,6 +505,31 @@
         const selectSettingsSection = (id) => {
           settingsSection.value = id;
         };
+        const guiSection = ref('basics');
+        const GUI_SECTION_DEFS = [
+          { id: 'basics', label: '基础策略', adminOnly: false },
+          { id: 'scenes', label: '场景策略组', adminOnly: false },
+          { id: 'advanced', label: '内核与 DNS', adminOnly: false },
+          { id: 'custom', label: '自定义规则', adminOnly: false },
+          { id: 'misc', label: 'Fake-IP 排除名单', adminOnly: false },
+        ];
+        const guiMenuItems = computed(() => {
+          const isAdmin = currentUser.value?.role === 'admin';
+          return GUI_SECTION_DEFS.filter((item) => !item.adminOnly || isAdmin);
+        });
+        const visibleGuiSection = computed(() => guiSection.value);
+        const ensureValidGuiSection = () => {
+          const allowed = guiMenuItems.value.map((item) => item.id);
+          if (guiSection.value === 'proxy' || guiSection.value === 'direct') {
+            guiSection.value = 'custom';
+          }
+          if (!allowed.includes(guiSection.value)) {
+            guiSection.value = allowed[0] || 'basics';
+          }
+        };
+        const selectGuiSection = (id) => {
+          guiSection.value = id;
+        };
         const proxyTab = ref('domain');  // 'domain' | 'keyword' | 'ip' | 'process'
         const directTab = ref('domain'); // 'domain' | 'keyword' | 'ip' | 'process'
         const showDnsConfig = ref(false);
@@ -4820,9 +4845,15 @@
           ensureValidSettingsSection();
         });
 
+        watch(guiMenuItems, () => {
+          ensureValidGuiSection();
+        });
+
         watch(activeTab, (newTab) => {
           if (newTab === 'editor') {
             updateEditorContent();
+          } else if (newTab === 'gui') {
+            ensureValidGuiSection();
           } else if (newTab === 'logs') {
             loadLogs();
           } else if (newTab === 'users' || newTab === 'settings') {
@@ -4847,6 +4878,7 @@
         });
 
         onMounted(async () => {
+          ensureValidGuiSection();
           loadPublicVersion();
           loadSystemSettings();
           // 1. 若本地为免登录访客模式，优先加载本地离线配置
@@ -4908,6 +4940,10 @@
           settingsMenuItems,
           visibleSettingsSection,
           selectSettingsSection,
+          guiSection,
+          guiMenuItems,
+          visibleGuiSection,
+          selectGuiSection,
           proxyTab,
           directTab,
           config,
