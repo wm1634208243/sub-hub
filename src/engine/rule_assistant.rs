@@ -305,7 +305,10 @@ fn detect_ambiguous(remainder: &str, as_type: Option<&str>) -> Option<AssistantA
     {
         return None;
     }
-    if token.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+    if token
+        .chars()
+        .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+    {
         return None;
     }
     Some(AssistantAnalyzeResult {
