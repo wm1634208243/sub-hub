@@ -61,14 +61,11 @@ impl GeoSiteDb {
     }
 
     pub fn find_categories_for_host(&self, host: &str) -> Vec<String> {
-        let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-        let mut hits = Vec::new();
-        for (name, entries) in &self.categories {
-            if entries.iter().any(|e| entry_matches_host(e, &host)) {
-                hits.push(name.clone());
-            }
-        }
-        hits
+        self.categories
+            .keys()
+            .filter(|name| self.category_matches_host(name, host))
+            .cloned()
+            .collect()
     }
 }
 
