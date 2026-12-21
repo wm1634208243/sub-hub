@@ -494,7 +494,7 @@ fn build_action_buttons(
             let value = parsed.value.clone();
             actions.push(policy_button(
                 "direct-domain",
-                "设为直连 (DIRECT)",
+                &format!("仅 {value} 走直连"),
                 "写入强制直连域名列表（DOMAIN-SUFFIX）",
                 primary_direct || (!primary_proxy && policy_looks_direct(hit)),
                 "direct",
@@ -506,7 +506,7 @@ fn build_action_buttons(
             ));
             actions.push(policy_button(
                 "proxy-domain",
-                "设为代理 (Proxy)",
+                &format!("仅 {value} 走代理"),
                 "写入强制代理域名列表（DOMAIN-SUFFIX）",
                 primary_proxy || (!primary_direct && !policy_looks_direct(hit)),
                 "proxy",
@@ -520,7 +520,7 @@ fn build_action_buttons(
                 if root != &parsed.value {
                     actions.push(AssistantActionButton {
                         id: format!("direct-root-{root}"),
-                        label: format!("根域名 {root} 走直连"),
+                        label: format!("整站 {root}（含全部子域）走直连"),
                         description: "对整个主域名及其子域生效（推荐大多数测速/官网场景）".into(),
                         primary: false,
                         style: Some("direct".into()),
@@ -534,7 +534,7 @@ fn build_action_buttons(
                     });
                     actions.push(AssistantActionButton {
                         id: format!("proxy-root-{root}"),
-                        label: format!("根域名 {root} 走代理"),
+                        label: format!("整站 {root}（含全部子域）走代理"),
                         description: "对整个主域名及其子域走主代理组".into(),
                         primary: false,
                         style: Some("proxy".into()),
@@ -987,5 +987,20 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("GEOSITE,cn"));
+    }
+
+    #[test]
+    fn subdomain_action_labels_name_host_and_root() {
+        let input = AnalyzeInput {
+            input: "us-fast.wmxhub.com".into(),
+            as_type: None,
+        };
+        let result = analyze_rule_assistant(&UserConfig::default(), &input);
+        assert_eq!(result.status, "ready");
+        let labels: Vec<&str> = result.actions.iter().map(|a| a.label.as_str()).collect();
+        assert!(labels.iter().any(|l| *l == "仅 us-fast.wmxhub.com 走直连"));
+        assert!(labels.iter().any(|l| *l == "仅 us-fast.wmxhub.com 走代理"));
+        assert!(labels.iter().any(|l| *l == "整站 wmxhub.com（含全部子域）走直连"));
+        assert!(labels.iter().any(|l| *l == "整站 wmxhub.com（含全部子域）走代理"));
     }
 }

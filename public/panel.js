@@ -790,6 +790,38 @@
         const showSavePreview = ref(false);
         const savePreview = ref(null);
         const savePreviewBusy = ref(false);
+        const savePreviewValidationCache = ref(null);
+        const SAVE_PREVIEW_FETCH_TIMEOUT_MS = 20000;
+
+        const subscriptionsPreviewFingerprint = () => {
+          const subs = (config.value.subscriptions || []).map((s) => ({
+            e: s?.enabled !== false,
+            u: s?.url ?? '',
+            n: s?.name ?? '',
+            t: s?.type ?? ''
+          }));
+          return JSON.stringify(subs);
+        };
+
+        const buildSavePreviewFromValidation = (validation, previewChanges, enabledSubscriptions) => {
+          const summary = validation.summary || {};
+          const audit = validation.duplicateAudit;
+          return {
+            local: false,
+            loading: false,
+            loadingGroups: false,
+            validationOk: true,
+            enabledSubscriptions: summary.enabledSubscriptions ?? enabledSubscriptions,
+            nodes: summary.nodes ?? 0,
+            rules: summary.rules ?? 0,
+            policyGroups: summary.proxyGroupNames || [],
+            regionGroups: summary.regionGroups || [],
+            warnings: validation.warnings || [],
+            duplicateText: formatDuplicateAudit(audit),
+            changes: previewChanges,
+            previewError: ''
+          };
+        };
         const duplicateAudit = ref(null);
         const duplicateScanBusy = ref(false);
         const dismissedAlerts = ref({});
@@ -3479,23 +3511,56 @@
         const openSavePreview = async () => {
           const enabledSubscriptions = (config.value.subscriptions || []).filter(s => s && s.enabled !== false).length;
           const previewChanges = computeSavePreviewChanges();
+          const fallbackPolicyGroups = plannedVisibleGroups.value.filter(name => !String(name).includes('自动切换'));
+          const fallbackRegionGroups = ['有节点的国家 · 自动切换', '🌐 未识别 · 自动切换'];
           if (currentUser.value.isGuest || storageMode.value === 'local') {
             savePreview.value = {
               local: true,
               loading: false,
+              loadingGroups: false,
+              validationOk: true,
               enabledSubscriptions,
-              policyGroups: plannedVisibleGroups.value.filter(name => !String(name).includes('自动切换')),
-              regionGroups: ['有节点的国家 · 自动切换', '🌐 未识别 · 自动切换'],
+              policyGroups: fallbackPolicyGroups,
+              regionGroups: fallbackRegionGroups,
               warnings: [],
               duplicateText: '',
-              changes: previewChanges
+              changes: previewChanges,
+              previewError: ''
             };
             showSavePreview.value = true;
             return;
           }
-          savePreviewBusy.value = true;
+
+          const fingerprint = subscriptionsPreviewFingerprint();
+          const cached = savePreviewValidationCache.value;
+          const cacheHit = cached && cached.fingerprint === fingerprint;
+
           showSavePreview.value = true;
-          savePreview.value = { loading: true, local: false, enabledSubscriptions, policyGroups: [], regionGroups: [], warnings: [], changes: previewChanges };
+          savePreview.value = {
+            local: false,
+            loading: false,
+            loadingGroups: !cacheHit,
+            validationOk: !!cacheHit && cached.validationOk,
+            enabledSubscriptions,
+            nodes: cacheHit ? cached.data.nodes : null,
+            rules: cacheHit ? cached.data.rules : null,
+            policyGroups: cacheHit ? cached.data.policyGroups : fallbackPolicyGroups,
+            regionGroups: cacheHit ? cached.data.regionGroups : fallbackRegionGroups,
+            warnings: cacheHit ? cached.data.warnings : [],
+            duplicateText: cacheHit ? cached.data.duplicateText : '',
+            changes: previewChanges,
+            previewError: ''
+          };
+
+          if (cacheHit && cached.data.duplicateAudit) {
+            rememberDuplicateAudit(cached.data.duplicateAudit);
+          }
+          if (cacheHit) {
+            return;
+          }
+
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), SAVE_PREVIEW_FETCH_TIMEOUT_MS);
           try {
             const validationResponse = await fetch('/api/config/validate', {
               method: 'POST',
@@ -3503,40 +3568,51 @@
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token.value}`
               },
-              body: JSON.stringify(config.value)
+              body: JSON.stringify(config.value),
+              signal: controller.signal
             });
             const validation = await validationResponse.json();
             if (!validationResponse.ok || !validation.valid) {
-              showSavePreview.value = false;
-              showToast(validation.error || '配置校验失败，未保存', 'error');
+              savePreview.value = {
+                ...savePreview.value,
+                loadingGroups: false,
+                validationOk: false,
+                previewError: validation.error || '订阅预览未成功，保存时仍会校验配置'
+              };
               return;
             }
-            const summary = validation.summary || {};
-            savePreview.value = {
-              local: false,
-              loading: false,
-              enabledSubscriptions: summary.enabledSubscriptions ?? enabledSubscriptions,
-              nodes: summary.nodes ?? 0,
-              rules: summary.rules ?? 0,
-              policyGroups: summary.proxyGroupNames || [],
-              regionGroups: summary.regionGroups || [],
-              warnings: validation.warnings || [],
-              duplicateText: formatDuplicateAudit(validation.duplicateAudit),
-              changes: computeSavePreviewChanges()
+            const merged = buildSavePreviewFromValidation(validation, computeSavePreviewChanges(), enabledSubscriptions);
+            savePreview.value = merged;
+            savePreviewValidationCache.value = {
+              fingerprint,
+              validationOk: true,
+              data: {
+                nodes: merged.nodes,
+                rules: merged.rules,
+                policyGroups: merged.policyGroups,
+                regionGroups: merged.regionGroups,
+                warnings: merged.warnings,
+                duplicateText: merged.duplicateText,
+                duplicateAudit: validation.duplicateAudit
+              }
             };
             rememberDuplicateAudit(validation.duplicateAudit);
           } catch (err) {
-            showSavePreview.value = false;
-            showToast('无法生成保存预览', 'error');
+            savePreview.value = {
+              ...savePreview.value,
+              loadingGroups: false,
+              validationOk: false,
+              previewError: '订阅预览超时或失败，仍可保存（保存时会重新校验）'
+            };
           } finally {
-            savePreviewBusy.value = false;
+            clearTimeout(timeoutId);
           }
         };
 
         const confirmSavePreview = async () => {
-          if (savePreview.value && savePreview.value.loading) return;
+          const validated = !!(savePreview.value && savePreview.value.validationOk);
           showSavePreview.value = false;
-          await saveConfig(false, true);
+          await saveConfig(false, validated);
         };
 
         // 保存配置 (支持本地 LocalStorage 与云端 AES 加密无缝分支)

@@ -5443,12 +5443,12 @@
           </div>
           <button type="button" @click="showSavePreview = false" class="text-slate-400 hover:text-white text-xl leading-none cursor-pointer">&times;</button>
         </div>
-        <p v-if="savePreview && savePreview.loading" class="text-xs text-slate-400">正在按当前订阅计算…</p>
-        <template v-else-if="savePreview">
+        <template v-if="savePreview">
           <p class="text-xs text-slate-400">
             启用订阅 {{ savePreview.enabledSubscriptions || 0 }}
             <span v-if="savePreview.nodes != null"> · 节点 {{ savePreview.nodes }}</span>
             <span v-if="savePreview.rules != null"> · 规则 {{ savePreview.rules }}</span>
+            <span v-else-if="savePreview.loadingGroups" class="text-slate-500"> · 节点与规则统计计算中…</span>
           </p>
           <div data-testid="save-preview-changes" class="border border-slate-800 rounded-xl bg-slate-950/60 p-3 space-y-2">
             <div class="text-xs font-semibold text-slate-300">本次修改</div>
@@ -5471,17 +5471,20 @@
           </div>
           <div>
             <div class="text-xs text-slate-500 mb-1">策略组</div>
-            <div class="group-preview">
+            <p v-if="savePreview.loadingGroups" class="text-xs text-slate-400">正在按当前订阅计算…</p>
+            <div v-else class="group-preview">
               <span v-for="name in savePreview.policyGroups" :key="name" class="group-chip">{{ name }}</span>
             </div>
           </div>
           <div>
             <div class="text-xs text-slate-500 mb-1">地区组</div>
-            <div class="group-preview">
+            <p v-if="savePreview.loadingGroups" class="text-xs text-slate-400">正在按当前订阅计算…</p>
+            <div v-else class="group-preview">
               <span v-for="name in savePreview.regionGroups" :key="'region-' + name" class="group-chip">{{ name }}</span>
             </div>
             <p v-if="savePreview.local" class="text-xs text-slate-500 mt-1 leading-relaxed">本机保存不拉取节点。具体国家组在下载配置时生成，没有国家的节点进「未识别」。</p>
           </div>
+          <p v-if="savePreview.previewError" class="text-xs text-amber-200/90 leading-relaxed">{{ savePreview.previewError }}</p>
           <p v-if="savePreview.duplicateText" class="text-xs text-amber-200/90 leading-relaxed">{{ savePreview.duplicateText }}</p>
           <ul v-if="savePreview.warnings && savePreview.warnings.length" class="text-xs text-amber-300 space-y-1 leading-relaxed">
             <li v-for="(warning, warningIndex) in savePreview.warnings" :key="warningIndex">{{ warning }}</li>
@@ -5489,7 +5492,7 @@
         </template>
         <div class="flex justify-end gap-2 pt-1">
           <button type="button" @click="showSavePreview = false" class="px-3 py-2 text-xs rounded-xl bg-slate-800 text-slate-300 cursor-pointer">取消</button>
-          <button type="button" @click="confirmSavePreview" :disabled="savePreviewBusy || (savePreview && savePreview.loading)" class="px-3 py-2 text-xs rounded-xl bg-cyan-600 text-white cursor-pointer disabled:opacity-50">确认保存</button>
+          <button type="button" @click="confirmSavePreview" :disabled="saving" class="px-3 py-2 text-xs rounded-xl bg-cyan-600 text-white cursor-pointer disabled:opacity-50">确认保存</button>
         </div>
       </div>
     </div>
