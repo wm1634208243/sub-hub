@@ -133,6 +133,38 @@ fn readme_title_release_badge_and_cargo_version_align() {
 }
 
 #[test]
+fn delete_sub_defers_persist_so_save_preview_lists_removal() {
+    let js = include_str!("../public/panel.js");
+    let start = js
+        .find("const deleteSub = ")
+        .expect("deleteSub handler");
+    let slice = &js[start..start.saturating_add(900)];
+    assert!(
+        slice.contains("markDirty"),
+        "deleteSub should mark config dirty"
+    );
+    assert!(
+        !slice.contains("saveConfig(true)"),
+        "deleteSub must not auto-save (commitSavedConfigBaseline would hide removal in save preview)"
+    );
+}
+
+#[test]
+fn config_change_summary_detects_subscription_removal() {
+    let js = include_str!("../public/panel.js");
+    for needle in [
+        "删除订阅「",
+        "if (!curById.has(id))",
+        "subItems.push({ type: 'remove'",
+    ] {
+        assert!(
+            js.contains(needle),
+            "buildConfigChangeSummary must detect subscription removal (`{needle}`)"
+        );
+    }
+}
+
+#[test]
 fn panel_js_renders_inline_code_in_changelog() {
     let js = include_str!("../public/panel.js");
     assert!(

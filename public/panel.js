@@ -2825,15 +2825,14 @@
           const sub = (config.value.subscriptions || []).find(item => item.id === id);
           const ok = await askConfirm({
             title: '删除订阅',
-            body: `删除「${sub?.name || '这个订阅'}」后，它的节点不会再出现在生成结果里。这一步会立刻保存。`,
+            body: `删除「${sub?.name || '这个订阅'}」后，它的节点不会再出现在生成结果里。点「保存」或「保存发布」后才会写入并发布。`,
             confirmLabel: '删除'
           });
           if (!ok) return;
           config.value.subscriptions = config.value.subscriptions.filter(s => s.id !== id);
-          const saved = await saveConfig(true);
-          if (saved) {
-            showToast('✅ 订阅源已删除并同步保存！');
-          }
+          savePreviewValidationCache.value = null;
+          markDirty();
+          showToast('已移除该订阅；保存发布前可在「保存」预览的「本次修改」中确认');
         };
 
         const toggleSubEnabled = async (sub) => {
