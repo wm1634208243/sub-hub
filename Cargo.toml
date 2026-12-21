@@ -17,7 +17,7 @@ serde_yaml = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip", "brotli"] }
 regex = "1.10"
 lazy_static = "1.5"
-base64 = "0.22"
+base64 = "0.23"
 url = "2.5"
 bcrypt = "0.15"
 aes-gcm = "0.10"
