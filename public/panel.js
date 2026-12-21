@@ -439,6 +439,328 @@
       return next;
     }
 
+    function cloneConfigSnapshot(config) {
+      if (!config) return null;
+      try {
+        return JSON.parse(JSON.stringify(config));
+      } catch {
+        return null;
+      }
+    }
+
+    const SUBSCRIPTION_DIFF_KEYS = ['name', 'url', 'prefix', 'defaultRegion', 'customExpire', 'enabled', 'autoRefreshInterval'];
+
+    function subscriptionPersistView(sub) {
+      if (!sub) return null;
+      return {
+        name: String(sub.name || '').trim(),
+        url: String(sub.url || '').trim(),
+        prefix: String(sub.prefix || '').trim(),
+        defaultRegion: String(sub.defaultRegion || '').trim(),
+        customExpire: String(sub.customExpire || '').trim(),
+        enabled: sub.enabled !== false,
+        autoRefreshInterval: sub.autoRefreshInterval !== undefined ? Number(sub.autoRefreshInterval) : 60
+      };
+    }
+
+    function subscriptionLabel(sub) {
+      const name = (sub?.name || '').trim();
+      if (name) return name;
+      const url = (sub?.url || '').trim();
+      if (url.length > 48) return `${url.slice(0, 45)}…`;
+      return url || '未命名订阅';
+    }
+
+    function subscriptionStableKey(sub, index) {
+      if (sub?.id) return `id:${sub.id}`;
+      const view = subscriptionPersistView(sub);
+      if (view && (view.name || view.url)) return `nu:${view.name}\0${view.url}`;
+      return `idx:${index}`;
+    }
+
+    function normalizedStringList(list) {
+      return Array.from(new Set((list || []).map((item) => String(item || '').trim()).filter(Boolean))).sort();
+    }
+
+    function listsEqual(a, b) {
+      const left = normalizedStringList(a);
+      const right = normalizedStringList(b);
+      if (left.length !== right.length) return false;
+      return left.every((item, idx) => item === right[idx]);
+    }
+
+    function pushRuleListDiff(changes, category, subLabel, baselineList, currentList) {
+      const base = new Set(normalizedStringList(baselineList));
+      const cur = new Set(normalizedStringList(currentList));
+      const added = [...cur].filter((item) => !base.has(item));
+      const removed = [...base].filter((item) => !cur.has(item));
+      if (!added.length && !removed.length) return;
+      const items = [];
+      if (added.length) {
+        const samples = added.slice(0, 5).map((t) => `+${t}`).join('、');
+        const more = added.length > 5 ? ` 等共新增 ${added.length} 条` : `（新增 ${added.length} 条）`;
+        items.push({ type: 'add', text: `${subLabel}新增 ${samples}${added.length > 5 ? more : ''}` });
+      }
+      if (removed.length) {
+        const samples = removed.slice(0, 5).map((t) => `−${t}`).join('、');
+        const more = removed.length > 5 ? ` 等共删除 ${removed.length} 条` : `（删除 ${removed.length} 条）`;
+        items.push({ type: 'remove', text: `${subLabel}删除 ${samples}${removed.length > 5 ? more : ''}` });
+      }
+      if (items.length) changes.push({ category, items });
+    }
+
+    function pushBoolToggle(items, label, baselineVal, currentVal) {
+      const before = baselineVal !== false;
+      const after = currentVal !== false;
+      if (before === after) return;
+      items.push({
+        type: 'toggle',
+        text: `${label}：${after ? '开启' : '关闭'}（原先${before ? '开启' : '关闭'}）`
+      });
+    }
+
+    function platformLabel(code) {
+      const map = { macos: 'macOS', windows: 'Windows', ios: 'iOS', android: 'Android' };
+      return map[code] || code;
+    }
+
+    function buildConfigChangeSummary(baseline, current) {
+      const base = baseline || {};
+      const cur = current || {};
+      const changes = [];
+
+      const subItems = [];
+      const baseSubs = base.subscriptions || [];
+      const curSubs = cur.subscriptions || [];
+      const baseById = new Map();
+      const curById = new Map();
+      baseSubs.forEach((sub, index) => {
+        if (sub?.id) baseById.set(sub.id, { sub, index });
+      });
+      curSubs.forEach((sub, index) => {
+        if (sub?.id) curById.set(sub.id, { sub, index });
+      });
+      const matchedBaseIds = new Set();
+      const matchedCurIds = new Set();
+
+      for (const [id, entry] of curById) {
+        if (!baseById.has(id)) {
+          subItems.push({ type: 'add', text: `新增订阅「${subscriptionLabel(entry.sub)}」` });
+          matchedCurIds.add(id);
+        }
+      }
+      for (const [id, entry] of baseById) {
+        if (!curById.has(id)) {
+          subItems.push({ type: 'remove', text: `删除订阅「${subscriptionLabel(entry.sub)}」` });
+          matchedBaseIds.add(id);
+        }
+      }
+      for (const [id, curEntry] of curById) {
+        const baseEntry = baseById.get(id);
+        if (!baseEntry) continue;
+        matchedBaseIds.add(id);
+        matchedCurIds.add(id);
+        const before = subscriptionPersistView(baseEntry.sub);
+        const after = subscriptionPersistView(curEntry.sub);
+        if (JSON.stringify(before) !== JSON.stringify(after)) {
+          if (before.name !== after.name) {
+            subItems.push({ type: 'toggle', text: `订阅改名：「${before.name || '未命名'}」→「${after.name || '未命名'}」` });
+          } else if (before.url !== after.url) {
+            subItems.push({ type: 'toggle', text: `订阅「${subscriptionLabel(curEntry.sub)}」链接已修改` });
+          } else if (before.enabled !== after.enabled) {
+            subItems.push({
+              type: 'toggle',
+              text: `订阅「${subscriptionLabel(curEntry.sub)}」${after.enabled ? '已启用' : '已停用'}`
+            });
+          } else {
+            subItems.push({ type: 'toggle', text: `订阅「${subscriptionLabel(curEntry.sub)}」设置已调整` });
+          }
+        }
+      }
+
+      const baseOrder = baseSubs.map((sub, index) => subscriptionStableKey(sub, index));
+      const curOrder = curSubs.map((sub, index) => subscriptionStableKey(sub, index));
+      if (baseOrder.length && curOrder.length && baseOrder.join('\n') !== curOrder.join('\n')) {
+        const onlyReorder = subItems.length === 0 || subItems.every((item) => !item.text.includes('新增') && !item.text.includes('删除'));
+        if (onlyReorder || baseOrder.length === curOrder.length) {
+          const sameMultiset = baseOrder.slice().sort().join('\n') === curOrder.slice().sort().join('\n');
+          if (sameMultiset) {
+            subItems.push({ type: 'toggle', text: '订阅顺序已调整' });
+          }
+        }
+      }
+
+      if (subItems.length) changes.push({ category: '订阅', items: subItems });
+
+      const proxyRuleDefs = [
+        { key: 'proxyDomains', label: '域名' },
+        { key: 'proxyKeywords', label: '关键词' },
+        { key: 'proxyIps', label: 'IP' },
+        { key: 'proxyProcesses', label: '进程' }
+      ];
+      const directRuleDefs = [
+        { key: 'directDomains', label: '域名' },
+        { key: 'directKeywords', label: '关键词' },
+        { key: 'directIps', label: 'IP' },
+        { key: 'directProcesses', label: '进程' }
+      ];
+      for (const def of proxyRuleDefs) {
+        pushRuleListDiff(changes, '分流规则 · 强制代理', `${def.label} `, base[def.key], cur[def.key]);
+      }
+      for (const def of directRuleDefs) {
+        pushRuleListDiff(changes, '分流规则 · 直连', `${def.label} `, base[def.key], cur[def.key]);
+      }
+
+      const fakeItems = [];
+      if (!listsEqual(base.fakeIpFilter, cur.fakeIpFilter)) {
+        const baseSet = new Set(normalizedStringList(base.fakeIpFilter));
+        const curSet = new Set(normalizedStringList(cur.fakeIpFilter));
+        const added = [...curSet].filter((x) => !baseSet.has(x));
+        const removed = [...baseSet].filter((x) => !curSet.has(x));
+        if (added.length) {
+          const samples = added.slice(0, 5).join('、');
+          fakeItems.push({ type: 'add', text: `Fake-IP 排除新增：${samples}${added.length > 5 ? ` 等 ${added.length} 条` : ''}` });
+        }
+        if (removed.length) {
+          const samples = removed.slice(0, 5).join('、');
+          fakeItems.push({ type: 'remove', text: `Fake-IP 排除删除：${samples}${removed.length > 5 ? ` 等 ${removed.length} 条` : ''}` });
+        }
+      }
+      if (fakeItems.length) changes.push({ category: 'Fake-IP', items: fakeItems });
+
+      const dnsItems = [];
+      if (!listsEqual(base.nameservers, cur.nameservers)) {
+        dnsItems.push({ type: 'toggle', text: 'DNS 主解析服务器列表已修改' });
+      }
+      if (!listsEqual(base.fallbackDns, cur.fallbackDns)) {
+        dnsItems.push({ type: 'toggle', text: 'DNS 后备解析（DoH 等）列表已修改' });
+      }
+      if (dnsItems.length) changes.push({ category: 'DNS', items: dnsItems });
+
+      const sceneItems = [];
+      const sceneGroupDefs = [
+        { enableKey: 'enableAiGroup', label: '🤖 AI 专线' },
+        { enableKey: 'enableMediaGroup', label: '🎬 国际流媒体' },
+        { enableKey: 'enableTelegramGroup', label: '📲 Telegram' },
+        { enableKey: 'enableGameGroup', label: '🎮 游戏平台' },
+        { enableKey: 'enableAppleGroup', label: '🍎 Apple / 微软' },
+        { enableKey: 'enableAdBlock', label: '广告拦截' },
+        { enableKey: 'enableFinalGroup', label: '🐟 漏网之鱼' }
+      ];
+      for (const def of sceneGroupDefs) {
+        pushBoolToggle(sceneItems, `场景组 ${def.label}`, base[def.enableKey], cur[def.enableKey]);
+      }
+      const poolDefs = [
+        { key: 'scenarioAiPool', label: '🤖 AI 场景池' },
+        { key: 'scenarioMediaPool', label: '🎬 流媒体场景池' },
+        { key: 'scenarioTelegramPool', label: '📲 Telegram 场景池' },
+        { key: 'scenarioGamePool', label: '🎮 游戏场景池' }
+      ];
+      for (const def of poolDefs) {
+        const bPool = base[def.key] || {};
+        const cPool = cur[def.key] || {};
+        pushBoolToggle(sceneItems, `${def.label}`, bPool.enabled, cPool.enabled);
+        if (!listsEqual(bPool.regions, cPool.regions)) {
+          sceneItems.push({ type: 'toggle', text: `${def.label}地区筛选已修改` });
+        }
+        if (String(bPool.includeKeywords || '').trim() !== String(cPool.includeKeywords || '').trim()
+          || String(bPool.excludeKeywords || '').trim() !== String(cPool.excludeKeywords || '').trim()) {
+          sceneItems.push({ type: 'toggle', text: `${def.label}关键词条件已修改` });
+        }
+      }
+      if (sceneItems.length) changes.push({ category: '场景策略', items: sceneItems });
+
+      const kernelItems = [];
+      const kernelToggles = [
+        { key: 'enableSniffer', label: '域名嗅探' },
+        { key: 'enableTcpConcurrent', label: 'TCP 并发' },
+        { key: 'enableNoResolve', label: '跳过 DNS 解析 (no-resolve)' },
+        { key: 'enableUnifiedDelay', label: '统一延迟测速' },
+        { key: 'enableProcessStrict', label: '严格进程匹配' }
+      ];
+      for (const def of kernelToggles) {
+        pushBoolToggle(kernelItems, def.label, base[def.key], cur[def.key]);
+      }
+      if (kernelItems.length) changes.push({ category: '内核调优', items: kernelItems });
+
+      const policyItems = [];
+      const baseFallback = String(base.fallbackRule || 'DIRECT').toUpperCase();
+      const curFallback = String(cur.fallbackRule || 'DIRECT').toUpperCase();
+      if (baseFallback !== curFallback) {
+        const label = (v) => (v === 'PROXY' ? '走代理' : '直连');
+        policyItems.push({ type: 'toggle', text: `兜底策略：${label(curFallback)}（原先${label(baseFallback)}）` });
+      }
+      pushBoolToggle(policyItems, 'GEOSITE 中国直连', base.enableGeoSiteCn, cur.enableGeoSiteCn);
+      pushBoolToggle(policyItems, 'GEOIP 中国直连', base.enableGeoIpCn, cur.enableGeoIpCn);
+      pushBoolToggle(policyItems, 'Loyalsoldier 规则集', base.enableLoyalsoldier, cur.enableLoyalsoldier);
+      const baseMain = (base.customProxyGroupName || '').trim();
+      const curMain = (cur.customProxyGroupName || '').trim();
+      if (baseMain !== curMain) {
+        policyItems.push({
+          type: 'toggle',
+          text: `主策略组名称：${curMain || '默认「节点选择」'}（原先 ${baseMain || '默认'}）`
+        });
+      }
+      const basePlatforms = normalizedStringList(base.targetPlatforms);
+      const curPlatforms = normalizedStringList(cur.targetPlatforms);
+      if (basePlatforms.join(',') !== curPlatforms.join(',')) {
+        policyItems.push({
+          type: 'toggle',
+          text: `目标平台：${curPlatforms.map(platformLabel).join('、') || '无'}（原先 ${basePlatforms.map(platformLabel).join('、') || '无'}）`
+        });
+      }
+      pushBoolToggle(policyItems, 'UA 自动识别平台', base.enableAutoPlatformDetect, cur.enableAutoPlatformDetect);
+      if (policyItems.length) changes.push({ category: '基础策略', items: policyItems });
+
+      const speedItems = [];
+      if (base.healthProbeLayer !== cur.healthProbeLayer) {
+        const layerLabel = (v) => (v === 'http' ? '端口+可用性' : '只测端口');
+        speedItems.push({ type: 'toggle', text: `健康检查：${layerLabel(cur.healthProbeLayer)}（原先 ${layerLabel(base.healthProbeLayer)}）` });
+      }
+      pushBoolToggle(speedItems, '快速生成（跳过测速）', base.fastGenerate, cur.fastGenerate);
+      pushBoolToggle(speedItems, '剔除无效节点', base.enableDeadNodeFilter, cur.enableDeadNodeFilter);
+      pushBoolToggle(speedItems, '按延迟排序', base.enableLatencySort, cur.enableLatencySort);
+      pushBoolToggle(speedItems, '节点去重', base.deduplicateNodes, cur.deduplicateNodes);
+      if ((base.autoTestScope || 'all') !== (cur.autoTestScope || 'all')) {
+        const scopeLabel = (v) => (v === 'custom' ? '指定地区' : '全地区');
+        speedItems.push({ type: 'toggle', text: `自动测速范围：${scopeLabel(cur.autoTestScope)}` });
+      }
+      if (!listsEqual(base.excludedAutoTestNodes, cur.excludedAutoTestNodes)) {
+        speedItems.push({ type: 'toggle', text: '自动测速排除节点列表已修改' });
+      }
+      if (speedItems.length) changes.push({ category: '测速与节点', items: speedItems });
+
+      const renameItems = [];
+      pushBoolToggle(renameItems, '自动加国旗', base.enableAutoFlags, cur.enableAutoFlags);
+      pushBoolToggle(renameItems, '清洗广告/倍率', base.enableCleanAdAndRate, cur.enableCleanAdAndRate);
+      pushBoolToggle(renameItems, 'GeoIP 查国家', base.enableGeoIpLookup, cur.enableGeoIpLookup);
+      const baseRules = (base.customRenameRules || []).length;
+      const curRules = (cur.customRenameRules || []).length;
+      if (baseRules !== curRules) {
+        renameItems.push({ type: 'toggle', text: `自定义重命名规则：${curRules} 条（原先 ${baseRules} 条）` });
+      }
+      if (renameItems.length) changes.push({ category: '节点命名', items: renameItems });
+
+      const modeBase = base.mode === 'custom' ? 'custom' : 'gui';
+      const modeCur = cur.mode === 'custom' ? 'custom' : 'gui';
+      if (modeBase !== modeCur) {
+        changes.push({
+          category: '编辑模式',
+          items: [{ type: 'toggle', text: `已切换为${modeCur === 'custom' ? '自定义 JS' : '图形界面'}模式` }]
+        });
+      }
+      const scriptBase = String(base.customScript || '');
+      const scriptCur = String(cur.customScript || '');
+      if (scriptBase !== scriptCur) {
+        changes.push({
+          category: '自定义脚本',
+          items: [{ type: 'toggle', text: 'JS 脚本有改动' }]
+        });
+      }
+
+      return changes;
+    }
+
     const app = createApp({
       components: { RuleSectionCard },
       setup() {
@@ -539,6 +861,11 @@
         const clientRulesSubTab = ref('verge'); // 'verge' | 'mihomo_party' | 'stash'
         const clientSubsSubTab = ref('clash'); // 'clash' | 'shadowrocket' | 'singbox' | 'surge'
         const isDirty = ref(false);
+        const savedConfigBaseline = ref(null);
+        const commitSavedConfigBaseline = () => {
+          savedConfigBaseline.value = cloneConfigSnapshot(config.value);
+        };
+        const computeSavePreviewChanges = () => buildConfigChangeSummary(savedConfigBaseline.value, config.value);
 
         const availableAutoTestRegions = [
           { code: 'HK', name: '香港', flag: '🇭🇰' },
@@ -2716,6 +3043,7 @@
             isDirty.value = false;
             await updateEditorContent();
             scheduleRulePreviewRefresh();
+            commitSavedConfigBaseline();
             return;
           }
 
@@ -2772,6 +3100,7 @@
               }
               await updateEditorContent();
               scheduleRulePreviewRefresh();
+              commitSavedConfigBaseline();
             } else if (res.status === 401 || res.status === 403) {
               logout();
             }
@@ -2814,8 +3143,10 @@
             const result = await restored.json();
             if (!restored.ok || !result.success) throw new Error(result.error || '回滚失败');
             config.value = result.config;
+            ['scenarioAiPool', 'scenarioMediaPool', 'scenarioTelegramPool', 'scenarioGamePool'].forEach(ensureScenarioPool);
             isDirty.value = false;
             await updateEditorContent();
+            commitSavedConfigBaseline();
             showToast('配置已回滚并生效');
           } catch (error) {
             showToast(error.message || '配置回滚失败', 'error');
@@ -3147,6 +3478,7 @@
 
         const openSavePreview = async () => {
           const enabledSubscriptions = (config.value.subscriptions || []).filter(s => s && s.enabled !== false).length;
+          const previewChanges = computeSavePreviewChanges();
           if (currentUser.value.isGuest || storageMode.value === 'local') {
             savePreview.value = {
               local: true,
@@ -3155,14 +3487,15 @@
               policyGroups: plannedVisibleGroups.value.filter(name => !String(name).includes('自动切换')),
               regionGroups: ['有节点的国家 · 自动切换', '🌐 未识别 · 自动切换'],
               warnings: [],
-              duplicateText: ''
+              duplicateText: '',
+              changes: previewChanges
             };
             showSavePreview.value = true;
             return;
           }
           savePreviewBusy.value = true;
           showSavePreview.value = true;
-          savePreview.value = { loading: true, local: false, enabledSubscriptions, policyGroups: [], regionGroups: [], warnings: [] };
+          savePreview.value = { loading: true, local: false, enabledSubscriptions, policyGroups: [], regionGroups: [], warnings: [], changes: previewChanges };
           try {
             const validationResponse = await fetch('/api/config/validate', {
               method: 'POST',
@@ -3188,7 +3521,8 @@
               policyGroups: summary.proxyGroupNames || [],
               regionGroups: summary.regionGroups || [],
               warnings: validation.warnings || [],
-              duplicateText: formatDuplicateAudit(validation.duplicateAudit)
+              duplicateText: formatDuplicateAudit(validation.duplicateAudit),
+              changes: computeSavePreviewChanges()
             };
             rememberDuplicateAudit(validation.duplicateAudit);
           } catch (err) {
@@ -3217,6 +3551,7 @@
               const key = getLocalStorageKey();
               localStorage.setItem(key, JSON.stringify(config.value));
               isDirty.value = false;
+              commitSavedConfigBaseline();
               if (!silent) {
                 showToast('本机配置已保存在这个浏览器。');
               }
@@ -3257,6 +3592,7 @@
                 config.value.revision = data.revision;
               }
               isDirty.value = false;
+              commitSavedConfigBaseline();
               if (!silent) {
                 showToast('配置已发布！订阅直链即刻生效');
               }

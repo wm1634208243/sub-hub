@@ -42,6 +42,9 @@ fn panel_js_exposes_traffic_and_duplicate_controls() {
         "configHistoryPickerDialog",
         "askConfigHistoryPick",
         "formatConfigHistorySavedAt",
+        "buildConfigChangeSummary",
+        "commitSavedConfigBaseline",
+        "savedConfigBaseline",
     ] {
         assert!(js.contains(needle), "panel.js must contain `{needle}`");
     }
@@ -79,6 +82,8 @@ fn index_html_wires_panel_assets_and_vendor_scripts() {
     assert!(html.contains("data-testid=\"domain-settings-card\""));
     assert!(html.contains("data-testid=\"allow-registration-settings\""));
     assert!(html.contains("data-testid=\"config-history-picker-dialog\""));
+    assert!(html.contains("data-testid=\"save-preview-changes\""));
+    assert!(html.contains("本次修改"));
     assert!(html.contains("data-testid=\"config-history-picker-item\""));
     assert!(html.contains("domain-reverse-proxy-guide"));
     assert!(!html.contains("一键配置 SSL/端口"));

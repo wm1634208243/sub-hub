@@ -5450,6 +5450,25 @@
             <span v-if="savePreview.nodes != null"> · 节点 {{ savePreview.nodes }}</span>
             <span v-if="savePreview.rules != null"> · 规则 {{ savePreview.rules }}</span>
           </p>
+          <div data-testid="save-preview-changes" class="border border-slate-800 rounded-xl bg-slate-950/60 p-3 space-y-2">
+            <div class="text-xs font-semibold text-slate-300">本次修改</div>
+            <p v-if="!savePreview.changes || !savePreview.changes.length" class="text-xs text-slate-500 leading-relaxed">与上次保存相比，配置项无变化（仍会保存并发布当前状态）</p>
+            <div v-else class="max-h-40 overflow-y-auto custom-scrollbar space-y-2 pr-1">
+              <div v-for="(group, groupIndex) in savePreview.changes" :key="'chg-' + groupIndex">
+                <div class="text-[11px] text-slate-500 mb-0.5">{{ group.category }}</div>
+                <ul class="space-y-0.5">
+                  <li
+                    v-for="(item, itemIndex) in group.items"
+                    :key="'chg-item-' + groupIndex + '-' + itemIndex"
+                    class="text-xs leading-relaxed"
+                    :class="item.type === 'add' ? 'text-emerald-400' : item.type === 'remove' ? 'text-rose-400' : 'text-amber-300'"
+                  >
+                    <span class="font-mono mr-1">{{ item.type === 'add' ? '+' : item.type === 'remove' ? '−' : '~' }}</span>{{ item.text }}
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
           <div>
             <div class="text-xs text-slate-500 mb-1">策略组</div>
             <div class="group-preview">
