@@ -136,7 +136,11 @@ fn readme_title_release_badge_and_cargo_version_align() {
 fn delete_sub_defers_persist_so_save_preview_lists_removal() {
     let js = include_str!("../public/panel.js");
     let start = js.find("const deleteSub = ").expect("deleteSub handler");
-    let slice = &js[start..start.saturating_add(900)];
+    let rest = &js[start..];
+    let end = rest
+        .find("const toggleSubEnabled")
+        .expect("toggleSubEnabled follows deleteSub");
+    let slice = &rest[..end];
     assert!(
         slice.contains("markDirty"),
         "deleteSub should mark config dirty"
