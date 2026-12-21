@@ -998,13 +998,9 @@ mod tests {
         let result = analyze_rule_assistant(&UserConfig::default(), &input);
         assert_eq!(result.status, "ready");
         let labels: Vec<&str> = result.actions.iter().map(|a| a.label.as_str()).collect();
-        assert!(labels.iter().any(|l| *l == "仅 us-fast.wmxhub.com 走直连"));
-        assert!(labels.iter().any(|l| *l == "仅 us-fast.wmxhub.com 走代理"));
-        assert!(labels
-            .iter()
-            .any(|l| *l == "整站 wmxhub.com（含全部子域）走直连"));
-        assert!(labels
-            .iter()
-            .any(|l| *l == "整站 wmxhub.com（含全部子域）走代理"));
+        assert!(labels.contains(&"仅 us-fast.wmxhub.com 走直连"));
+        assert!(labels.contains(&"仅 us-fast.wmxhub.com 走代理"));
+        assert!(labels.contains(&"整站 wmxhub.com（含全部子域）走直连"));
+        assert!(labels.contains(&"整站 wmxhub.com（含全部子域）走代理"));
     }
 }
