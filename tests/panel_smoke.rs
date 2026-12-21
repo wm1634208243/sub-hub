@@ -135,9 +135,7 @@ fn readme_title_release_badge_and_cargo_version_align() {
 #[test]
 fn delete_sub_defers_persist_so_save_preview_lists_removal() {
     let js = include_str!("../public/panel.js");
-    let start = js
-        .find("const deleteSub = ")
-        .expect("deleteSub handler");
+    let start = js.find("const deleteSub = ").expect("deleteSub handler");
     let slice = &js[start..start.saturating_add(900)];
     assert!(
         slice.contains("markDirty"),
