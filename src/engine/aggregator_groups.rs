@@ -102,23 +102,121 @@ pub fn filter_scenario_pool_nodes(
     candidates
 }
 
-/// Stable partition: keep relative order within each kind, list `select` groups last.
-pub(crate) fn sort_proxy_groups_selectors_last(proxy_groups: &mut Vec<serde_json::Value>) {
-    let mut non_select = Vec::with_capacity(proxy_groups.len());
-    let mut select_groups = Vec::new();
-    for group in proxy_groups.drain(..) {
-        let is_select = group
-            .get("type")
-            .and_then(|value| value.as_str())
-            .is_some_and(|group_type| group_type == "select");
-        if is_select {
-            select_groups.push(group);
+/// Reorder members inside the top-level node-select group: url-test / auto pool names first,
+/// nested `select` groups last, keeping `DIRECT` at the end when it was already last.
+pub(crate) fn sort_node_select_group_members(
+    proxy_groups: &mut [serde_json::Value],
+    node_select_group_name: &str,
+) {
+    let group_types: HashMap<String, String> = proxy_groups
+        .iter()
+        .filter_map(|group| {
+            let name = group.get("name")?.as_str()?;
+            let group_type = group.get("type")?.as_str()?;
+            Some((name.to_owned(), group_type.to_owned()))
+        })
+        .collect();
+
+    let Some(group) = proxy_groups.iter_mut().find(|group| {
+        group.get("name").and_then(|value| value.as_str()) == Some(node_select_group_name)
+    }) else {
+        return;
+    };
+    let Some(members) = group
+        .get_mut("proxies")
+        .and_then(|value| value.as_array_mut())
+    else {
+        return;
+    };
+
+    let direct_last = members
+        .last()
+        .and_then(|value| value.as_str())
+        .is_some_and(|name| name == "DIRECT");
+
+    let mut non_select = Vec::with_capacity(members.len());
+    let mut nested_select = Vec::new();
+    let mut direct = None;
+
+    for member in members.drain(..) {
+        let Some(name) = member.as_str() else {
+            non_select.push(member);
+            continue;
+        };
+        if direct_last && name == "DIRECT" {
+            direct = Some(member);
+            continue;
+        }
+        if group_types
+            .get(name)
+            .is_some_and(|group_type| group_type == "select")
+        {
+            nested_select.push(member);
         } else {
-            non_select.push(group);
+            non_select.push(member);
         }
     }
-    non_select.append(&mut select_groups);
-    *proxy_groups = non_select;
+
+    non_select.append(&mut nested_select);
+    if let Some(direct_member) = direct {
+        non_select.push(direct_member);
+    }
+    *members = non_select;
+}
+
+#[cfg(test)]
+mod sort_node_select_tests {
+    use super::*;
+
+    #[test]
+    fn node_select_members_put_nested_selectors_before_trailing_direct() {
+        let manual = "🎯 手动选择 · 固定线路";
+        let mut proxy_groups = vec![
+            serde_json::json!({
+                "name": "🚀 节点选择",
+                "type": "select",
+                "proxies": [
+                    manual,
+                    "⚡ 自动优选 · 自动切换",
+                    "🇭🇰 香港 · 自动切换",
+                    "DIRECT"
+                ]
+            }),
+            serde_json::json!({
+                "name": "⚡ 自动优选 · 自动切换",
+                "type": "url-test",
+                "proxies": ["node-a"]
+            }),
+            serde_json::json!({
+                "name": "🇭🇰 香港 · 自动切换",
+                "type": "url-test",
+                "proxies": ["node-a"]
+            }),
+            serde_json::json!({
+                "name": manual,
+                "type": "select",
+                "proxies": ["node-a"]
+            }),
+        ];
+
+        sort_node_select_group_members(&mut proxy_groups, "🚀 节点选择");
+
+        let members: Vec<&str> = proxy_groups[0]["proxies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            members,
+            vec![
+                "⚡ 自动优选 · 自动切换",
+                "🇭🇰 香港 · 自动切换",
+                manual,
+                "DIRECT"
+            ]
+        );
+    }
 }
 
 pub(crate) fn push_scenario_group(

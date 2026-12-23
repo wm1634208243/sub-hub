@@ -25,8 +25,8 @@ pub use clash::sanitize_proxy_node_for_clash;
 pub use groups::format_bytes_human;
 use groups::unique_node_name;
 use groups::{
-    mark_failed_nodes, push_scenario_group, push_unique_group_node,
-    sort_proxy_groups_selectors_last, url_test_group,
+    mark_failed_nodes, push_scenario_group, push_unique_group_node, sort_node_select_group_members,
+    url_test_group,
 };
 pub use probe::*;
 
@@ -593,7 +593,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         vec!["DIRECT".into()]
     };
 
-    // 3. Construct Proxy Groups (url-test / 自动切换在前，带选择器的策略组统一排在最后)
+    // 3. Construct Proxy Groups (极简核心策略组排布：主控置顶，场景分流组紧随)
     let mut proxy_groups: Vec<serde_json::Value> = Vec::new();
 
     // 3.1 Per-Subscription Auto Groups
@@ -608,7 +608,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         }
     }
 
-    // 3.2 🚀 节点选择 (Master Selector — 输出时与所有 select 组一起排在 url-test 之后)
+    // 3.2 🚀 节点选择 (Master Selector - 置顶展示)
     let manual_selector_name = "🎯 手动选择 · 固定线路";
     let auto_selector_name = "⚡ 自动优选 · 自动切换";
     let mut master_selector_proxies = Vec::new();
@@ -954,7 +954,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         );
     }
 
-    sort_proxy_groups_selectors_last(&mut proxy_groups);
+    sort_node_select_group_members(&mut proxy_groups, main_proxy_group);
 
     // Collect all valid proxy names strictly from cleaned_proxies and proxy_groups
     let mut valid_target_names: HashSet<String> = HashSet::new();
@@ -1069,25 +1069,13 @@ mod tests {
         candidate.is_file().then_some(candidate)
     }
 
-    fn assert_selector_groups_listed_last(groups: &serde_yaml::Sequence) {
-        let mut last_non_select: Option<usize> = None;
-        let mut first_select: Option<usize> = None;
-        for (index, group) in groups.iter().enumerate() {
-            match group.get("type").and_then(|value| value.as_str()) {
-                Some("select") => {
-                    if first_select.is_none() {
-                        first_select = Some(index);
-                    }
-                }
-                _ => last_non_select = Some(index),
-            }
-        }
-        if let (Some(last_non_select), Some(first_select)) = (last_non_select, first_select) {
-            assert!(
-                first_select > last_non_select,
-                "selector-type proxy groups must appear after url-test and other non-select groups"
-            );
-        }
+    fn master_select_member_index(master: &serde_yaml::Value, member: &str) -> usize {
+        master["proxies"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .position(|candidate| candidate == member)
+            .unwrap_or_else(|| panic!("master node-select missing member {member}"))
     }
 
     #[test]
@@ -1315,7 +1303,6 @@ mod tests {
         );
 
         let groups = yaml["proxy-groups"].as_sequence().unwrap();
-        assert_selector_groups_listed_last(groups);
         let master_index = groups
             .iter()
             .position(|group| group["name"] == "🚀 节点选择")
@@ -1325,8 +1312,8 @@ mod tests {
             .position(|group| group["name"] == "🇭🇰 香港 · 自动切换")
             .expect("region url-test must exist");
         assert!(
-            region_index < master_index,
-            "region url-test groups should appear before selector groups in Clash UI"
+            master_index < region_index,
+            "master node-select should remain before region url-test groups in the group list"
         );
 
         for source_name in [
@@ -1348,13 +1335,28 @@ mod tests {
         assert!(!master_candidates
             .iter()
             .any(|candidate| candidate.as_str() == node_names.first().copied()));
+        let manual_selector_name = "🎯 手动选择 · 固定线路";
+        let region_group_name = "🇭🇰 香港 · 自动切换";
+        let auto_selector_name = "⚡ 自动优选 · 自动切换";
         assert!(master_candidates
             .iter()
-            .any(|candidate| candidate == "🎯 手动选择 · 固定线路"));
-        let region_group_name = "🇭🇰 香港 · 自动切换";
+            .any(|candidate| candidate == manual_selector_name));
         assert!(master_candidates
             .iter()
             .any(|candidate| candidate == region_group_name));
+        let manual_pos = master_select_member_index(master, manual_selector_name);
+        let direct_pos = master_select_member_index(master, "DIRECT");
+        assert!(
+            master_select_member_index(master, auto_selector_name) < manual_pos
+                && master_select_member_index(master, region_group_name) < manual_pos,
+            "url-test auto groups must precede nested manual selector inside master node-select"
+        );
+        assert_eq!(
+            direct_pos,
+            master_candidates.len() - 1,
+            "DIRECT should stay last inside master node-select"
+        );
+        assert!(manual_pos < direct_pos);
 
         let region_group = groups
             .iter()
