@@ -25,8 +25,8 @@ pub use clash::sanitize_proxy_node_for_clash;
 pub use groups::format_bytes_human;
 use groups::unique_node_name;
 use groups::{
-    mark_failed_nodes, push_scenario_group, push_unique_group_node, sort_proxy_groups_selectors_last,
-    url_test_group,
+    mark_failed_nodes, push_scenario_group, push_unique_group_node,
+    sort_proxy_groups_selectors_last, url_test_group,
 };
 pub use probe::*;
 
