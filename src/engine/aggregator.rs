@@ -24,7 +24,10 @@ mod probe;
 pub use clash::sanitize_proxy_node_for_clash;
 pub use groups::format_bytes_human;
 use groups::unique_node_name;
-use groups::{mark_failed_nodes, push_scenario_group, push_unique_group_node, url_test_group};
+use groups::{
+    mark_failed_nodes, push_scenario_group, push_unique_group_node, sort_proxy_groups_selectors_last,
+    url_test_group,
+};
 pub use probe::*;
 
 pub struct AggregatedResult {
@@ -590,7 +593,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         vec!["DIRECT".into()]
     };
 
-    // 3. Construct Proxy Groups (极简核心策略组排布：主控置顶，场景分流组紧随)
+    // 3. Construct Proxy Groups (url-test / 自动切换在前，带选择器的策略组统一排在最后)
     let mut proxy_groups: Vec<serde_json::Value> = Vec::new();
 
     // 3.1 Per-Subscription Auto Groups
@@ -605,7 +608,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         }
     }
 
-    // 3.2 🚀 节点选择 (Master Selector - 置顶展示)
+    // 3.2 🚀 节点选择 (Master Selector — 输出时与所有 select 组一起排在 url-test 之后)
     let manual_selector_name = "🎯 手动选择 · 固定线路";
     let auto_selector_name = "⚡ 自动优选 · 自动切换";
     let mut master_selector_proxies = Vec::new();
@@ -951,6 +954,8 @@ pub async fn aggregate_clash_yaml_with_cache(
         );
     }
 
+    sort_proxy_groups_selectors_last(&mut proxy_groups);
+
     // Collect all valid proxy names strictly from cleaned_proxies and proxy_groups
     let mut valid_target_names: HashSet<String> = HashSet::new();
     valid_target_names.insert("DIRECT".to_string());
@@ -1062,6 +1067,27 @@ mod tests {
         let path = std::env::var("SUBHUB_MIHOMO_BIN").unwrap_or_else(|_| "/tmp/mihomo".into());
         let candidate = std::path::PathBuf::from(path);
         candidate.is_file().then_some(candidate)
+    }
+
+    fn assert_selector_groups_listed_last(groups: &serde_yaml::Sequence) {
+        let mut last_non_select: Option<usize> = None;
+        let mut first_select: Option<usize> = None;
+        for (index, group) in groups.iter().enumerate() {
+            match group.get("type").and_then(|value| value.as_str()) {
+                Some("select") => {
+                    if first_select.is_none() {
+                        first_select = Some(index);
+                    }
+                }
+                _ => last_non_select = Some(index),
+            }
+        }
+        if let (Some(last_non_select), Some(first_select)) = (last_non_select, first_select) {
+            assert!(
+                first_select > last_non_select,
+                "selector-type proxy groups must appear after url-test and other non-select groups"
+            );
+        }
     }
 
     #[test]
@@ -1289,6 +1315,20 @@ mod tests {
         );
 
         let groups = yaml["proxy-groups"].as_sequence().unwrap();
+        assert_selector_groups_listed_last(groups);
+        let master_index = groups
+            .iter()
+            .position(|group| group["name"] == "🚀 节点选择")
+            .expect("master selector must exist");
+        let region_index = groups
+            .iter()
+            .position(|group| group["name"] == "🇭🇰 香港 · 自动切换")
+            .expect("region url-test must exist");
+        assert!(
+            region_index < master_index,
+            "region url-test groups should appear before selector groups in Clash UI"
+        );
+
         for source_name in [
             "⚡ 优选 · Source A · 自动切换",
             "⚡ 优选 · Source B · 自动切换",

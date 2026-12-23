@@ -102,6 +102,25 @@ pub fn filter_scenario_pool_nodes(
     candidates
 }
 
+/// Stable partition: keep relative order within each kind, list `select` groups last.
+pub(crate) fn sort_proxy_groups_selectors_last(proxy_groups: &mut Vec<serde_json::Value>) {
+    let mut non_select = Vec::with_capacity(proxy_groups.len());
+    let mut select_groups = Vec::new();
+    for group in proxy_groups.drain(..) {
+        let is_select = group
+            .get("type")
+            .and_then(|value| value.as_str())
+            .is_some_and(|group_type| group_type == "select");
+        if is_select {
+            select_groups.push(group);
+        } else {
+            non_select.push(group);
+        }
+    }
+    non_select.append(&mut select_groups);
+    *proxy_groups = non_select;
+}
+
 pub(crate) fn push_scenario_group(
     proxy_groups: &mut Vec<serde_json::Value>,
     select_name: &str,
