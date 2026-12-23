@@ -42,6 +42,7 @@ const DOMESTIC_PROCESSES: &[&str] = &[
     "QQMusic",
     "KugouMusic",
     "WeChat",
+    "QQ",
     "企业微信",
     "DingTalk",
     "Feishu",
@@ -131,10 +132,6 @@ pub fn build_rules(config: &UserConfig, options: &RuleBuildOptions) -> CompiledR
     let no_resolve = config.enable_no_resolve;
     let mut head = Vec::new();
 
-    // UDP/443 (QUIC) is rejected before any routing so video apps fall back to
-    // TCP instead of stalling on lossy proxied QUIC. This stays a single rule.
-    head.push("AND,((NETWORK,udp),(DST-PORT,443)),REJECT".into());
-
     for ip in non_empty(&config.direct_ips) {
         head.push(ip_rule("IP-CIDR", ip, "DIRECT", no_resolve));
     }
@@ -168,6 +165,13 @@ pub fn build_rules(config: &UserConfig, options: &RuleBuildOptions) -> CompiledR
         // geosite.dat. One trie lookup instead of a text rule-provider.
         head.push("GEOSITE,category-ads-all,REJECT".into());
     }
+
+    // Direct apps and mainland destinations keep QUIC. Rejecting UDP/443 before
+    // those rules made WeChat, QQ and other domestic apps stall, then retry on
+    // TCP. Remaining QUIC is still rejected here so proxied sites fall back to
+    // TCP instead of hanging on lossy proxy UDP.
+    push_direct_quic_rules(&mut head, config, options.allow_process_rules);
+    head.push(QUIC_REJECT_RULE.into());
 
     if config.enable_ai_group {
         head.push("DOMAIN-SUFFIX,copilot.microsoft.com,🤖 AI 专线".into());
@@ -299,6 +303,58 @@ fn ip_rule(kind: &str, value: &str, policy: &str, no_resolve: bool) -> String {
         format!("{kind},{value},{policy},no-resolve")
     } else {
         format!("{kind},{value},{policy}")
+    }
+}
+
+const QUIC_REJECT_RULE: &str = "AND,((NETWORK,udp),(DST-PORT,443)),REJECT";
+
+fn quic_direct_rule(matcher: &str) -> String {
+    format!("AND,((NETWORK,udp),(DST-PORT,443),({matcher})),DIRECT")
+}
+
+fn push_direct_quic_rules(head: &mut Vec<String>, config: &UserConfig, allow_process_rules: bool) {
+    for ip in non_empty(&config.direct_ips) {
+        let matcher = if config.enable_no_resolve {
+            format!("IP-CIDR,{ip},no-resolve")
+        } else {
+            format!("IP-CIDR,{ip}")
+        };
+        head.push(quic_direct_rule(&matcher));
+    }
+    if allow_process_rules {
+        for process in non_empty(&config.direct_processes) {
+            head.push(quic_direct_rule(&format!("PROCESS-NAME,{process}")));
+        }
+        for process in DOMESTIC_PROCESSES {
+            head.push(quic_direct_rule(&format!("PROCESS-NAME,{process}")));
+        }
+    }
+    for keyword in non_empty(&config.direct_keywords) {
+        head.push(quic_direct_rule(&format!("DOMAIN-KEYWORD,{keyword}")));
+    }
+    head.push(quic_direct_rule(&format!(
+        "DOMAIN-SUFFIX,{BUILTIN_DIRECT_WMXHUB_SUFFIX}"
+    )));
+    for domain in non_empty(&config.direct_domains) {
+        head.push(quic_direct_rule(&format!("DOMAIN-SUFFIX,{domain}")));
+    }
+    head.push(quic_direct_rule("GEOSITE,private"));
+    let lan = if config.enable_no_resolve {
+        "GEOIP,LAN,no-resolve"
+    } else {
+        "GEOIP,LAN"
+    };
+    head.push(quic_direct_rule(lan));
+    if config.enable_geo_site_cn {
+        head.push(quic_direct_rule("GEOSITE,cn"));
+    }
+    if config.enable_geo_ip_cn {
+        let cn = if config.enable_no_resolve {
+            "GEOIP,CN,no-resolve"
+        } else {
+            "GEOIP,CN"
+        };
+        head.push(quic_direct_rule(cn));
     }
 }
 
@@ -613,7 +669,7 @@ pub fn rule_priority_outline(config: &UserConfig) -> Vec<RulePriorityStep> {
         steps.push(step(
             order,
             "内置国内常用进程直连",
-            Some("微信 / 企业微信 / 钉钉 / 飞书 / bilibili 等"),
+            Some("微信 / QQ / 企业微信 / 钉钉 / 飞书 / bilibili 等"),
             true,
         ));
         order += 1;
@@ -641,6 +697,13 @@ pub fn rule_priority_outline(config: &UserConfig) -> Vec<RulePriorityStep> {
         "广告拦截 GEOSITE,category-ads-all",
         None,
         config.enable_ad_block,
+    ));
+    order += 1;
+    steps.push(step(
+        order,
+        "国内与直连目标保留 QUIC，其余 UDP 443 拒绝并回落 TCP",
+        Some("微信、QQ、GEOSITE,cn、GEOIP,CN 的 QUIC 直连；代理流量仍先拒绝 QUIC"),
+        true,
     ));
     order += 1;
     if config.enable_ai_group {
@@ -1497,6 +1560,34 @@ mod tests {
             .any(|rule| rule == "DOMAIN-SUFFIX,hostloc.com,🚀 节点选择"));
 
         assert!(pos(&rules, "GEOSITE,category-ads-all,REJECT") < pos(&rules, "GEOSITE,cn,DIRECT"));
+        assert!(
+            pos(&rules, "PROCESS-NAME,WeChat,DIRECT")
+                < pos(
+                    &rules,
+                    "AND,((NETWORK,udp),(DST-PORT,443),(PROCESS-NAME,WeChat)),DIRECT"
+                )
+        );
+        assert!(
+            pos(
+                &rules,
+                "AND,((NETWORK,udp),(DST-PORT,443),(GEOSITE,cn)),DIRECT"
+            ) < pos(&rules, "AND,((NETWORK,udp),(DST-PORT,443)),REJECT")
+        );
+        assert!(
+            pos(
+                &rules,
+                "AND,((NETWORK,udp),(DST-PORT,443),(GEOIP,CN,no-resolve)),DIRECT"
+            ) < pos(&rules, "AND,((NETWORK,udp),(DST-PORT,443)),REJECT")
+        );
+        assert!(
+            pos(&rules, "AND,((NETWORK,udp),(DST-PORT,443)),REJECT")
+                < pos(&rules, "GEOSITE,youtube,🎬 国际流媒体")
+        );
+        assert!(rules.iter().any(|rule| rule == "PROCESS-NAME,QQ,DIRECT"));
+        assert_ne!(
+            rules.first().map(String::as_str),
+            Some("AND,((NETWORK,udp),(DST-PORT,443)),REJECT")
+        );
         assert!(
             pos(&rules, "GEOSITE,github,🚀 节点选择")
                 < pos(&rules, "GEOSITE,microsoft,🍎 Apple / 微软")

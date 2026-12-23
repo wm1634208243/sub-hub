@@ -1,12 +1,12 @@
 <div align="center">
 
-# 🦀 SubHub (Clash Sub Hub) v2.7.4
+# 🦀 SubHub (Clash Sub Hub) v2.7.5
 
 ### 基于 Rust 原生单二进制架构的高性能通用订阅聚合、智能分流覆写与多源流量中台
 **Next-Generation High-Performance Universal Subscription Aggregator, Rule Override Hub & Traffic Dashboard in Pure Rust**
 
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/Release-v2.7.4-blue.svg)](https://github.com/wm1634208243/sub-hub/releases)
+[![Version](https://img.shields.io/badge/Release-v2.7.5-blue.svg)](https://github.com/wm1634208243/sub-hub/releases)
 [![Memory](https://img.shields.io/badge/Memory-~5MB-success.svg)]()
 [![Single Binary](https://img.shields.io/badge/Single_Binary-Zero_Dependencies-brightgreen.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -135,7 +135,7 @@ https://你的域名/api/sub?token=你的专属Token
 ### 3. ⚡ 彻底根治 TUN 环路死锁与 QUIC 智能降级
 - **`direct-nameserver` 独立直连解析池**：国内直连流量直连阿里（`223.5.5.5`）与腾讯（`119.29.29.29`）DoH，彻底杜绝 Fake-IP 递归死锁；
 - **TUN 自动路由侦测**：`auto-route` 与 `auto-detect-interface` 绕过虚拟网卡，直连流量 0 环路；
-- **智能 QUIC 降级防御**：0 毫秒将易丢包的 UDP 443 QUIC 降级为硬件加速的 HTTP/2 TCP，各大短视频与流媒体播放器起播 **0 秒秒开**。
+- **智能 QUIC 降级防御**：微信、QQ、国内域名和大陆 IP 继续走 QUIC 直连；其余 UDP 443 再拒绝，让代理流量立刻回落到 TCP，避免先卡在失败的 QUIC 上。
 
 ---
 

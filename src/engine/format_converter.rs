@@ -122,8 +122,10 @@ pub fn build_clash_yaml_from_nodes(
     ]);
 
     let rules = serde_json::json!([
-        "AND,((NETWORK,udp),(DST-PORT,443)),REJECT",
         "GEOSITE,category-ads-all,REJECT",
+        "AND,((NETWORK,udp),(DST-PORT,443),(GEOSITE,cn)),DIRECT",
+        "AND,((NETWORK,udp),(DST-PORT,443),(GEOIP,CN,no-resolve)),DIRECT",
+        "AND,((NETWORK,udp),(DST-PORT,443)),REJECT",
         "GEOSITE,category-ai-!cn,🤖 AI 专线",
         "GEOSITE,youtube,🎬 国际流媒体",
         "GEOSITE,netflix,🎬 国际流媒体",
