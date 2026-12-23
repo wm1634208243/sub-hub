@@ -345,9 +345,7 @@ pub fn format_bytes_human(bytes: u64) -> String {
 
 #[cfg(test)]
 mod proxy_group_icon_tests {
-    use super::proxy_group_icons::{
-        master_select, region_auto, subscription_auto, global_auto,
-    };
+    use super::proxy_group_icons::{global_auto, master_select, region_auto, subscription_auto};
 
     #[test]
     fn region_jp_icon_uses_circle_flags_svg() {

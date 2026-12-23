@@ -12,10 +12,7 @@ pub fn qure(file: &str) -> String {
 
 #[inline]
 pub fn circle_flag(iso2: &str) -> String {
-    format!(
-        "{CIRCLE_FLAGS_BASE}/{}.svg",
-        iso2.trim().to_lowercase()
-    )
+    format!("{CIRCLE_FLAGS_BASE}/{}.svg", iso2.trim().to_lowercase())
 }
 
 /// Region url-test groups: circle-flags for ISO codes; unrecognized (`UN`) uses Qure Global.
