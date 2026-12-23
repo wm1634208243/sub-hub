@@ -102,6 +102,31 @@ pub fn filter_scenario_pool_nodes(
     candidates
 }
 
+/// Build ordered proxy names for the master「🚀 节点选择」select group.
+pub(crate) fn build_master_selector_proxies(
+    auto_selector_name: &str,
+    region_auto_groups: &[(String, Vec<String>)],
+    sub_auto_groups: &[(String, Vec<String>)],
+    include_manual_selector: bool,
+    manual_selector_name: &str,
+) -> Vec<String> {
+    let mut proxies = Vec::new();
+    proxies.push(auto_selector_name.to_string());
+    for (auto_name, _) in region_auto_groups {
+        proxies.push(auto_name.clone());
+    }
+    for (auto_name, _) in sub_auto_groups {
+        proxies.push(auto_name.clone());
+    }
+    if include_manual_selector {
+        proxies.push(manual_selector_name.to_string());
+    }
+    proxies.push("DIRECT".to_string());
+    proxies.retain(|s| !s.trim().is_empty());
+    proxies.dedup();
+    proxies
+}
+
 /// Reorder members inside the top-level node-select group: url-test / auto pool names first,
 /// nested `select` groups last, keeping `DIRECT` at the end when it was already last.
 pub(crate) fn sort_node_select_group_members(
@@ -288,6 +313,41 @@ pub fn format_bytes_human(bytes: u64) -> String {
 #[cfg(test)]
 mod sort_node_select_tests {
     use super::*;
+
+    #[test]
+    fn master_selector_lists_regions_before_subscription_auto_groups() {
+        let auto_selector = "⚡ 自动优选 · 自动切换";
+        let manual = "🎯 手动选择 · 固定线路";
+        let region_auto_groups = vec![
+            ("🇭🇰 香港 · 自动切换".into(), vec!["hk-node".into()]),
+            ("🇯🇵 日本 · 自动切换".into(), vec!["jp-node".into()]),
+        ];
+        let sub_auto_groups = vec![
+            ("⚡ 优选 · Alpha · 自动切换".into(), vec!["a".into()]),
+            ("⚡ 优选 · Beta · 自动切换".into(), vec!["b".into()]),
+        ];
+
+        let proxies = build_master_selector_proxies(
+            auto_selector,
+            &region_auto_groups,
+            &sub_auto_groups,
+            true,
+            manual,
+        );
+
+        assert_eq!(
+            proxies,
+            vec![
+                auto_selector,
+                "🇭🇰 香港 · 自动切换",
+                "🇯🇵 日本 · 自动切换",
+                "⚡ 优选 · Alpha · 自动切换",
+                "⚡ 优选 · Beta · 自动切换",
+                manual,
+                "DIRECT",
+            ]
+        );
+    }
 
     #[test]
     fn node_select_members_put_nested_selectors_before_trailing_direct() {

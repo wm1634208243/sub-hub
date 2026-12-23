@@ -25,8 +25,8 @@ pub use clash::sanitize_proxy_node_for_clash;
 pub use groups::format_bytes_human;
 use groups::unique_node_name;
 use groups::{
-    mark_failed_nodes, push_scenario_group, push_unique_group_node, sort_node_select_group_members,
-    url_test_group,
+    build_master_selector_proxies, mark_failed_nodes, push_scenario_group,
+    push_unique_group_node, sort_node_select_group_members, url_test_group,
 };
 pub use probe::*;
 
@@ -611,20 +611,13 @@ pub async fn aggregate_clash_yaml_with_cache(
     // 3.2 🚀 节点选择 (Master Selector - 置顶展示)
     let manual_selector_name = "🎯 手动选择 · 固定线路";
     let auto_selector_name = "⚡ 自动优选 · 自动切换";
-    let mut master_selector_proxies = Vec::new();
-    master_selector_proxies.push(auto_selector_name.to_string());
-    for (auto_name, _) in &sub_auto_groups {
-        master_selector_proxies.push(auto_name.clone());
-    }
-    for (auto_name, _) in &region_auto_groups {
-        master_selector_proxies.push(auto_name.clone());
-    }
-    if !manual_node_names.is_empty() {
-        master_selector_proxies.push(manual_selector_name.to_string());
-    }
-    master_selector_proxies.push("DIRECT".to_string());
-    master_selector_proxies.retain(|s| !s.trim().is_empty());
-    master_selector_proxies.dedup();
+    let master_selector_proxies = build_master_selector_proxies(
+        auto_selector_name,
+        &region_auto_groups,
+        &sub_auto_groups,
+        !manual_node_names.is_empty(),
+        manual_selector_name,
+    );
 
     proxy_groups.push(serde_json::json!({
         "name": main_proxy_group,
@@ -1346,10 +1339,24 @@ mod tests {
             .any(|candidate| candidate == region_group_name));
         let manual_pos = master_select_member_index(master, manual_selector_name);
         let direct_pos = master_select_member_index(master, "DIRECT");
+        let sub_a_name = "⚡ 优选 · Source A · 自动切换";
+        let sub_b_name = "⚡ 优选 · Source B · 自动切换";
         assert!(
             master_select_member_index(master, auto_selector_name) < manual_pos
                 && master_select_member_index(master, region_group_name) < manual_pos,
             "url-test auto groups must precede nested manual selector inside master node-select"
+        );
+        assert!(
+            master_select_member_index(master, region_group_name)
+                < master_select_member_index(master, sub_a_name)
+                && master_select_member_index(master, region_group_name)
+                    < master_select_member_index(master, sub_b_name),
+            "region auto groups must precede per-subscription auto groups inside master node-select"
+        );
+        assert!(
+            master_select_member_index(master, sub_a_name)
+                < master_select_member_index(master, sub_b_name),
+            "subscription auto groups should follow subscription order inside master node-select"
         );
         assert_eq!(
             direct_pos,
