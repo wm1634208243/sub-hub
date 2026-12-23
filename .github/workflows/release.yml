@@ -67,7 +67,7 @@ jobs:
             target: aarch64-unknown-linux-musl
             binary_name: subhub-linux-arm64
             use_cross_action: true
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
             binary_name: subhub-darwin-arm64
             use_musl_direct: false
