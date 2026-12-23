@@ -164,61 +164,6 @@ pub(crate) fn sort_node_select_group_members(
     *members = non_select;
 }
 
-#[cfg(test)]
-mod sort_node_select_tests {
-    use super::*;
-
-    #[test]
-    fn node_select_members_put_nested_selectors_before_trailing_direct() {
-        let manual = "🎯 手动选择 · 固定线路";
-        let mut proxy_groups = vec![
-            serde_json::json!({
-                "name": "🚀 节点选择",
-                "type": "select",
-                "proxies": [
-                    manual,
-                    "⚡ 自动优选 · 自动切换",
-                    "🇭🇰 香港 · 自动切换",
-                    "DIRECT"
-                ]
-            }),
-            serde_json::json!({
-                "name": "⚡ 自动优选 · 自动切换",
-                "type": "url-test",
-                "proxies": ["node-a"]
-            }),
-            serde_json::json!({
-                "name": "🇭🇰 香港 · 自动切换",
-                "type": "url-test",
-                "proxies": ["node-a"]
-            }),
-            serde_json::json!({
-                "name": manual,
-                "type": "select",
-                "proxies": ["node-a"]
-            }),
-        ];
-
-        sort_node_select_group_members(&mut proxy_groups, "🚀 节点选择");
-
-        let members: Vec<&str> = proxy_groups[0]["proxies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|value| value.as_str().unwrap())
-            .collect();
-        assert_eq!(
-            members,
-            vec![
-                "⚡ 自动优选 · 自动切换",
-                "🇭🇰 香港 · 自动切换",
-                manual,
-                "DIRECT"
-            ]
-        );
-    }
-}
-
 pub(crate) fn push_scenario_group(
     proxy_groups: &mut Vec<serde_json::Value>,
     select_name: &str,
@@ -337,5 +282,60 @@ pub fn format_bytes_human(bytes: u64) -> String {
         format!("{:.2} GB", b / (k * k * k))
     } else {
         format!("{:.2} TB", b / (k * k * k * k))
+    }
+}
+
+#[cfg(test)]
+mod sort_node_select_tests {
+    use super::*;
+
+    #[test]
+    fn node_select_members_put_nested_selectors_before_trailing_direct() {
+        let manual = "🎯 手动选择 · 固定线路";
+        let mut proxy_groups = vec![
+            serde_json::json!({
+                "name": "🚀 节点选择",
+                "type": "select",
+                "proxies": [
+                    manual,
+                    "⚡ 自动优选 · 自动切换",
+                    "🇭🇰 香港 · 自动切换",
+                    "DIRECT"
+                ]
+            }),
+            serde_json::json!({
+                "name": "⚡ 自动优选 · 自动切换",
+                "type": "url-test",
+                "proxies": ["node-a"]
+            }),
+            serde_json::json!({
+                "name": "🇭🇰 香港 · 自动切换",
+                "type": "url-test",
+                "proxies": ["node-a"]
+            }),
+            serde_json::json!({
+                "name": manual,
+                "type": "select",
+                "proxies": ["node-a"]
+            }),
+        ];
+
+        sort_node_select_group_members(&mut proxy_groups, "🚀 节点选择");
+
+        let members: Vec<&str> = proxy_groups[0]["proxies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            members,
+            vec![
+                "⚡ 自动优选 · 自动切换",
+                "🇭🇰 香港 · 自动切换",
+                manual,
+                "DIRECT"
+            ]
+        );
     }
 }
