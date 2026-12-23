@@ -154,7 +154,9 @@ fn delete_sub_defers_persist_so_save_preview_lists_removal() {
 #[test]
 fn save_sub_form_defers_persist_so_save_preview_lists_subscription_edits() {
     let js = include_str!("../public/panel.js");
-    let start = js.find("const saveSubForm = ").expect("saveSubForm handler");
+    let start = js
+        .find("const saveSubForm = ")
+        .expect("saveSubForm handler");
     let rest = &js[start..];
     let end = rest
         .find("const deleteSub = ")
