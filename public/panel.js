@@ -2767,6 +2767,7 @@
 
         const saveSubForm = async () => {
           if (!config.value.subscriptions) config.value.subscriptions = [];
+          const editingExisting = !!subForm.value.id;
 
           if (subForm.value.id) {
             // Update
@@ -2814,11 +2815,13 @@
           }
 
           showSubModal.value = false;
-          // 立即持久化保存到后端服务器，避免刷新页面丢失
-          const ok = await saveConfig(true);
-          if (ok) {
-            showToast('✅ 订阅源已成功保存并持久化生效！');
-          }
+          savePreviewValidationCache.value = null;
+          markDirty();
+          showToast(
+            editingExisting
+              ? '已更新订阅；点「保存」或「保存发布」后写入，预览「本次修改」可确认变更'
+              : '已添加订阅；点「保存」或「保存发布」后写入，预览「本次修改」可确认变更'
+          );
         };
 
         const deleteSub = async (id) => {

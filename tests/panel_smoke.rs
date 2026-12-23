@@ -152,6 +152,25 @@ fn delete_sub_defers_persist_so_save_preview_lists_removal() {
 }
 
 #[test]
+fn save_sub_form_defers_persist_so_save_preview_lists_subscription_edits() {
+    let js = include_str!("../public/panel.js");
+    let start = js.find("const saveSubForm = ").expect("saveSubForm handler");
+    let rest = &js[start..];
+    let end = rest
+        .find("const deleteSub = ")
+        .expect("deleteSub follows saveSubForm");
+    let slice = &rest[..end];
+    assert!(
+        slice.contains("markDirty"),
+        "saveSubForm should mark config dirty"
+    );
+    assert!(
+        !slice.contains("saveConfig(true)"),
+        "saveSubForm must not auto-save (commitSavedConfigBaseline would hide edits in save preview)"
+    );
+}
+
+#[test]
 fn config_change_summary_detects_subscription_removal() {
     let js = include_str!("../public/panel.js");
     for needle in [
