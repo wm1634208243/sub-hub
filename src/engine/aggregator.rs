@@ -25,8 +25,8 @@ pub use clash::sanitize_proxy_node_for_clash;
 pub use groups::format_bytes_human;
 use groups::unique_node_name;
 use groups::{
-    build_master_selector_proxies, mark_failed_nodes, push_scenario_group,
-    push_unique_group_node, sort_node_select_group_members, url_test_group,
+    build_master_selector_proxies, mark_failed_nodes, proxy_group_icons, push_scenario_group,
+    push_unique_group_node, sort_node_select_group_members, url_test_group, with_icon,
 };
 pub use probe::*;
 
@@ -495,7 +495,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         }
     }
 
-    let mut region_auto_groups: Vec<(String, Vec<String>)> = Vec::new();
+    let mut region_auto_groups: Vec<(String, Vec<String>, &'static str)> = Vec::new();
     for reg in REGION_FLAGS {
         let matched: Vec<String> = manual_node_names
             .iter()
@@ -508,7 +508,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             .collect();
         if !matched.is_empty() {
             let auto_name = format!("{} {} · 自动切换", reg.flag, reg.name);
-            region_auto_groups.push((auto_name, matched));
+            region_auto_groups.push((auto_name, matched, reg.code));
         }
     }
 
@@ -520,7 +520,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         .collect();
     if !unmatched.is_empty() {
         let auto_name = format!("{} {} · 自动切换", OTHER_REGION.flag, OTHER_REGION.name);
-        region_auto_groups.push((auto_name, unmatched));
+        region_auto_groups.push((auto_name, unmatched, OTHER_REGION.code));
     }
 
     // 2. Candidate Pool Filtering for URLTest & Fallback
@@ -619,11 +619,14 @@ pub async fn aggregate_clash_yaml_with_cache(
         manual_selector_name,
     );
 
-    proxy_groups.push(serde_json::json!({
-        "name": main_proxy_group,
-        "type": "select",
-        "proxies": master_selector_proxies
-    }));
+    proxy_groups.push(with_icon(
+        serde_json::json!({
+            "name": main_proxy_group,
+            "type": "select",
+            "proxies": master_selector_proxies
+        }),
+        &proxy_group_icons::master_select(),
+    ));
 
     // 3.3 ⚡ 全局自动优选 (从主界面卡片隐藏，收纳于「🚀 节点选择」内)
     proxy_groups.push(url_test_group(
@@ -631,25 +634,41 @@ pub async fn aggregate_clash_yaml_with_cache(
         &final_auto_test_proxies,
         &url_test,
         true,
+        Some(&proxy_group_icons::global_auto()),
     ));
 
     // 3.4 各订阅源专属自动优选组 (从主界面卡片隐藏，收纳于「🚀 节点选择」内)
     for (auto_name, nodes) in &sub_auto_groups {
-        proxy_groups.push(url_test_group(auto_name, nodes, &url_test, true));
+        proxy_groups.push(url_test_group(
+            auto_name,
+            nodes,
+            &url_test,
+            true,
+            Some(&proxy_group_icons::subscription_auto()),
+        ));
     }
 
     // 按地区展示自动测速组，同时提供给主选择器和场景策略组使用。
-    for (auto_name, nodes) in &region_auto_groups {
-        proxy_groups.push(url_test_group(auto_name, nodes, &url_test, false));
+    for (auto_name, nodes, iso_code) in &region_auto_groups {
+        proxy_groups.push(url_test_group(
+            auto_name,
+            nodes,
+            &url_test,
+            false,
+            Some(&proxy_group_icons::region_auto(iso_code)),
+        ));
     }
 
     // 独立展示手动选线大类，同时保留它作为主选择器的可选模式。
     if !manual_node_names.is_empty() {
-        proxy_groups.push(serde_json::json!({
-            "name": manual_selector_name,
-            "type": "select",
-            "proxies": manual_node_names
-        }));
+        proxy_groups.push(with_icon(
+            serde_json::json!({
+                "name": manual_selector_name,
+                "type": "select",
+                "proxies": manual_node_names
+            }),
+            &proxy_group_icons::manual_select(),
+        ));
     }
 
     // 3.5 Shared scenario proxy list (used when a scene pool is not customized).
@@ -659,7 +678,7 @@ pub async fn aggregate_clash_yaml_with_cache(
     for (auto_name, _) in &sub_auto_groups {
         scenario_proxies.push(auto_name.clone());
     }
-    for (auto_name, _) in &region_auto_groups {
+    for (auto_name, _, _) in &region_auto_groups {
         scenario_proxies.push(auto_name.clone());
     }
     scenario_proxies.push("DIRECT".to_string());
@@ -673,7 +692,7 @@ pub async fn aggregate_clash_yaml_with_cache(
     for (auto_name, _) in &sub_auto_groups {
         direct_first_proxies.push(auto_name.clone());
     }
-    for (auto_name, _) in &region_auto_groups {
+    for (auto_name, _, _) in &region_auto_groups {
         direct_first_proxies.push(auto_name.clone());
     }
     direct_first_proxies.retain(|s| !s.trim().is_empty());
@@ -687,6 +706,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             &mut proxy_groups,
             "🤖 AI 专线",
             "⚡ AI · 自动优选",
+            &proxy_group_icons::scenario_ai(),
             &config.scenario_ai_pool,
             &scenario_proxies,
             main_proxy_group,
@@ -700,6 +720,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             &mut proxy_groups,
             "🎬 国际流媒体",
             "⚡ 流媒体 · 自动优选",
+            &proxy_group_icons::scenario_media(),
             &config.scenario_media_pool,
             &scenario_proxies,
             main_proxy_group,
@@ -713,6 +734,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             &mut proxy_groups,
             "📲 Telegram",
             "⚡ Telegram · 自动优选",
+            &proxy_group_icons::scenario_telegram(),
             &config.scenario_telegram_pool,
             &scenario_proxies,
             main_proxy_group,
@@ -728,6 +750,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             &mut proxy_groups,
             "🎮 游戏平台",
             "⚡ 游戏 · 自动优选",
+            &proxy_group_icons::scenario_game(),
             &config.scenario_game_pool,
             &scenario_proxies,
             main_proxy_group,
@@ -737,7 +760,14 @@ pub async fn aggregate_clash_yaml_with_cache(
         );
     }
     if config.enable_apple_group {
-        proxy_groups.push(serde_json::json!({ "name": "🍎 Apple / 微软", "type": "select", "proxies": direct_first_proxies }));
+        proxy_groups.push(with_icon(
+            serde_json::json!({
+                "name": "🍎 Apple / 微软",
+                "type": "select",
+                "proxies": direct_first_proxies
+            }),
+            &proxy_group_icons::scenario_apple(),
+        ));
     }
     if config.enable_final_group {
         let p_list = if config.fallback_rule == "DIRECT" {
@@ -745,9 +775,14 @@ pub async fn aggregate_clash_yaml_with_cache(
         } else {
             &scenario_proxies
         };
-        proxy_groups.push(
-            serde_json::json!({ "name": "🐟 漏网之鱼", "type": "select", "proxies": p_list }),
-        );
+        proxy_groups.push(with_icon(
+            serde_json::json!({
+                "name": "🐟 漏网之鱼",
+                "type": "select",
+                "proxies": p_list
+            }),
+            &proxy_group_icons::scenario_final(),
+        ));
     }
 
     // 4. Compiled rule plan: GEOSITE tries instead of inline suffix dumps and
@@ -1379,6 +1414,13 @@ mod tests {
             region_group["proxies"][0].as_str(),
             node_names.first().copied()
         );
+        let region_icon = region_group["icon"]
+            .as_str()
+            .expect("region url-test group should include icon for Verge");
+        assert!(
+            region_icon.contains("/flags/hk.svg"),
+            "HK region icon should use circle-flags, got {region_icon}"
+        );
 
         let manual_selector = groups
             .iter()
@@ -1458,6 +1500,13 @@ mod tests {
             .find(|group| group["name"] == "🌐 未识别 · 自动切换")
             .expect("unrecognized region group must exist for flagless nodes");
         assert_eq!(other["type"].as_str(), Some("url-test"));
+        let other_icon = other["icon"]
+            .as_str()
+            .expect("unrecognized region group should include icon");
+        assert!(
+            other_icon.contains("Global.png"),
+            "UN region should use Qure Global icon, got {other_icon}"
+        );
         let listed = other["proxies"].as_sequence().unwrap();
         assert!(
             listed.iter().any(|p| {
