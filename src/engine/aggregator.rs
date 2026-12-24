@@ -25,9 +25,9 @@ pub use clash::sanitize_proxy_node_for_clash;
 pub use groups::format_bytes_human;
 use groups::unique_node_name;
 use groups::{
-    build_master_selector_proxies, mark_failed_nodes, proxy_group_icons, push_scenario_group,
-    push_unique_group_node, region_auto_nested_name, region_auto_visible_name,
-    sort_node_select_group_members, url_test_group, with_icon,
+    build_master_selector_proxies, mark_failed_nodes, push_scenario_group, push_unique_group_node,
+    region_auto_nested_name, region_auto_visible_name, sort_node_select_group_members,
+    url_test_group,
 };
 pub use probe::*;
 
@@ -496,7 +496,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         }
     }
 
-    let mut region_auto_groups: Vec<(String, String, Vec<String>, &'static str)> = Vec::new();
+    let mut region_auto_groups: Vec<(String, String, Vec<String>)> = Vec::new();
     for reg in REGION_FLAGS {
         let matched: Vec<String> = manual_node_names
             .iter()
@@ -508,9 +508,9 @@ pub async fn aggregate_clash_yaml_with_cache(
             .cloned()
             .collect();
         if !matched.is_empty() {
-            let visible_name = region_auto_visible_name(reg.name);
+            let visible_name = region_auto_visible_name(reg.flag, reg.name);
             let nested_name = region_auto_nested_name(reg.name);
-            region_auto_groups.push((visible_name, nested_name, matched, reg.code));
+            region_auto_groups.push((visible_name, nested_name, matched));
         }
     }
 
@@ -521,9 +521,9 @@ pub async fn aggregate_clash_yaml_with_cache(
         .cloned()
         .collect();
     if !unmatched.is_empty() {
-        let visible_name = region_auto_visible_name(OTHER_REGION.name);
+        let visible_name = region_auto_visible_name(OTHER_REGION.flag, OTHER_REGION.name);
         let nested_name = region_auto_nested_name(OTHER_REGION.name);
-        region_auto_groups.push((visible_name, nested_name, unmatched, OTHER_REGION.code));
+        region_auto_groups.push((visible_name, nested_name, unmatched));
     }
 
     // 2. Candidate Pool Filtering for URLTest & Fallback
@@ -612,61 +612,57 @@ pub async fn aggregate_clash_yaml_with_cache(
     }
 
     // 3.2 🚀 节点选择 (Master Selector - 置顶展示)
-    let manual_selector_name = "手动选择 · 固定线路";
+    let manual_selector_visible = "🎯 手动选择 · 固定线路";
+    let manual_selector_nested = "[内置] 手动选择 · 固定线路";
     let auto_selector_name = "自动优选 · 自动切换";
     let master_selector_proxies = build_master_selector_proxies(
         auto_selector_name,
         &region_auto_groups,
         &sub_auto_groups,
         !manual_node_names.is_empty(),
-        manual_selector_name,
+        manual_selector_nested,
     );
 
-    proxy_groups.push(with_icon(
-        serde_json::json!({
-            "name": main_proxy_group,
-            "type": "select",
-            "proxies": master_selector_proxies
-        }),
-        &proxy_group_icons::master_select(),
-    ));
+    proxy_groups.push(serde_json::json!({
+        "name": main_proxy_group,
+        "type": "select",
+        "proxies": master_selector_proxies
+    }));
 
-    // 3.3 ⚡ 全局自动优选 (从主界面卡片隐藏，收纳于「🚀 节点选择」内)
+    // 3.3 全局自动优选 (从主界面卡片隐藏，收纳于「🚀 节点选择」内)
     proxy_groups.push(url_test_group(
         auto_selector_name,
         &final_auto_test_proxies,
         &url_test,
         true,
-        None,
     ));
 
     // 3.4 各订阅源专属自动优选组 (从主界面卡片隐藏，收纳于「🚀 节点选择」内)
     for (auto_name, nodes) in &sub_auto_groups {
-        proxy_groups.push(url_test_group(auto_name, nodes, &url_test, true, None));
+        proxy_groups.push(url_test_group(auto_name, nodes, &url_test, true));
     }
 
-    // Region url-test: hidden nested copies (no icon) for「节点选择」rows; visible copies with circle-flag icons for Verge sidebar.
-    for (visible_name, nested_name, nodes, iso_code) in &region_auto_groups {
-        proxy_groups.push(url_test_group(nested_name, nodes, &url_test, true, None));
-        proxy_groups.push(url_test_group(
-            visible_name,
-            nodes,
-            &url_test,
-            false,
-            Some(&proxy_group_icons::region_auto(iso_code)),
-        ));
+    // Region url-test: hidden nested copies (plain names) for「节点选择」rows;
+    // visible copies keep a leading flag so Verge's right-hand navigator can show it.
+    for (visible_name, nested_name, nodes) in &region_auto_groups {
+        proxy_groups.push(url_test_group(nested_name, nodes, &url_test, true));
+        proxy_groups.push(url_test_group(visible_name, nodes, &url_test, false));
     }
 
-    // 独立展示手动选线大类，同时保留它作为主选择器的可选模式。
+    // Nested copy stays inside「节点选择」without a leading emoji; the visible card
+    // keeps 🎯 so the right-hand navigator still has a distinct glyph.
     if !manual_node_names.is_empty() {
-        proxy_groups.push(with_icon(
-            serde_json::json!({
-                "name": manual_selector_name,
-                "type": "select",
-                "proxies": manual_node_names
-            }),
-            &proxy_group_icons::manual_select(),
-        ));
+        proxy_groups.push(serde_json::json!({
+            "name": manual_selector_nested,
+            "type": "select",
+            "hidden": true,
+            "proxies": manual_node_names
+        }));
+        proxy_groups.push(serde_json::json!({
+            "name": manual_selector_visible,
+            "type": "select",
+            "proxies": manual_node_names
+        }));
     }
 
     // 3.5 Shared scenario proxy list (used when a scene pool is not customized).
@@ -676,7 +672,7 @@ pub async fn aggregate_clash_yaml_with_cache(
     for (auto_name, _) in &sub_auto_groups {
         scenario_proxies.push(auto_name.clone());
     }
-    for (visible_name, _, _, _) in &region_auto_groups {
+    for (visible_name, _, _) in &region_auto_groups {
         scenario_proxies.push(visible_name.clone());
     }
     scenario_proxies.push("DIRECT".to_string());
@@ -690,7 +686,7 @@ pub async fn aggregate_clash_yaml_with_cache(
     for (auto_name, _) in &sub_auto_groups {
         direct_first_proxies.push(auto_name.clone());
     }
-    for (visible_name, _, _, _) in &region_auto_groups {
+    for (visible_name, _, _) in &region_auto_groups {
         direct_first_proxies.push(visible_name.clone());
     }
     direct_first_proxies.retain(|s| !s.trim().is_empty());
@@ -704,7 +700,6 @@ pub async fn aggregate_clash_yaml_with_cache(
             &mut proxy_groups,
             "🤖 AI 专线",
             "⚡ AI · 自动优选",
-            &proxy_group_icons::scenario_ai(),
             &config.scenario_ai_pool,
             &scenario_proxies,
             main_proxy_group,
@@ -718,7 +713,6 @@ pub async fn aggregate_clash_yaml_with_cache(
             &mut proxy_groups,
             "🎬 国际流媒体",
             "⚡ 流媒体 · 自动优选",
-            &proxy_group_icons::scenario_media(),
             &config.scenario_media_pool,
             &scenario_proxies,
             main_proxy_group,
@@ -732,7 +726,6 @@ pub async fn aggregate_clash_yaml_with_cache(
             &mut proxy_groups,
             "📲 Telegram",
             "⚡ Telegram · 自动优选",
-            &proxy_group_icons::scenario_telegram(),
             &config.scenario_telegram_pool,
             &scenario_proxies,
             main_proxy_group,
@@ -748,7 +741,6 @@ pub async fn aggregate_clash_yaml_with_cache(
             &mut proxy_groups,
             "🎮 游戏平台",
             "⚡ 游戏 · 自动优选",
-            &proxy_group_icons::scenario_game(),
             &config.scenario_game_pool,
             &scenario_proxies,
             main_proxy_group,
@@ -758,14 +750,11 @@ pub async fn aggregate_clash_yaml_with_cache(
         );
     }
     if config.enable_apple_group {
-        proxy_groups.push(with_icon(
-            serde_json::json!({
-                "name": "🍎 Apple / 微软",
-                "type": "select",
-                "proxies": direct_first_proxies
-            }),
-            &proxy_group_icons::scenario_apple(),
-        ));
+        proxy_groups.push(serde_json::json!({
+            "name": "🍎 Apple / 微软",
+            "type": "select",
+            "proxies": direct_first_proxies
+        }));
     }
     if config.enable_final_group {
         let p_list = if config.fallback_rule == "DIRECT" {
@@ -773,14 +762,11 @@ pub async fn aggregate_clash_yaml_with_cache(
         } else {
             &scenario_proxies
         };
-        proxy_groups.push(with_icon(
-            serde_json::json!({
-                "name": "🐟 漏网之鱼",
-                "type": "select",
-                "proxies": p_list
-            }),
-            &proxy_group_icons::scenario_final(),
-        ));
+        proxy_groups.push(serde_json::json!({
+            "name": "🐟 漏网之鱼",
+            "type": "select",
+            "proxies": p_list
+        }));
     }
 
     // 4. Compiled rule plan: GEOSITE tries instead of inline suffix dumps and
@@ -1333,7 +1319,7 @@ mod tests {
             .iter()
             .position(|group| group["name"] == "🚀 节点选择")
             .expect("master selector must exist");
-        let region_visible_name = "香港 · 自动切换";
+        let region_visible_name = "🇭🇰 香港 · 自动切换";
         let region_nested_name = "[内置] 香港 · 自动切换";
         let region_index = groups
             .iter()
@@ -1361,16 +1347,20 @@ mod tests {
         assert!(!master_candidates
             .iter()
             .any(|candidate| candidate.as_str() == node_names.first().copied()));
-        let manual_selector_name = "手动选择 · 固定线路";
+        let manual_selector_nested = "[内置] 手动选择 · 固定线路";
+        let manual_selector_visible = "🎯 手动选择 · 固定线路";
         let region_group_name = region_nested_name;
         let auto_selector_name = "自动优选 · 自动切换";
         assert!(master_candidates
             .iter()
-            .any(|candidate| candidate == manual_selector_name));
+            .any(|candidate| candidate == manual_selector_nested));
+        assert!(!master_candidates
+            .iter()
+            .any(|candidate| candidate == manual_selector_visible));
         assert!(master_candidates
             .iter()
             .any(|candidate| candidate == region_group_name));
-        let manual_pos = master_select_member_index(master, manual_selector_name);
+        let manual_pos = master_select_member_index(master, manual_selector_nested);
         let direct_pos = master_select_member_index(master, "DIRECT");
         let sub_a_name = "优选 · Source A · 自动切换";
         let sub_b_name = "优选 · Source B · 自动切换";
@@ -1412,6 +1402,10 @@ mod tests {
             region_nested.get("icon").is_none(),
             "nested url-test rows inside 节点选择 must not set icon"
         );
+        assert!(
+            region_nested_name.starts_with("[内置] "),
+            "nested region rows must keep a plain name without a leading flag"
+        );
         assert!(master["proxies"]
             .as_sequence()
             .unwrap()
@@ -1437,23 +1431,37 @@ mod tests {
             region_visible["proxies"][0].as_str(),
             node_names.first().copied()
         );
-        let region_icon = region_visible["icon"]
-            .as_str()
-            .expect("visible region url-test should use circle-flag icon in Verge sidebar");
         assert!(
-            region_icon.contains("/flags/hk.svg"),
-            "HK region icon should use circle-flags, got {region_icon}"
+            region_visible.get("icon").is_none(),
+            "visible region cards must not set icon; Verge draws that image on the left of the card"
         );
+        assert!(
+            region_visible_name.starts_with("🇭🇰"),
+            "visible region name should keep a leading flag for the Verge right-hand navigator"
+        );
+
+        let manual_nested = groups
+            .iter()
+            .find(|group| group["name"] == manual_selector_nested)
+            .expect("nested manual selector for node-select");
+        assert_eq!(manual_nested["type"].as_str(), Some("select"));
+        assert_eq!(
+            manual_nested.get("hidden").and_then(|v| v.as_bool()),
+            Some(true),
+            "nested manual copy should be hidden from Verge sidebar"
+        );
+        assert!(manual_nested.get("icon").is_none());
 
         let manual_selector = groups
             .iter()
-            .find(|group| group["name"] == manual_selector_name)
+            .find(|group| group["name"] == manual_selector_visible)
             .unwrap();
         assert_eq!(manual_selector["type"].as_str(), Some("select"));
         assert!(
             manual_selector.get("hidden").is_none(),
             "manual selection should be a standalone visible group"
         );
+        assert!(manual_selector.get("icon").is_none());
         assert_eq!(
             manual_selector["proxies"].as_sequence().unwrap().len(),
             1,
@@ -1462,6 +1470,10 @@ mod tests {
         assert_eq!(
             manual_selector["proxies"][0].as_str(),
             node_names.first().copied()
+        );
+        assert!(
+            groups.iter().all(|group| group.get("icon").is_none()),
+            "Clash YAML must omit proxy-group icon so Verge cards have no left image"
         );
 
         for group_name in [
@@ -1518,19 +1530,16 @@ mod tests {
             .unwrap();
         let yaml: serde_yaml::Value = serde_yaml::from_str(&result.yaml).unwrap();
         let groups = yaml["proxy-groups"].as_sequence().unwrap();
-        let visible_other = "未识别 · 自动切换";
+        let visible_other = "🌐 未识别 · 自动切换";
         let nested_other = "[内置] 未识别 · 自动切换";
         let other = groups
             .iter()
             .find(|group| group["name"] == visible_other)
             .expect("unrecognized region group must exist for flagless nodes");
         assert_eq!(other["type"].as_str(), Some("url-test"));
-        let other_icon = other["icon"]
-            .as_str()
-            .expect("visible unrecognized region should include icon");
         assert!(
-            other_icon.contains("Global.png"),
-            "UN region should use Qure Global icon, got {other_icon}"
+            other.get("icon").is_none(),
+            "visible unrecognized region should not set a card icon"
         );
         let nested = groups
             .iter()

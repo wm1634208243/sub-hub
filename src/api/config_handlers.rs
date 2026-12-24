@@ -983,9 +983,9 @@ proxy-groups:
   - name: "[内置] 香港 · 自动切换"
     type: url-test
     hidden: true
-  - name: "香港 · 自动切换"
+  - name: "🇭🇰 香港 · 自动切换"
     type: url-test
-  - name: "未识别 · 自动切换"
+  - name: "🌐 未识别 · 自动切换"
     type: url-test
 "#,
         )
@@ -995,8 +995,8 @@ proxy-groups:
         assert_eq!(
             region_groups,
             vec![
-                "香港 · 自动切换".to_string(),
-                "未识别 · 自动切换".to_string()
+                "🇭🇰 香港 · 自动切换".to_string(),
+                "🌐 未识别 · 自动切换".to_string()
             ]
         );
     }

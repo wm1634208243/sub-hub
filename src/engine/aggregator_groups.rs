@@ -1,19 +1,16 @@
 //! Proxy-group helpers and scenario pool filtering.
 
-#[path = "proxy_group_icons.rs"]
-pub(crate) mod proxy_group_icons;
-
 use crate::models::{ProxyNode, ScenarioPoolConfig, UrlTestProfile};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 
-/// Prefix for hidden url-test groups that exist only as nested rows inside「🚀 节点选择」.
-/// Clash Verge draws proxy-group `icon` and name-leading emoji in the nested list gutter;
-/// visible sidebar copies use `icon` without this prefix.
+/// Prefix for hidden groups that exist only as nested rows inside「🚀 节点选择」.
+/// Clash Verge nested rows show the member name only; the right-hand navigator
+/// uses the first character of each *visible* group name.
 pub(crate) const NESTED_NODE_SELECT_AUTO_PREFIX: &str = "[内置] ";
 
-pub(crate) fn region_auto_visible_name(region_label: &str) -> String {
-    format!("{region_label} · 自动切换")
+pub(crate) fn region_auto_visible_name(flag: &str, region_label: &str) -> String {
+    format!("{flag} {region_label} · 自动切换")
 }
 
 pub(crate) fn region_auto_nested_name(region_label: &str) -> String {
@@ -121,14 +118,14 @@ pub fn filter_scenario_pool_nodes(
 /// Build ordered proxy names for the master「🚀 节点选择」select group.
 pub(crate) fn build_master_selector_proxies(
     auto_selector_name: &str,
-    region_auto_groups: &[(String, String, Vec<String>, &str)],
+    region_auto_groups: &[(String, String, Vec<String>)],
     sub_auto_groups: &[(String, Vec<String>)],
     include_manual_selector: bool,
     manual_selector_name: &str,
 ) -> Vec<String> {
     let mut proxies = Vec::new();
     proxies.push(auto_selector_name.to_string());
-    for (_, nested_name, _, _) in region_auto_groups {
+    for (_, nested_name, _) in region_auto_groups {
         proxies.push(nested_name.clone());
     }
     for (auto_name, _) in sub_auto_groups {
@@ -209,7 +206,6 @@ pub(crate) fn push_scenario_group(
     proxy_groups: &mut Vec<serde_json::Value>,
     select_name: &str,
     auto_name: &str,
-    select_icon: &str,
     pool: &ScenarioPoolConfig,
     shared_proxies: &[String],
     main_proxy_group: &str,
@@ -218,32 +214,26 @@ pub(crate) fn push_scenario_group(
     url_test: &UrlTestProfile,
 ) {
     if !pool.enabled {
-        proxy_groups.push(with_icon(
-            serde_json::json!({
-                "name": select_name,
-                "type": "select",
-                "proxies": shared_proxies
-            }),
-            select_icon,
-        ));
+        proxy_groups.push(serde_json::json!({
+            "name": select_name,
+            "type": "select",
+            "proxies": shared_proxies
+        }));
         return;
     }
 
     let filtered = filter_scenario_pool_nodes(node_names, region_map, pool);
     if filtered.is_empty() {
         // Keep the scene usable even if filters matched nothing.
-        proxy_groups.push(with_icon(
-            serde_json::json!({
-                "name": select_name,
-                "type": "select",
-                "proxies": shared_proxies
-            }),
-            select_icon,
-        ));
+        proxy_groups.push(serde_json::json!({
+            "name": select_name,
+            "type": "select",
+            "proxies": shared_proxies
+        }));
         return;
     }
 
-    proxy_groups.push(url_test_group(auto_name, &filtered, url_test, false, None));
+    proxy_groups.push(url_test_group(auto_name, &filtered, url_test, false));
 
     let mut proxies = Vec::new();
     proxies.push(main_proxy_group.to_string());
@@ -253,21 +243,11 @@ pub(crate) fn push_scenario_group(
         push_unique_group_node(&mut proxies, name);
     }
 
-    proxy_groups.push(with_icon(
-        serde_json::json!({
-            "name": select_name,
-            "type": "select",
-            "proxies": proxies
-        }),
-        select_icon,
-    ));
-}
-
-pub(crate) fn with_icon(mut value: serde_json::Value, icon: &str) -> serde_json::Value {
-    if let Some(object) = value.as_object_mut() {
-        object.insert("icon".into(), serde_json::json!(icon));
-    }
-    value
+    proxy_groups.push(serde_json::json!({
+        "name": select_name,
+        "type": "select",
+        "proxies": proxies
+    }));
 }
 
 #[allow(dead_code)]
@@ -276,7 +256,6 @@ pub(crate) fn url_test_group(
     proxies: &[String],
     profile: &UrlTestProfile,
     hidden: bool,
-    icon: Option<&str>,
 ) -> serde_json::Value {
     let mut value = serde_json::json!({
         "name": name,
@@ -287,11 +266,6 @@ pub(crate) fn url_test_group(
         "lazy": profile.lazy,
         "proxies": proxies,
     });
-    if let Some(icon_url) = icon {
-        if let Some(object) = value.as_object_mut() {
-            object.insert("icon".into(), serde_json::json!(icon_url));
-        }
-    }
     if hidden {
         if let Some(object) = value.as_object_mut() {
             object.insert("hidden".into(), serde_json::json!(true));
@@ -350,36 +324,13 @@ pub fn format_bytes_human(bytes: u64) -> String {
 }
 
 #[cfg(test)]
-mod proxy_group_icon_tests {
-    use super::proxy_group_icons::{global_auto, master_select, region_auto, subscription_auto};
-
-    #[test]
-    fn region_jp_icon_uses_circle_flags_svg() {
-        let icon = region_auto("JP");
-        assert!(icon.contains("/flags/jp.svg"), "got {icon}");
-    }
-
-    #[test]
-    fn region_unrecognized_uses_qure_global() {
-        let icon = region_auto("UN");
-        assert!(icon.contains("Global.png"), "got {icon}");
-    }
-
-    #[test]
-    fn master_select_uses_qure_rocket() {
-        let icon = master_select();
-        assert!(icon.contains("Rocket.png"), "got {icon}");
-    }
-
-    #[test]
-    fn hidden_auto_groups_use_qure_auto_and_airport() {
-        assert!(global_auto().contains("Auto.png"));
-        assert!(subscription_auto().contains("Airport.png"));
-    }
-
+mod proxy_group_name_tests {
     #[test]
     fn region_auto_nested_prefix_is_distinct_from_visible_name() {
-        assert_eq!(super::region_auto_visible_name("日本"), "日本 · 自动切换");
+        assert_eq!(
+            super::region_auto_visible_name("🇯🇵", "日本"),
+            "🇯🇵 日本 · 自动切换"
+        );
         assert_eq!(
             super::region_auto_nested_name("日本"),
             "[内置] 日本 · 自动切换"
@@ -397,16 +348,14 @@ mod sort_node_select_tests {
         let manual = "🎯 手动选择 · 固定线路";
         let region_auto_groups = vec![
             (
-                "香港 · 自动切换".into(),
+                "🇭🇰 香港 · 自动切换".into(),
                 "[内置] 香港 · 自动切换".into(),
                 vec!["hk-node".into()],
-                "HK",
             ),
             (
-                "日本 · 自动切换".into(),
+                "🇯🇵 日本 · 自动切换".into(),
                 "[内置] 日本 · 自动切换".into(),
                 vec!["jp-node".into()],
-                "JP",
             ),
         ];
         let sub_auto_groups = vec![
