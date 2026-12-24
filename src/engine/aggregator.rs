@@ -634,29 +634,17 @@ pub async fn aggregate_clash_yaml_with_cache(
         &final_auto_test_proxies,
         &url_test,
         true,
-        Some(&proxy_group_icons::global_auto()),
+        None,
     ));
 
     // 3.4 各订阅源专属自动优选组 (从主界面卡片隐藏，收纳于「🚀 节点选择」内)
     for (auto_name, nodes) in &sub_auto_groups {
-        proxy_groups.push(url_test_group(
-            auto_name,
-            nodes,
-            &url_test,
-            true,
-            Some(&proxy_group_icons::subscription_auto()),
-        ));
+        proxy_groups.push(url_test_group(auto_name, nodes, &url_test, true, None));
     }
 
     // 按地区展示自动测速组，同时提供给主选择器和场景策略组使用。
-    for (auto_name, nodes, iso_code) in &region_auto_groups {
-        proxy_groups.push(url_test_group(
-            auto_name,
-            nodes,
-            &url_test,
-            false,
-            Some(&proxy_group_icons::region_auto(iso_code)),
-        ));
+    for (auto_name, nodes, _iso_code) in &region_auto_groups {
+        proxy_groups.push(url_test_group(auto_name, nodes, &url_test, false, None));
     }
 
     // 独立展示手动选线大类，同时保留它作为主选择器的可选模式。
@@ -1414,12 +1402,9 @@ mod tests {
             region_group["proxies"][0].as_str(),
             node_names.first().copied()
         );
-        let region_icon = region_group["icon"]
-            .as_str()
-            .expect("region url-test group should include icon for Verge");
         assert!(
-            region_icon.contains("/flags/hk.svg"),
-            "HK region icon should use circle-flags, got {region_icon}"
+            region_group.get("icon").is_none(),
+            "url-test members of 节点选择 should not set icon (Verge shows it on nested rows)"
         );
 
         let manual_selector = groups
@@ -1500,12 +1485,9 @@ mod tests {
             .find(|group| group["name"] == "🌐 未识别 · 自动切换")
             .expect("unrecognized region group must exist for flagless nodes");
         assert_eq!(other["type"].as_str(), Some("url-test"));
-        let other_icon = other["icon"]
-            .as_str()
-            .expect("unrecognized region group should include icon");
         assert!(
-            other_icon.contains("Global.png"),
-            "UN region should use Qure Global icon, got {other_icon}"
+            other.get("icon").is_none(),
+            "url-test groups should not set icon"
         );
         let listed = other["proxies"].as_sequence().unwrap();
         assert!(

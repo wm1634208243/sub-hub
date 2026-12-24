@@ -4,7 +4,6 @@
 pub(crate) mod proxy_group_icons;
 
 use crate::models::{ProxyNode, ScenarioPoolConfig, UrlTestProfile};
-use proxy_group_icons::global_auto;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 
@@ -231,13 +230,7 @@ pub(crate) fn push_scenario_group(
         return;
     }
 
-    proxy_groups.push(url_test_group(
-        auto_name,
-        &filtered,
-        url_test,
-        false,
-        Some(&global_auto()),
-    ));
+    proxy_groups.push(url_test_group(auto_name, &filtered, url_test, false, None));
 
     let mut proxies = Vec::new();
     proxies.push(main_proxy_group.to_string());
