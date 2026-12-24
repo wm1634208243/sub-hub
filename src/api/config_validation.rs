@@ -104,7 +104,8 @@ pub fn summarize_proxy_groups(yaml: &serde_yaml::Value) -> (Vec<String>, Vec<Str
             .get("hidden")
             .and_then(|value| value.as_bool())
             .unwrap_or(false);
-        let is_region = name.contains("· 自动切换") && !name.starts_with('⚡');
+        let group_type = group.get("type").and_then(|value| value.as_str());
+        let is_region = is_visible_region_url_test_group(name, hidden, group_type);
         if is_region {
             region_groups.push(name.to_string());
         }
@@ -113,4 +114,17 @@ pub fn summarize_proxy_groups(yaml: &serde_yaml::Value) -> (Vec<String>, Vec<Str
         }
     }
     (policy_groups, region_groups)
+}
+
+/// Per-country sidebar url-test groups (visible copy with circle-flag icon), not nested
+///「节点选择」internals nor global/subscription auto pools.
+fn is_visible_region_url_test_group(name: &str, hidden: bool, group_type: Option<&str>) -> bool {
+    if hidden || group_type != Some("url-test") {
+        return false;
+    }
+    name.ends_with("· 自动切换")
+        && !name.starts_with('⚡')
+        && !name.starts_with("[内置] ")
+        && !name.starts_with("自动优选")
+        && !name.starts_with("优选 ·")
 }

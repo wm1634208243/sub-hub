@@ -26,7 +26,8 @@ pub use groups::format_bytes_human;
 use groups::unique_node_name;
 use groups::{
     build_master_selector_proxies, mark_failed_nodes, proxy_group_icons, push_scenario_group,
-    push_unique_group_node, sort_node_select_group_members, url_test_group, with_icon,
+    push_unique_group_node, region_auto_nested_name, region_auto_visible_name,
+    sort_node_select_group_members, url_test_group, with_icon,
 };
 pub use probe::*;
 
@@ -495,7 +496,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         }
     }
 
-    let mut region_auto_groups: Vec<(String, Vec<String>, &'static str)> = Vec::new();
+    let mut region_auto_groups: Vec<(String, String, Vec<String>, &'static str)> = Vec::new();
     for reg in REGION_FLAGS {
         let matched: Vec<String> = manual_node_names
             .iter()
@@ -507,8 +508,9 @@ pub async fn aggregate_clash_yaml_with_cache(
             .cloned()
             .collect();
         if !matched.is_empty() {
-            let auto_name = format!("{} {} · 自动切换", reg.flag, reg.name);
-            region_auto_groups.push((auto_name, matched, reg.code));
+            let visible_name = region_auto_visible_name(reg.name);
+            let nested_name = region_auto_nested_name(reg.name);
+            region_auto_groups.push((visible_name, nested_name, matched, reg.code));
         }
     }
 
@@ -519,8 +521,9 @@ pub async fn aggregate_clash_yaml_with_cache(
         .cloned()
         .collect();
     if !unmatched.is_empty() {
-        let auto_name = format!("{} {} · 自动切换", OTHER_REGION.flag, OTHER_REGION.name);
-        region_auto_groups.push((auto_name, unmatched, OTHER_REGION.code));
+        let visible_name = region_auto_visible_name(OTHER_REGION.name);
+        let nested_name = region_auto_nested_name(OTHER_REGION.name);
+        region_auto_groups.push((visible_name, nested_name, unmatched, OTHER_REGION.code));
     }
 
     // 2. Candidate Pool Filtering for URLTest & Fallback
@@ -603,14 +606,14 @@ pub async fn aggregate_clash_yaml_with_cache(
             let source_name = group_name
                 .strip_prefix("📦 订阅源 · ")
                 .unwrap_or(group_name);
-            let auto_name = format!("⚡ 优选 · {} · 自动切换", source_name);
+            let auto_name = format!("优选 · {} · 自动切换", source_name);
             sub_auto_groups.push((auto_name, nodes.clone()));
         }
     }
 
     // 3.2 🚀 节点选择 (Master Selector - 置顶展示)
-    let manual_selector_name = "🎯 手动选择 · 固定线路";
-    let auto_selector_name = "⚡ 自动优选 · 自动切换";
+    let manual_selector_name = "手动选择 · 固定线路";
+    let auto_selector_name = "自动优选 · 自动切换";
     let master_selector_proxies = build_master_selector_proxies(
         auto_selector_name,
         &region_auto_groups,
@@ -642,9 +645,16 @@ pub async fn aggregate_clash_yaml_with_cache(
         proxy_groups.push(url_test_group(auto_name, nodes, &url_test, true, None));
     }
 
-    // 按地区展示自动测速组，同时提供给主选择器和场景策略组使用。
-    for (auto_name, nodes, _iso_code) in &region_auto_groups {
-        proxy_groups.push(url_test_group(auto_name, nodes, &url_test, false, None));
+    // Region url-test: hidden nested copies (no icon) for「节点选择」rows; visible copies with circle-flag icons for Verge sidebar.
+    for (visible_name, nested_name, nodes, iso_code) in &region_auto_groups {
+        proxy_groups.push(url_test_group(nested_name, nodes, &url_test, true, None));
+        proxy_groups.push(url_test_group(
+            visible_name,
+            nodes,
+            &url_test,
+            false,
+            Some(&proxy_group_icons::region_auto(iso_code)),
+        ));
     }
 
     // 独立展示手动选线大类，同时保留它作为主选择器的可选模式。
@@ -666,8 +676,8 @@ pub async fn aggregate_clash_yaml_with_cache(
     for (auto_name, _) in &sub_auto_groups {
         scenario_proxies.push(auto_name.clone());
     }
-    for (auto_name, _, _) in &region_auto_groups {
-        scenario_proxies.push(auto_name.clone());
+    for (visible_name, _, _, _) in &region_auto_groups {
+        scenario_proxies.push(visible_name.clone());
     }
     scenario_proxies.push("DIRECT".to_string());
     scenario_proxies.retain(|s| !s.trim().is_empty());
@@ -680,8 +690,8 @@ pub async fn aggregate_clash_yaml_with_cache(
     for (auto_name, _) in &sub_auto_groups {
         direct_first_proxies.push(auto_name.clone());
     }
-    for (auto_name, _, _) in &region_auto_groups {
-        direct_first_proxies.push(auto_name.clone());
+    for (visible_name, _, _, _) in &region_auto_groups {
+        direct_first_proxies.push(visible_name.clone());
     }
     direct_first_proxies.retain(|s| !s.trim().is_empty());
     direct_first_proxies.dedup();
@@ -1323,19 +1333,19 @@ mod tests {
             .iter()
             .position(|group| group["name"] == "🚀 节点选择")
             .expect("master selector must exist");
+        let region_visible_name = "香港 · 自动切换";
+        let region_nested_name = "[内置] 香港 · 自动切换";
         let region_index = groups
             .iter()
-            .position(|group| group["name"] == "🇭🇰 香港 · 自动切换")
+            .position(|group| group["name"] == region_visible_name)
             .expect("region url-test must exist");
         assert!(
             master_index < region_index,
             "master node-select should remain before region url-test groups in the group list"
         );
 
-        for source_name in [
-            "⚡ 优选 · Source A · 自动切换",
-            "⚡ 优选 · Source B · 自动切换",
-        ] {
+        for source_name in ["优选 · Source A · 自动切换", "优选 · Source B · 自动切换"]
+        {
             let group = groups
                 .iter()
                 .find(|group| group["name"] == source_name)
@@ -1351,9 +1361,9 @@ mod tests {
         assert!(!master_candidates
             .iter()
             .any(|candidate| candidate.as_str() == node_names.first().copied()));
-        let manual_selector_name = "🎯 手动选择 · 固定线路";
-        let region_group_name = "🇭🇰 香港 · 自动切换";
-        let auto_selector_name = "⚡ 自动优选 · 自动切换";
+        let manual_selector_name = "手动选择 · 固定线路";
+        let region_group_name = region_nested_name;
+        let auto_selector_name = "自动优选 · 自动切换";
         assert!(master_candidates
             .iter()
             .any(|candidate| candidate == manual_selector_name));
@@ -1362,8 +1372,8 @@ mod tests {
             .any(|candidate| candidate == region_group_name));
         let manual_pos = master_select_member_index(master, manual_selector_name);
         let direct_pos = master_select_member_index(master, "DIRECT");
-        let sub_a_name = "⚡ 优选 · Source A · 自动切换";
-        let sub_b_name = "⚡ 优选 · Source B · 自动切换";
+        let sub_a_name = "优选 · Source A · 自动切换";
+        let sub_b_name = "优选 · Source B · 自动切换";
         assert!(
             master_select_member_index(master, auto_selector_name) < manual_pos
                 && master_select_member_index(master, region_group_name) < manual_pos,
@@ -1388,28 +1398,56 @@ mod tests {
         );
         assert!(manual_pos < direct_pos);
 
-        let region_group = groups
+        let region_nested = groups
             .iter()
-            .find(|group| group["name"] == region_group_name)
-            .unwrap();
-        assert_eq!(region_group["type"].as_str(), Some("url-test"));
-        assert!(
-            region_group.get("hidden").is_none(),
-            "region auto-selection should be a visible standalone group"
-        );
-        assert_eq!(region_group["proxies"].as_sequence().unwrap().len(), 1);
+            .find(|group| group["name"] == region_nested_name)
+            .expect("nested region url-test for node-select");
+        assert_eq!(region_nested["type"].as_str(), Some("url-test"));
         assert_eq!(
-            region_group["proxies"][0].as_str(),
+            region_nested.get("hidden").and_then(|v| v.as_bool()),
+            Some(true),
+            "nested region copy should be hidden from Verge sidebar"
+        );
+        assert!(
+            region_nested.get("icon").is_none(),
+            "nested url-test rows inside 节点选择 must not set icon"
+        );
+        assert!(master["proxies"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate == region_nested_name));
+        assert!(!master["proxies"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate == region_visible_name));
+
+        let region_visible = groups
+            .iter()
+            .find(|group| group["name"] == region_visible_name)
+            .expect("visible region url-test for sidebar");
+        assert_eq!(region_visible["type"].as_str(), Some("url-test"));
+        assert!(
+            region_visible.get("hidden").is_none(),
+            "sidebar region group should be visible"
+        );
+        assert_eq!(region_visible["proxies"].as_sequence().unwrap().len(), 1);
+        assert_eq!(
+            region_visible["proxies"][0].as_str(),
             node_names.first().copied()
         );
+        let region_icon = region_visible["icon"]
+            .as_str()
+            .expect("visible region url-test should use circle-flag icon in Verge sidebar");
         assert!(
-            region_group.get("icon").is_none(),
-            "url-test members of 节点选择 should not set icon (Verge shows it on nested rows)"
+            region_icon.contains("/flags/hk.svg"),
+            "HK region icon should use circle-flags, got {region_icon}"
         );
 
         let manual_selector = groups
             .iter()
-            .find(|group| group["name"] == "🎯 手动选择 · 固定线路")
+            .find(|group| group["name"] == manual_selector_name)
             .unwrap();
         assert_eq!(manual_selector["type"].as_str(), Some("select"));
         assert!(
@@ -1480,15 +1518,26 @@ mod tests {
             .unwrap();
         let yaml: serde_yaml::Value = serde_yaml::from_str(&result.yaml).unwrap();
         let groups = yaml["proxy-groups"].as_sequence().unwrap();
+        let visible_other = "未识别 · 自动切换";
+        let nested_other = "[内置] 未识别 · 自动切换";
         let other = groups
             .iter()
-            .find(|group| group["name"] == "🌐 未识别 · 自动切换")
+            .find(|group| group["name"] == visible_other)
             .expect("unrecognized region group must exist for flagless nodes");
         assert_eq!(other["type"].as_str(), Some("url-test"));
+        let other_icon = other["icon"]
+            .as_str()
+            .expect("visible unrecognized region should include icon");
         assert!(
-            other.get("icon").is_none(),
-            "url-test groups should not set icon"
+            other_icon.contains("Global.png"),
+            "UN region should use Qure Global icon, got {other_icon}"
         );
+        let nested = groups
+            .iter()
+            .find(|group| group["name"] == nested_other)
+            .expect("nested unrecognized url-test for node-select");
+        assert_eq!(nested.get("hidden").and_then(|v| v.as_bool()), Some(true));
+        assert!(nested.get("icon").is_none());
         let listed = other["proxies"].as_sequence().unwrap();
         assert!(
             listed.iter().any(|p| {
@@ -1507,7 +1556,7 @@ mod tests {
             .as_sequence()
             .unwrap()
             .iter()
-            .any(|candidate| candidate == "🌐 未识别 · 自动切换"));
+            .any(|candidate| candidate == nested_other));
     }
 
     #[tokio::test]
@@ -1555,7 +1604,7 @@ mod tests {
 
         // Check YAML is valid and clean
         assert!(res.yaml.contains("🚀 节点选择"));
-        assert!(res.yaml.contains("⚡ 自动优选 · 自动切换"));
+        assert!(res.yaml.contains("自动优选 · 自动切换"));
 
         if let Some(mihomo_bin) = mihomo_validation_binary() {
             let tmp_path = format!("/tmp/unit_test_{}.yaml", std::process::id());
