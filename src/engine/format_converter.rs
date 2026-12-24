@@ -740,7 +740,7 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
 }
 
 const SHADOWROCKET_SURGE_BASE: &str =
-    "https://testingcf.jsdelivr.net/gh/Loyalsoldier/surge-rules@release";
+    "https://testingcf.jsdelivr.net/gh/Loyalsoldier/surge-rules@release/ruleset";
 
 const SHADOWROCKET_HEADER_COMMENT: &str = "\
 # SubHub Shadowrocket 配置说明
@@ -1942,6 +1942,7 @@ proxy-groups: []
 rules:
   - GEOSITE,category-ads-all,REJECT
   - DOMAIN-SUFFIX,v2ex.com,DIRECT
+  - GEOSITE,private,DIRECT
   - GEOSITE,cn,DIRECT
   - GEOSITE,geolocation-!cn,🚀 节点选择
   - GEOSITE,tld-!cn,🚀 节点选择
@@ -1954,10 +1955,16 @@ rules:
         assert!(result.contains("&target=shadowrocket"));
         assert!(!result.contains("GEOSITE"));
         assert!(!result.contains("AND,"));
-        assert!(result.contains("surge-rules@release/reject.txt"));
-        assert!(result.contains("surge-rules@release/direct.txt"));
-        assert!(result.contains("surge-rules@release/proxy.txt"));
-        assert!(result.contains("surge-rules@release/tld-not-cn.txt"));
+        assert!(result.contains("surge-rules@release/ruleset/reject.txt"));
+        assert!(result.contains("surge-rules@release/ruleset/private.txt"));
+        assert!(result.contains("surge-rules@release/ruleset/direct.txt"));
+        assert!(result.contains("surge-rules@release/ruleset/proxy.txt"));
+        assert!(result.contains("surge-rules@release/ruleset/tld-not-cn.txt"));
+        assert!(!result.contains("surge-rules@release/reject.txt"));
+        assert!(!result.contains("surge-rules@release/private.txt"));
+        assert!(!result.contains("surge-rules@release/direct.txt"));
+        assert!(!result.contains("surge-rules@release/proxy.txt"));
+        assert!(!result.contains("surge-rules@release/tld-not-cn.txt"));
         assert!(result.contains("DOMAIN-SUFFIX,v2ex.com,DIRECT"));
         assert!(result.contains("DOMAIN-SUFFIX,baidu.com,DIRECT"));
         assert!(result.contains("GEOIP,CN,DIRECT,no-resolve"));
