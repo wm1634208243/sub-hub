@@ -1678,11 +1678,11 @@ proxy-groups:
   - name: 🚀 节点选择
     type: select
     proxies:
-      - 自动优选 · 自动切换
+      - ⚡ 自动优选 · 自动切换
       - "[内置] 香港 · 自动切换"
       - "[内置] 手动选择 · 固定线路"
       - DIRECT
-  - name: 自动优选 · 自动切换
+  - name: ⚡ 自动优选 · 自动切换
     type: url-test
     proxies: [hk-node]
   - name: "[内置] 香港 · 自动切换"
@@ -1733,7 +1733,7 @@ rules:
         assert_eq!(
             members,
             vec![
-                "自动优选 · 自动切换",
+                "⚡ 自动优选 · 自动切换",
                 "🇭🇰 香港 · 自动切换",
                 "🎯 手动选择 · 固定线路",
                 "DIRECT"

@@ -490,10 +490,10 @@ mod sort_node_select_tests {
                 "name": "🚀 节点选择",
                 "type": "select",
                 "proxies": [
-                    "自动优选 · 自动切换",
+                    "⚡ 自动优选 · 自动切换",
                     "[内置] 香港 · 自动切换",
                     "[内置] 日本 · 自动切换",
-                    "优选 · Alpha · 自动切换",
+                    "⚡ 优选 · Alpha · 自动切换",
                     "[内置] 手动选择 · 固定线路",
                     "DIRECT"
                 ]
@@ -504,7 +504,7 @@ mod sort_node_select_tests {
                 "proxies": [
                     "DIRECT",
                     "[内置] 香港 · 自动切换",
-                    "自动优选 · 自动切换"
+                    "⚡ 自动优选 · 自动切换"
                 ]
             }),
             serde_json::json!({
@@ -512,7 +512,7 @@ mod sort_node_select_tests {
                 "type": "select",
                 "proxies": [
                     "[内置] 香港 · 自动切换",
-                    "自动优选 · 自动切换"
+                    "⚡ 自动优选 · 自动切换"
                 ]
             }),
         ];
@@ -528,8 +528,8 @@ mod sort_node_select_tests {
         assert_eq!(
             master,
             vec![
-                "自动优选 · 自动切换",
-                "优选 · Alpha · 自动切换",
+                "⚡ 自动优选 · 自动切换",
+                "⚡ 优选 · Alpha · 自动切换",
                 "[内置] 香港 · 自动切换",
                 "[内置] 日本 · 自动切换",
                 "[内置] 手动选择 · 固定线路",
@@ -545,7 +545,7 @@ mod sort_node_select_tests {
             .collect();
         assert_eq!(
             apple,
-            vec!["[内置] 香港 · 自动切换", "DIRECT", "自动优选 · 自动切换"]
+            vec!["[内置] 香港 · 自动切换", "DIRECT", "⚡ 自动优选 · 自动切换"]
         );
 
         let untouched: Vec<&str> = proxy_groups[2]["proxies"]
@@ -556,7 +556,7 @@ mod sort_node_select_tests {
             .collect();
         assert_eq!(
             untouched,
-            vec!["[内置] 香港 · 自动切换", "自动优选 · 自动切换"]
+            vec!["[内置] 香港 · 自动切换", "⚡ 自动优选 · 自动切换"]
         );
     }
 }

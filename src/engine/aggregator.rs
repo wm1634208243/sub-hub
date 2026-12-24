@@ -606,7 +606,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             let source_name = group_name
                 .strip_prefix("📦 订阅源 · ")
                 .unwrap_or(group_name);
-            let auto_name = format!("优选 · {} · 自动切换", source_name);
+            let auto_name = format!("⚡ 优选 · {} · 自动切换", source_name);
             sub_auto_groups.push((auto_name, nodes.clone()));
         }
     }
@@ -614,7 +614,7 @@ pub async fn aggregate_clash_yaml_with_cache(
     // 3.2 🚀 节点选择 (Master Selector - 置顶展示)
     let manual_selector_visible = "🎯 手动选择 · 固定线路";
     let manual_selector_nested = "[内置] 手动选择 · 固定线路";
-    let auto_selector_name = "自动优选 · 自动切换";
+    let auto_selector_name = "⚡ 自动优选 · 自动切换";
     let master_selector_proxies = build_master_selector_proxies(
         auto_selector_name,
         &region_auto_groups,
@@ -1333,14 +1333,25 @@ mod tests {
             "master node-select should remain before region url-test groups in the group list"
         );
 
-        for source_name in ["优选 · Source A · 自动切换", "优选 · Source B · 自动切换"]
-        {
+        for source_name in [
+            "⚡ 优选 · Source A · 自动切换",
+            "⚡ 优选 · Source B · 自动切换",
+        ] {
             let group = groups
                 .iter()
                 .find(|group| group["name"] == source_name)
                 .unwrap();
             assert_eq!(group["proxies"].as_sequence().unwrap().len(), 1);
             assert_eq!(group["proxies"][0].as_str(), node_names.first().copied());
+            assert_eq!(
+                group.get("hidden").and_then(|v| v.as_bool()),
+                Some(true),
+                "per-subscription auto groups stay hidden inside 节点选择"
+            );
+            assert!(
+                group.get("icon").is_none(),
+                "per-subscription auto groups must not set icon"
+            );
         }
         let master = groups
             .iter()
@@ -1353,7 +1364,20 @@ mod tests {
         let manual_selector_nested = "[内置] 手动选择 · 固定线路";
         let manual_selector_visible = "🎯 手动选择 · 固定线路";
         let region_group_name = region_nested_name;
-        let auto_selector_name = "自动优选 · 自动切换";
+        let auto_selector_name = "⚡ 自动优选 · 自动切换";
+        let auto_selector = groups
+            .iter()
+            .find(|group| group["name"] == auto_selector_name)
+            .expect("global auto selector must exist");
+        assert_eq!(
+            auto_selector.get("hidden").and_then(|v| v.as_bool()),
+            Some(true),
+            "global auto selector stays hidden inside 节点选择"
+        );
+        assert!(
+            auto_selector.get("icon").is_none(),
+            "global auto selector must not set icon"
+        );
         assert!(master_candidates
             .iter()
             .any(|candidate| candidate == manual_selector_nested));
@@ -1365,8 +1389,8 @@ mod tests {
             .any(|candidate| candidate == region_group_name));
         let manual_pos = master_select_member_index(master, manual_selector_nested);
         let direct_pos = master_select_member_index(master, "DIRECT");
-        let sub_a_name = "优选 · Source A · 自动切换";
-        let sub_b_name = "优选 · Source B · 自动切换";
+        let sub_a_name = "⚡ 优选 · Source A · 自动切换";
+        let sub_b_name = "⚡ 优选 · Source B · 自动切换";
         assert!(
             master_select_member_index(master, auto_selector_name) < manual_pos
                 && master_select_member_index(master, region_group_name) < manual_pos,
@@ -1667,7 +1691,7 @@ mod tests {
 
         // Check YAML is valid and clean
         assert!(res.yaml.contains("🚀 节点选择"));
-        assert!(res.yaml.contains("自动优选 · 自动切换"));
+        assert!(res.yaml.contains("⚡ 自动优选 · 自动切换"));
 
         if let Some(mihomo_bin) = mihomo_validation_binary() {
             let tmp_path = format!("/tmp/unit_test_{}.yaml", std::process::id());

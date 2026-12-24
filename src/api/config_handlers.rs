@@ -977,7 +977,7 @@ mod tests {
 proxy-groups:
   - name: "🚀 节点选择"
     type: select
-  - name: "自动优选 · 自动切换"
+  - name: "⚡ 自动优选 · 自动切换"
     type: url-test
     hidden: true
   - name: "[内置] 香港 · 自动切换"

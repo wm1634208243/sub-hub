@@ -661,7 +661,10 @@ mod tests {
     fn raksmart_must_not_match_argentina() {
         assert_eq!(region_code("RakSmart-wm", "example.com"), None);
         assert_eq!(region_code("RakSmart-双ISP", "example.com"), None);
-        assert_eq!(region_code("优选 · RakSmart · 自动切换", "1.2.3.4"), None);
+        assert_eq!(
+            region_code("⚡ 优选 · RakSmart · 自动切换", "1.2.3.4"),
+            None
+        );
         assert_eq!(region_code("线路A", "ar.raksmart.com"), None);
     }
 
