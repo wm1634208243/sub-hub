@@ -25,9 +25,9 @@ pub use clash::sanitize_proxy_node_for_clash;
 pub use groups::format_bytes_human;
 use groups::unique_node_name;
 use groups::{
-    build_master_selector_proxies, mark_failed_nodes, push_scenario_group, push_unique_group_node,
-    region_auto_nested_name, region_auto_visible_name, sort_node_select_group_members,
-    url_test_group,
+    build_master_selector_proxies, mark_failed_nodes, place_nested_builtin_members_before_direct,
+    push_scenario_group, push_unique_group_node, region_auto_nested_name, region_auto_visible_name,
+    sort_node_select_group_members, url_test_group,
 };
 pub use probe::*;
 
@@ -1001,6 +1001,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             }
         }
     }
+    place_nested_builtin_members_before_direct(&mut proxy_groups);
 
     if let Some(geox) = &compiled_rules.geox_url {
         clash_map.insert("geodata-mode".into(), serde_json::json!(true));
@@ -1372,11 +1373,11 @@ mod tests {
             "url-test auto groups must precede nested manual selector inside master node-select"
         );
         assert!(
-            master_select_member_index(master, region_group_name)
-                < master_select_member_index(master, sub_a_name)
-                && master_select_member_index(master, region_group_name)
-                    < master_select_member_index(master, sub_b_name),
-            "region auto groups must precede per-subscription auto groups inside master node-select"
+            master_select_member_index(master, sub_a_name)
+                < master_select_member_index(master, region_group_name)
+                && master_select_member_index(master, sub_b_name)
+                    < master_select_member_index(master, region_group_name),
+            "visible auto groups must precede nested [内置] members inside master node-select"
         );
         assert!(
             master_select_member_index(master, sub_a_name)
@@ -1389,6 +1390,31 @@ mod tests {
             "DIRECT should stay last inside master node-select"
         );
         assert!(manual_pos < direct_pos);
+        let nested_positions: Vec<usize> = master_candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(index, candidate)| {
+                candidate
+                    .as_str()
+                    .filter(|name| name.starts_with("[内置] "))
+                    .map(|_| index)
+            })
+            .collect();
+        assert!(
+            !nested_positions.is_empty(),
+            "master node-select must still list nested [内置] groups"
+        );
+        assert_eq!(
+            nested_positions.last().copied(),
+            Some(direct_pos - 1),
+            "[内置] members must sit immediately before DIRECT"
+        );
+        assert!(
+            nested_positions
+                .windows(2)
+                .all(|pair| pair[1] == pair[0] + 1),
+            "[内置] members must form one contiguous block before DIRECT"
+        );
 
         let region_nested = groups
             .iter()
@@ -1568,6 +1594,32 @@ mod tests {
             .unwrap()
             .iter()
             .any(|candidate| candidate == nested_other));
+
+        let clash_yaml = result.yaml.clone();
+        assert!(
+            clash_yaml.contains("[内置] "),
+            "Clash YAML must keep nested [内置] groups for Verge"
+        );
+        let shadowrocket =
+            crate::engine::format_converter::convert_to_shadowrocket_config(&clash_yaml).unwrap();
+        let shadowrocket_cfg: serde_yaml::Value = serde_yaml::from_str(&shadowrocket).unwrap();
+        let shadowrocket_groups = shadowrocket_cfg["proxy-groups"].as_sequence().unwrap();
+        assert!(shadowrocket_groups.iter().all(|group| {
+            group["name"]
+                .as_str()
+                .is_none_or(|name| !name.starts_with("[内置] "))
+        }));
+        for group in shadowrocket_groups {
+            if let Some(members) = group["proxies"].as_sequence() {
+                assert!(members.iter().all(|member| {
+                    member
+                        .as_str()
+                        .is_none_or(|name| !name.starts_with("[内置] "))
+                }));
+            }
+        }
+        assert!(shadowrocket.contains(visible_other));
+        assert!(!shadowrocket.contains("[内置]"));
     }
 
     #[tokio::test]

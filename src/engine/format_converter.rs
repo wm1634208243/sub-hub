@@ -2,7 +2,7 @@ use crate::engine::renamer::{detect_node_primary_region, OTHER_REGION, REGION_FL
 use crate::models::ProxyNode;
 use base64::Engine;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 fn is_virtual_info_node(proxy: &ProxyNode) -> bool {
     proxy.name.starts_with('📊')
@@ -390,6 +390,116 @@ const SHADOWROCKET_STRIP_GROUP_KEYS: &[&str] = &["icon", "hidden", "lazy"];
 const SHADOWROCKET_STRIP_ROOT_KEYS: &[&str] =
     &["tun", "tcp-concurrent", "unified-delay", "sniffer"];
 
+/// Nested Clash/Verge copies that Shadowrocket cannot use as policy names.
+const SHADOWROCKET_NESTED_GROUP_PREFIX: &str = "[内置] ";
+const SHADOWROCKET_MANUAL_NESTED_NAME: &str = "[内置] 手动选择 · 固定线路";
+const SHADOWROCKET_MANUAL_VISIBLE_NAME: &str = "🎯 手动选择 · 固定线路";
+
+fn shadowrocket_visible_group_name(nested_name: &str) -> Option<String> {
+    if nested_name == SHADOWROCKET_MANUAL_NESTED_NAME {
+        return Some(SHADOWROCKET_MANUAL_VISIBLE_NAME.to_string());
+    }
+    let rest = nested_name.strip_prefix(SHADOWROCKET_NESTED_GROUP_PREFIX)?;
+    let region_label = rest.strip_suffix(" · 自动切换")?;
+    if region_label == OTHER_REGION.name {
+        return Some(format!(
+            "{} {} · 自动切换",
+            OTHER_REGION.flag, OTHER_REGION.name
+        ));
+    }
+    REGION_FLAGS
+        .iter()
+        .find(|region| region.name == region_label)
+        .map(|region| format!("{} {} · 自动切换", region.flag, region.name))
+}
+
+fn rewrite_shadowrocket_policy_name<'a>(
+    name: &'a str,
+    nested_to_visible: &'a HashMap<String, String>,
+) -> Option<&'a str> {
+    if let Some(visible) = nested_to_visible.get(name) {
+        return Some(visible.as_str());
+    }
+    if name.starts_with(SHADOWROCKET_NESTED_GROUP_PREFIX) {
+        return None;
+    }
+    Some(name)
+}
+
+fn flatten_shadowrocket_nested_groups(config: &mut serde_yaml::Value) {
+    let mut nested_to_visible = HashMap::new();
+    if let Some(groups) = config
+        .get("proxy-groups")
+        .and_then(serde_yaml::Value::as_sequence)
+    {
+        for group in groups {
+            let Some(name) = group.get("name").and_then(serde_yaml::Value::as_str) else {
+                continue;
+            };
+            if !name.starts_with(SHADOWROCKET_NESTED_GROUP_PREFIX) {
+                continue;
+            }
+            if let Some(visible) = shadowrocket_visible_group_name(name) {
+                nested_to_visible.insert(name.to_string(), visible);
+            }
+        }
+    }
+
+    if let Some(groups) = config
+        .get_mut("proxy-groups")
+        .and_then(serde_yaml::Value::as_sequence_mut)
+    {
+        groups.retain(|group| {
+            group
+                .get("name")
+                .and_then(serde_yaml::Value::as_str)
+                .is_none_or(|name| !name.starts_with(SHADOWROCKET_NESTED_GROUP_PREFIX))
+        });
+        for group in groups {
+            if let Some(candidates) = group
+                .get_mut("proxies")
+                .and_then(serde_yaml::Value::as_sequence_mut)
+            {
+                let mut rewritten = Vec::new();
+                let mut seen = HashSet::new();
+                for candidate in candidates.drain(..) {
+                    let Some(name) = candidate.as_str() else {
+                        rewritten.push(candidate);
+                        continue;
+                    };
+                    let Some(next) = rewrite_shadowrocket_policy_name(name, &nested_to_visible)
+                    else {
+                        continue;
+                    };
+                    if seen.insert(next.to_string()) {
+                        rewritten.push(serde_yaml::Value::String(next.to_string()));
+                    }
+                }
+                *candidates = rewritten;
+            }
+        }
+    }
+
+    if let Some(rules) = config
+        .get_mut("rules")
+        .and_then(serde_yaml::Value::as_sequence_mut)
+    {
+        for rule in rules {
+            let Some(text) = rule.as_str() else {
+                continue;
+            };
+            let rewritten = text
+                .split(',')
+                .filter_map(|part| {
+                    rewrite_shadowrocket_policy_name(part, &nested_to_visible).map(str::to_string)
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            *rule = serde_yaml::Value::String(rewritten);
+        }
+    }
+}
+
 fn strip_shadowrocket_incompatible_keys(config: &mut serde_yaml::Value) {
     if let Some(map) = config.as_mapping_mut() {
         for key in SHADOWROCKET_STRIP_ROOT_KEYS {
@@ -457,6 +567,7 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
         }
     }
     strip_shadowrocket_incompatible_keys(&mut config);
+    flatten_shadowrocket_nested_groups(&mut config);
 
     if let Some(rules) = config.get("rules").and_then(serde_yaml::Value::as_sequence) {
         let original: Vec<String> = rules
@@ -1551,6 +1662,87 @@ tun:
         assert!(!result.contains("\ntun:"));
         assert!(result.contains("⚡ 自动优选 · 自动切换"));
         assert!(result.contains("node1"));
+    }
+
+    #[test]
+    fn shadowrocket_drops_nested_builtin_groups_and_rewrites_refs() {
+        let yaml = r#"
+proxies:
+  - name: hk-node
+    type: ss
+    server: hk.example.com
+    port: 443
+    cipher: aes-256-gcm
+    password: x
+proxy-groups:
+  - name: 🚀 节点选择
+    type: select
+    proxies:
+      - 自动优选 · 自动切换
+      - "[内置] 香港 · 自动切换"
+      - "[内置] 手动选择 · 固定线路"
+      - DIRECT
+  - name: 自动优选 · 自动切换
+    type: url-test
+    proxies: [hk-node]
+  - name: "[内置] 香港 · 自动切换"
+    type: url-test
+    hidden: true
+    proxies: [hk-node]
+  - name: 🇭🇰 香港 · 自动切换
+    type: url-test
+    proxies: [hk-node]
+  - name: "[内置] 手动选择 · 固定线路"
+    type: select
+    hidden: true
+    proxies: [hk-node]
+  - name: 🎯 手动选择 · 固定线路
+    type: select
+    proxies: [hk-node]
+rules:
+  - MATCH,🚀 节点选择
+  - DOMAIN-SUFFIX,example.com,[内置] 香港 · 自动切换
+"#;
+        let result = convert_to_shadowrocket_config(yaml).unwrap();
+        let config: serde_yaml::Value = serde_yaml::from_str(&result).unwrap();
+        let groups = config["proxy-groups"].as_sequence().unwrap();
+        assert!(groups.iter().all(|group| {
+            group["name"]
+                .as_str()
+                .is_none_or(|name| !name.starts_with("[内置] "))
+        }));
+        for group in groups {
+            if let Some(members) = group["proxies"].as_sequence() {
+                assert!(members.iter().all(|member| {
+                    member
+                        .as_str()
+                        .is_none_or(|name| !name.starts_with("[内置] "))
+                }));
+            }
+        }
+        let master = groups
+            .iter()
+            .find(|group| group["name"] == "🚀 节点选择")
+            .unwrap();
+        let members: Vec<&str> = master["proxies"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            members,
+            vec![
+                "自动优选 · 自动切换",
+                "🇭🇰 香港 · 自动切换",
+                "🎯 手动选择 · 固定线路",
+                "DIRECT"
+            ]
+        );
+        assert!(result.contains("🇭🇰 香港 · 自动切换"));
+        assert!(result.contains("🎯 手动选择 · 固定线路"));
+        assert!(!result.contains("[内置]"));
+        assert!(result.contains("DOMAIN-SUFFIX,example.com,🇭🇰 香港 · 自动切换"));
     }
 
     #[test]

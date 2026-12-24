@@ -202,6 +202,53 @@ pub(crate) fn sort_node_select_group_members(
     *members = non_select;
 }
 
+/// Move every `[内置]` member to sit immediately before `DIRECT`.
+/// Other members keep their relative order, and `[内置]` members keep theirs.
+pub(crate) fn place_nested_builtin_members_before_direct(proxy_groups: &mut [serde_json::Value]) {
+    for group in proxy_groups {
+        let Some(members) = group
+            .get_mut("proxies")
+            .and_then(|value| value.as_array_mut())
+        else {
+            continue;
+        };
+        let has_nested = members.iter().any(|member| {
+            member
+                .as_str()
+                .is_some_and(|name| name.starts_with(NESTED_NODE_SELECT_AUTO_PREFIX))
+        });
+        let has_direct = members
+            .iter()
+            .any(|member| member.as_str() == Some("DIRECT"));
+        if !has_nested || !has_direct {
+            continue;
+        }
+
+        let mut nested = Vec::new();
+        let mut others = Vec::new();
+        for member in members.drain(..) {
+            if member
+                .as_str()
+                .is_some_and(|name| name.starts_with(NESTED_NODE_SELECT_AUTO_PREFIX))
+            {
+                nested.push(member);
+            } else {
+                others.push(member);
+            }
+        }
+        let Some(direct_idx) = others
+            .iter()
+            .position(|member| member.as_str() == Some("DIRECT"))
+        else {
+            others.append(&mut nested);
+            *members = others;
+            continue;
+        };
+        others.splice(direct_idx..direct_idx, nested);
+        *members = others;
+    }
+}
+
 pub(crate) fn push_scenario_group(
     proxy_groups: &mut Vec<serde_json::Value>,
     select_name: &str,
@@ -433,6 +480,83 @@ mod sort_node_select_tests {
                 manual,
                 "DIRECT"
             ]
+        );
+    }
+
+    #[test]
+    fn nested_builtin_members_move_immediately_before_direct() {
+        let mut proxy_groups = vec![
+            serde_json::json!({
+                "name": "🚀 节点选择",
+                "type": "select",
+                "proxies": [
+                    "自动优选 · 自动切换",
+                    "[内置] 香港 · 自动切换",
+                    "[内置] 日本 · 自动切换",
+                    "优选 · Alpha · 自动切换",
+                    "[内置] 手动选择 · 固定线路",
+                    "DIRECT"
+                ]
+            }),
+            serde_json::json!({
+                "name": "🍎 Apple / 微软",
+                "type": "select",
+                "proxies": [
+                    "DIRECT",
+                    "[内置] 香港 · 自动切换",
+                    "自动优选 · 自动切换"
+                ]
+            }),
+            serde_json::json!({
+                "name": "no-direct",
+                "type": "select",
+                "proxies": [
+                    "[内置] 香港 · 自动切换",
+                    "自动优选 · 自动切换"
+                ]
+            }),
+        ];
+
+        place_nested_builtin_members_before_direct(&mut proxy_groups);
+
+        let master: Vec<&str> = proxy_groups[0]["proxies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            master,
+            vec![
+                "自动优选 · 自动切换",
+                "优选 · Alpha · 自动切换",
+                "[内置] 香港 · 自动切换",
+                "[内置] 日本 · 自动切换",
+                "[内置] 手动选择 · 固定线路",
+                "DIRECT"
+            ]
+        );
+
+        let apple: Vec<&str> = proxy_groups[1]["proxies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            apple,
+            vec!["[内置] 香港 · 自动切换", "DIRECT", "自动优选 · 自动切换"]
+        );
+
+        let untouched: Vec<&str> = proxy_groups[2]["proxies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            untouched,
+            vec!["[内置] 香港 · 自动切换", "自动优选 · 自动切换"]
         );
     }
 }
