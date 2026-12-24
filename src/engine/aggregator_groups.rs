@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 /// uses the first character of each *visible* group name.
 pub(crate) const NESTED_NODE_SELECT_AUTO_PREFIX: &str = "[内置] ";
 
-pub(crate) fn region_auto_visible_name(flag: &str, region_label: &str) -> String {
-    format!("{flag} {region_label} · 自动切换")
+pub(crate) fn region_auto_visible_name(glyph: &str, region_label: &str) -> String {
+    format!("{glyph} {region_label} · 自动切换")
 }
 
 pub(crate) fn region_auto_nested_name(region_label: &str) -> String {
@@ -327,14 +327,15 @@ pub fn format_bytes_human(bytes: u64) -> String {
 mod proxy_group_name_tests {
     #[test]
     fn region_auto_nested_prefix_is_distinct_from_visible_name() {
-        assert_eq!(
-            super::region_auto_visible_name("🇯🇵", "日本"),
-            "🇯🇵 日本 · 自动切换"
-        );
+        let visible = super::region_auto_visible_name("🗻", "日本");
+        assert_eq!(visible, "🗻 日本 · 自动切换");
+        assert_eq!(visible.chars().next().unwrap(), '🗻');
+        assert_eq!("🗻".chars().count(), 1);
         assert_eq!(
             super::region_auto_nested_name("日本"),
             "[内置] 日本 · 自动切换"
         );
+        assert!(!super::region_auto_nested_name("日本").starts_with("🗻"));
     }
 }
 
@@ -348,12 +349,12 @@ mod sort_node_select_tests {
         let manual = "🎯 手动选择 · 固定线路";
         let region_auto_groups = vec![
             (
-                "🇭🇰 香港 · 自动切换".into(),
+                "🥟 香港 · 自动切换".into(),
                 "[内置] 香港 · 自动切换".into(),
                 vec!["hk-node".into()],
             ),
             (
-                "🇯🇵 日本 · 自动切换".into(),
+                "🗻 日本 · 自动切换".into(),
                 "[内置] 日本 · 自动切换".into(),
                 vec!["jp-node".into()],
             ),
@@ -395,7 +396,7 @@ mod sort_node_select_tests {
                 "proxies": [
                     manual,
                     "⚡ 自动优选 · 自动切换",
-                    "🇭🇰 香港 · 自动切换",
+                    "🥟 香港 · 自动切换",
                     "DIRECT"
                 ]
             }),
@@ -405,7 +406,7 @@ mod sort_node_select_tests {
                 "proxies": ["node-a"]
             }),
             serde_json::json!({
-                "name": "🇭🇰 香港 · 自动切换",
+                "name": "🥟 香港 · 自动切换",
                 "type": "url-test",
                 "proxies": ["node-a"]
             }),
@@ -428,7 +429,7 @@ mod sort_node_select_tests {
             members,
             vec![
                 "⚡ 自动优选 · 自动切换",
-                "🇭🇰 香港 · 自动切换",
+                "🥟 香港 · 自动切换",
                 manual,
                 "DIRECT"
             ]

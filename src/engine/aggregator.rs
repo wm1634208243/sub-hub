@@ -508,7 +508,7 @@ pub async fn aggregate_clash_yaml_with_cache(
             .cloned()
             .collect();
         if !matched.is_empty() {
-            let visible_name = region_auto_visible_name(reg.flag, reg.name);
+            let visible_name = region_auto_visible_name(reg.glyph, reg.name);
             let nested_name = region_auto_nested_name(reg.name);
             region_auto_groups.push((visible_name, nested_name, matched));
         }
@@ -521,7 +521,7 @@ pub async fn aggregate_clash_yaml_with_cache(
         .cloned()
         .collect();
     if !unmatched.is_empty() {
-        let visible_name = region_auto_visible_name(OTHER_REGION.flag, OTHER_REGION.name);
+        let visible_name = region_auto_visible_name(OTHER_REGION.glyph, OTHER_REGION.name);
         let nested_name = region_auto_nested_name(OTHER_REGION.name);
         region_auto_groups.push((visible_name, nested_name, unmatched));
     }
@@ -643,7 +643,8 @@ pub async fn aggregate_clash_yaml_with_cache(
     }
 
     // Region url-test: hidden nested copies (plain names) for「节点选择」rows;
-    // visible copies keep a leading flag so Verge's right-hand navigator can show it.
+    // visible copies keep a leading single-code-point glyph so Verge's right-hand
+    // navigator (`Array.from(groupName)[0]`) shows one complete icon.
     for (visible_name, nested_name, nodes) in &region_auto_groups {
         proxy_groups.push(url_test_group(nested_name, nodes, &url_test, true));
         proxy_groups.push(url_test_group(visible_name, nodes, &url_test, false));
@@ -1319,7 +1320,7 @@ mod tests {
             .iter()
             .position(|group| group["name"] == "🚀 节点选择")
             .expect("master selector must exist");
-        let region_visible_name = "🇭🇰 香港 · 自动切换";
+        let region_visible_name = "🥟 香港 · 自动切换";
         let region_nested_name = "[内置] 香港 · 自动切换";
         let region_index = groups
             .iter()
@@ -1404,7 +1405,7 @@ mod tests {
         );
         assert!(
             region_nested_name.starts_with("[内置] "),
-            "nested region rows must keep a plain name without a leading flag"
+            "nested region rows must keep a plain name without a leading glyph"
         );
         assert!(master["proxies"]
             .as_sequence()
@@ -1436,9 +1437,11 @@ mod tests {
             "visible region cards must not set icon; Verge draws that image on the left of the card"
         );
         assert!(
-            region_visible_name.starts_with("🇭🇰"),
-            "visible region name should keep a leading flag for the Verge right-hand navigator"
+            region_visible_name.starts_with("🥟"),
+            "visible region name should keep a leading single-code-point glyph for the Verge right-hand navigator"
         );
+        assert_eq!(region_visible_name.chars().next(), Some('🥟'));
+        assert_eq!("🥟".chars().count(), 1);
 
         let manual_nested = groups
             .iter()
