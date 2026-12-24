@@ -385,6 +385,31 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
     }
 }
 
+/// Clash Meta / Mihomo keys that Shadowrocket's Clash importer rejects or mishandles.
+const SHADOWROCKET_STRIP_GROUP_KEYS: &[&str] = &["icon", "hidden", "lazy"];
+const SHADOWROCKET_STRIP_ROOT_KEYS: &[&str] =
+    &["tun", "tcp-concurrent", "unified-delay", "sniffer"];
+
+fn strip_shadowrocket_incompatible_keys(config: &mut serde_yaml::Value) {
+    if let Some(map) = config.as_mapping_mut() {
+        for key in SHADOWROCKET_STRIP_ROOT_KEYS {
+            map.remove(serde_yaml::Value::from(*key));
+        }
+    }
+    if let Some(groups) = config
+        .get_mut("proxy-groups")
+        .and_then(serde_yaml::Value::as_sequence_mut)
+    {
+        for group in groups {
+            if let Some(map) = group.as_mapping_mut() {
+                for key in SHADOWROCKET_STRIP_GROUP_KEYS {
+                    map.remove(serde_yaml::Value::from(*key));
+                }
+            }
+        }
+    }
+}
+
 pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String> {
     let mut config: serde_yaml::Value = serde_yaml::from_str(clash_yaml)
         .map_err(|error| format!("Shadowrocket 配置解析失败: {error}"))?;
@@ -431,6 +456,7 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
             }
         }
     }
+    strip_shadowrocket_incompatible_keys(&mut config);
 
     if let Some(rules) = config.get("rules").and_then(serde_yaml::Value::as_sequence) {
         let original: Vec<String> = rules
@@ -1489,6 +1515,42 @@ mod tests {
         let path = std::env::var("SUBHUB_SINGBOX_BIN").unwrap_or_else(|_| "/tmp/sing-box".into());
         let candidate = PathBuf::from(path);
         candidate.is_file().then_some(candidate)
+    }
+
+    #[test]
+    fn shadowrocket_strips_mihomo_proxy_group_and_root_keys() {
+        let yaml = r#"
+proxies:
+  - name: node1
+    type: ss
+    server: 1.2.3.4
+    port: 443
+    cipher: aes-256-gcm
+    password: x
+proxy-groups:
+  - name: 🚀 节点选择
+    type: select
+    icon: https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Rocket.png
+    proxies: [⚡ 自动优选 · 自动切换]
+  - name: ⚡ 自动优选 · 自动切换
+    type: url-test
+    hidden: true
+    lazy: true
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    proxies: [node1]
+rules: [MATCH,🚀 节点选择]
+tun:
+  enable: true
+"#;
+        let result = convert_to_shadowrocket_config(yaml).unwrap();
+        assert!(!result.contains("\nicon:"));
+        assert!(!result.contains("\nhidden:"));
+        assert!(!result.contains("\nlazy:"));
+        assert!(!result.contains("\ntun:"));
+        assert!(result.contains("⚡ 自动优选 · 自动切换"));
+        assert!(result.contains("node1"));
     }
 
     #[test]
