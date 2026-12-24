@@ -12,7 +12,7 @@ fn is_virtual_info_node(proxy: &ProxyNode) -> bool {
         || proxy.server == "198.18.0.1"
 }
 
-/// Region url-test groups aligned with Clash aggregator naming (`🥟 香港 · 自动切换`).
+/// Region url-test groups aligned with Clash aggregator naming (`🇭🇰 香港 · 自动切换`).
 fn collect_region_auto_groups(proxies: &[ProxyNode]) -> Vec<(String, Vec<String>)> {
     let mut groups = Vec::new();
     let mut matched_names = HashSet::new();
@@ -30,7 +30,7 @@ fn collect_region_auto_groups(proxies: &[ProxyNode]) -> Vec<(String, Vec<String>
             for name in &matched {
                 matched_names.insert(name.clone());
             }
-            groups.push((format!("{} {} · 自动切换", reg.glyph, reg.name), matched));
+            groups.push((format!("{} {} · 自动切换", reg.flag, reg.name), matched));
         }
     }
     let unmatched: Vec<String> = proxies
@@ -41,7 +41,7 @@ fn collect_region_auto_groups(proxies: &[ProxyNode]) -> Vec<(String, Vec<String>
         .collect();
     if !unmatched.is_empty() {
         groups.push((
-            format!("{} {} · 自动切换", OTHER_REGION.glyph, OTHER_REGION.name),
+            format!("{} {} · 自动切换", OTHER_REGION.flag, OTHER_REGION.name),
             unmatched,
         ));
     }

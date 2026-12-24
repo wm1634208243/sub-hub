@@ -22,10 +22,6 @@ pub struct RegionInfo {
     pub code: &'static str,
     pub name: &'static str,
     pub flag: &'static str,
-    /// Single Unicode scalar used as the visible auto-group name prefix.
-    /// Clash Verge's right-hand navigator shows `Array.from(groupName)[0]`, so this
-    /// must be one code point (flags are two regional-indicator letters).
-    pub glyph: &'static str,
     pub pattern: &'static str,
 }
 
@@ -34,7 +30,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "HK",
         name: "香港",
         flag: "🇭🇰",
-        glyph: "🥟",
         pattern: concat!(
             "(?i)(香港|HongKong|Hong Kong|",
             ascii_tok!("HK"),
@@ -45,7 +40,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "TW",
         name: "台湾",
         flag: "🇹🇼",
-        glyph: "🧋",
         pattern: concat!(
             "(?i)(台湾|臺灣|Taiwan|",
             ascii_tok!("TW"),
@@ -56,7 +50,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "JP",
         name: "日本",
         flag: "🇯🇵",
-        glyph: "🗻",
         pattern: concat!(
             "(?i)(日本|东京|大阪|埼玉|Japan|",
             ascii_tok!("JP"),
@@ -73,7 +66,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "SG",
         name: "新加坡",
         flag: "🇸🇬",
-        glyph: "🦁",
         pattern: concat!(
             "(?i)(新加坡|狮城|Singapore|",
             ascii_tok!("SG"),
@@ -88,7 +80,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "US",
         name: "美国",
         flag: "🇺🇸",
-        glyph: "🗽",
         pattern: concat!(
             "(?i)(美国|美國|洛杉矶|硅谷|西雅图|达拉斯|芝加哥|纽约|波特兰|United States|USA|",
             ascii_tok!("US"),
@@ -119,7 +110,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "KR",
         name: "韩国",
         flag: "🇰🇷",
-        glyph: "🐯",
         pattern: concat!(
             "(?i)(韩国|首尔|Korea|",
             ascii_tok!("KR"),
@@ -132,7 +122,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "GB",
         name: "英国",
         flag: "🇬🇧",
-        glyph: "👑",
         pattern: concat!(
             "(?i)(英国|伦敦|United Kingdom|",
             ascii_tok!("UK"),
@@ -147,7 +136,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "DE",
         name: "德国",
         flag: "🇩🇪",
-        glyph: "🍺",
         pattern: concat!(
             "(?i)(德国|法兰克福|Germany|",
             ascii_tok!("DE"),
@@ -160,7 +148,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "FR",
         name: "法国",
         flag: "🇫🇷",
-        glyph: "🥐",
         pattern: concat!(
             "(?i)(法国|巴黎|France|",
             ascii_tok!("FR"),
@@ -173,7 +160,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "CA",
         name: "加拿大",
         flag: "🇨🇦",
-        glyph: "🍁",
         pattern: concat!(
             "(?i)(加拿大|温哥华|多伦多|Canada|",
             ascii_tok!("CA"),
@@ -188,7 +174,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "AU",
         name: "澳大利亚",
         flag: "🇦🇺",
-        glyph: "🦘",
         pattern: concat!(
             "(?i)(澳大利亚|澳洲|悉尼|墨尔本|Australia|",
             ascii_tok!("AU"),
@@ -203,7 +188,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "RU",
         name: "俄罗斯",
         flag: "🇷🇺",
-        glyph: "🪆",
         pattern: concat!(
             "(?i)(俄罗斯|莫斯科|Russia|",
             ascii_tok!("RU"),
@@ -218,7 +202,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "IN",
         name: "印度",
         flag: "🇮🇳",
-        glyph: "🪷",
         pattern: concat!(
             "(?i)(印度|孟买|India|Mumbai|",
             ascii_tok!("BOM"),
@@ -232,7 +215,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "TH",
         name: "泰国",
         flag: "🇹🇭",
-        glyph: "🐘",
         pattern: concat!(
             "(?i)(泰国|曼谷|Thailand|",
             ascii_tok!("TH"),
@@ -245,7 +227,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "VN",
         name: "越南",
         flag: "🇻🇳",
-        glyph: "🍜",
         pattern: concat!(
             "(?i)(越南|河内|胡志明|Vietnam|",
             ascii_tok!("VN"),
@@ -258,7 +239,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "MY",
         name: "马来西亚",
         flag: "🇲🇾",
-        glyph: "🌴",
         pattern: concat!(
             "(?i)(马来西亚|大马|吉隆坡|Malaysia|Kuala Lumpur|",
             ascii_tok!("KUL"),
@@ -270,7 +250,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "PH",
         name: "菲律宾",
         flag: "🇵🇭",
-        glyph: "🥭",
         pattern: concat!(
             "(?i)(菲律宾|马尼拉|Philippines|",
             ascii_tok!("PH"),
@@ -283,7 +262,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "TR",
         name: "土耳其",
         flag: "🇹🇷",
-        glyph: "🧿",
         pattern: concat!(
             "(?i)(土耳其|伊斯坦布尔|Turkey|",
             ascii_tok!("TR"),
@@ -296,7 +274,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "AR",
         name: "阿根廷",
         flag: "🇦🇷",
-        glyph: "🥩",
         pattern: concat!(
             "(?i)(阿根廷|布宜诺斯艾利斯|Argentina|",
             ascii_tok!("AR"),
@@ -309,7 +286,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "BR",
         name: "巴西",
         flag: "🇧🇷",
-        glyph: "⚽",
         pattern: concat!(
             "(?i)(巴西|圣保罗|Brazil|",
             ascii_tok!("BR"),
@@ -322,7 +298,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "NL",
         name: "荷兰",
         flag: "🇳🇱",
-        glyph: "🌷",
         pattern: concat!(
             "(?i)(荷兰|阿姆斯特丹|Netherlands|",
             ascii_tok!("NL"),
@@ -335,7 +310,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "CH",
         name: "瑞士",
         flag: "🇨🇭",
-        glyph: "🧀",
         pattern: concat!(
             "(?i)(瑞士|苏黎世|Switzerland|",
             ascii_tok!("CH"),
@@ -348,7 +322,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "SE",
         name: "瑞典",
         flag: "🇸🇪",
-        glyph: "🫎",
         pattern: concat!(
             "(?i)(瑞典|斯德哥尔摩|Sweden|",
             ascii_tok!("SE"),
@@ -361,7 +334,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "IT",
         name: "意大利",
         flag: "🇮🇹",
-        glyph: "🍕",
         pattern: concat!(
             "(?i)(意大利|米兰|罗马|Italy|Milan|Rome|",
             ascii_tok!("MXP"),
@@ -375,7 +347,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "ES",
         name: "西班牙",
         flag: "🇪🇸",
-        glyph: "💃",
         pattern: concat!(
             "(?i)(西班牙|马德里|Spain|",
             ascii_tok!("ES"),
@@ -388,7 +359,6 @@ pub const REGION_FLAGS: &[RegionInfo] = &[
         code: "AE",
         name: "阿联酋",
         flag: "🇦🇪",
-        glyph: "🐪",
         pattern: concat!(
             "(?i)(阿联酋|迪拜|",
             ascii_tok!("UAE"),
@@ -404,7 +374,6 @@ pub const OTHER_REGION: RegionInfo = RegionInfo {
     code: "UN",
     name: "未识别",
     flag: "🌐",
-    glyph: "🌐",
     pattern: "",
 };
 
@@ -759,32 +728,5 @@ mod tests {
     fn format_node_name_uses_geoip_flag() {
         let named = format_node_name("edge-01", "8.8.8.8", true, true, &[], None, Some("US"));
         assert!(named.starts_with("🇺🇸"), "{named}");
-    }
-
-    #[test]
-    fn region_nav_glyphs_are_unique_single_code_points() {
-        let mut seen = std::collections::HashSet::new();
-        for region in REGION_FLAGS.iter().chain(std::iter::once(&OTHER_REGION)) {
-            assert_eq!(
-                region.glyph.chars().count(),
-                1,
-                "{} glyph {:?} must be one Unicode scalar so Array.from(name)[0] is the whole icon",
-                region.code,
-                region.glyph
-            );
-            let scalar = region.glyph.chars().next().unwrap() as u32;
-            assert!(
-                !(0x1F1E6..=0x1F1FF).contains(&scalar),
-                "{} glyph {:?} must not be a regional-indicator flag letter",
-                region.code,
-                region.glyph
-            );
-            assert!(
-                seen.insert(region.glyph),
-                "duplicate navigator glyph {:?} for {}",
-                region.glyph,
-                region.code
-            );
-        }
     }
 }

@@ -116,7 +116,7 @@ pub fn summarize_proxy_groups(yaml: &serde_yaml::Value) -> (Vec<String>, Vec<Str
     (policy_groups, region_groups)
 }
 
-/// Per-country sidebar url-test groups (visible copy with a leading navigator glyph), not nested
+/// Per-country sidebar url-test groups (visible copy with a leading flag in the name), not nested
 ///「节点选择」internals nor global/subscription auto pools.
 fn is_visible_region_url_test_group(name: &str, hidden: bool, group_type: Option<&str>) -> bool {
     if hidden || group_type != Some("url-test") {
