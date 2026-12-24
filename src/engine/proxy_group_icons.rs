@@ -24,10 +24,12 @@ pub fn region_auto(iso_code: &str) -> String {
     }
 }
 
+#[cfg(test)]
 pub fn global_auto() -> String {
     qure("Auto")
 }
 
+#[cfg(test)]
 pub fn subscription_auto() -> String {
     qure("Airport")
 }
