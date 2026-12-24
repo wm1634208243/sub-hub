@@ -387,8 +387,15 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
 
 /// Clash Meta / Mihomo keys that Shadowrocket's Clash importer rejects or mishandles.
 const SHADOWROCKET_STRIP_GROUP_KEYS: &[&str] = &["icon", "hidden", "lazy"];
-const SHADOWROCKET_STRIP_ROOT_KEYS: &[&str] =
-    &["tun", "tcp-concurrent", "unified-delay", "sniffer"];
+const SHADOWROCKET_STRIP_ROOT_KEYS: &[&str] = &[
+    "tun",
+    "tcp-concurrent",
+    "unified-delay",
+    "sniffer",
+    "geodata-mode",
+    "geox-url",
+];
+const SHADOWROCKET_RESERVED_POLICIES: &[&str] = &["DIRECT", "REJECT", "REJECT-DROP", "PASS"];
 
 /// Nested Clash/Verge copies that Shadowrocket cannot use as policy names.
 const SHADOWROCKET_NESTED_GROUP_PREFIX: &str = "[内置] ";
@@ -520,6 +527,150 @@ fn strip_shadowrocket_incompatible_keys(config: &mut serde_yaml::Value) {
     }
 }
 
+fn strip_shadowrocket_node_name(name: &str) -> String {
+    name.chars()
+        .filter(|ch| *ch != '[' && *ch != ']')
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn unique_shadowrocket_node_name(base: &str, used: &mut HashSet<String>) -> String {
+    let candidate_base = if base.is_empty() { "node" } else { base };
+    if used.insert(candidate_base.to_string()) {
+        return candidate_base.to_string();
+    }
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{candidate_base} · {suffix}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+fn rewrite_shadowrocket_name_list(
+    values: &mut serde_yaml::Sequence,
+    rename: &HashMap<String, String>,
+) {
+    for value in values {
+        let Some(name) = value.as_str() else {
+            continue;
+        };
+        if let Some(next) = rename.get(name) {
+            *value = serde_yaml::Value::String(next.clone());
+        }
+    }
+}
+
+fn rewrite_shadowrocket_rule_names(rule: &str, rename: &HashMap<String, String>) -> String {
+    rule.split(',')
+        .map(|part| {
+            rename
+                .get(part)
+                .map(String::as_str)
+                .unwrap_or(part)
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn sanitize_shadowrocket_node_names(config: &mut serde_yaml::Value) {
+    let mut used = HashSet::new();
+    for reserved in SHADOWROCKET_RESERVED_POLICIES {
+        used.insert((*reserved).to_string());
+    }
+    if let Some(groups) = config
+        .get("proxy-groups")
+        .and_then(serde_yaml::Value::as_sequence)
+    {
+        for group in groups {
+            if let Some(name) = group.get("name").and_then(serde_yaml::Value::as_str) {
+                used.insert(name.to_string());
+            }
+        }
+    }
+
+    let mut rename = HashMap::new();
+    if let Some(proxies) = config
+        .get_mut("proxies")
+        .and_then(serde_yaml::Value::as_sequence_mut)
+    {
+        for proxy in proxies {
+            let Some(old_name) = proxy
+                .get("name")
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let stripped = strip_shadowrocket_node_name(&old_name);
+            let next = if stripped == old_name && used.insert(old_name.clone()) {
+                old_name.clone()
+            } else {
+                unique_shadowrocket_node_name(&stripped, &mut used)
+            };
+            if next != old_name {
+                rename.insert(old_name, next.clone());
+            }
+            if let Some(map) = proxy.as_mapping_mut() {
+                map.insert(
+                    serde_yaml::Value::from("name"),
+                    serde_yaml::Value::String(next),
+                );
+            }
+        }
+    }
+
+    if rename.is_empty() {
+        return;
+    }
+
+    if let Some(groups) = config
+        .get_mut("proxy-groups")
+        .and_then(serde_yaml::Value::as_sequence_mut)
+    {
+        for group in groups {
+            if let Some(candidates) = group
+                .get_mut("proxies")
+                .and_then(serde_yaml::Value::as_sequence_mut)
+            {
+                rewrite_shadowrocket_name_list(candidates, &rename);
+            }
+        }
+    }
+
+    if let Some(rules) = config
+        .get_mut("rules")
+        .and_then(serde_yaml::Value::as_sequence_mut)
+    {
+        for rule in rules {
+            let Some(text) = rule.as_str() else {
+                continue;
+            };
+            *rule = serde_yaml::Value::String(rewrite_shadowrocket_rule_names(text, &rename));
+        }
+    }
+}
+
+fn drop_shadowrocket_applications_provider(config: &mut serde_yaml::Value) {
+    let Some(providers) = config
+        .get_mut("rule-providers")
+        .and_then(serde_yaml::Value::as_mapping_mut)
+    else {
+        return;
+    };
+    providers.remove(serde_yaml::Value::from("applications"));
+    if providers.is_empty() {
+        if let Some(map) = config.as_mapping_mut() {
+            map.remove(serde_yaml::Value::from("rule-providers"));
+        }
+    }
+}
+
 pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String> {
     let mut config: serde_yaml::Value = serde_yaml::from_str(clash_yaml)
         .map_err(|error| format!("Shadowrocket 配置解析失败: {error}"))?;
@@ -568,6 +719,8 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
     }
     strip_shadowrocket_incompatible_keys(&mut config);
     flatten_shadowrocket_nested_groups(&mut config);
+    sanitize_shadowrocket_node_names(&mut config);
+    drop_shadowrocket_applications_provider(&mut config);
 
     if let Some(rules) = config.get("rules").and_then(serde_yaml::Value::as_sequence) {
         let original: Vec<String> = rules
@@ -643,6 +796,12 @@ fn rewrite_rules_for_shadowrocket(rules: &[String]) -> Vec<String> {
     let mut injected_cn_fallback = false;
 
     for rule in rules {
+        if rule.starts_with("PROCESS-NAME,") {
+            continue;
+        }
+        if rule.starts_with("RULE-SET,applications,") || rule == "RULE-SET,applications" {
+            continue;
+        }
         if let Some(rest) = rule.strip_prefix("GEOSITE,") {
             let mut parts = rest.split(',');
             let code = parts.next().unwrap_or("");
@@ -1808,6 +1967,93 @@ rules:
         let fallback = result.find("DOMAIN-SUFFIX,baidu.com,DIRECT").unwrap();
         let geoip = result.find("GEOIP,CN").unwrap();
         assert!(direct < proxy && proxy < fallback && fallback < geoip);
+    }
+
+    #[test]
+    fn shadowrocket_drops_clash_only_rules_and_sanitizes_node_names() {
+        let yaml = r#"
+geodata-mode: true
+geox-url:
+  geoip: https://example.com/geoip.dat
+  geosite: https://example.com/geosite.dat
+rule-providers:
+  applications:
+    type: http
+    behavior: classical
+    format: yaml
+    url: https://example.com/applications.txt
+    path: ./ruleset/applications.yaml
+    interval: 86400
+proxies:
+  - name: 🇭🇰 [HK Source] HK-Node
+    type: ss
+    server: hk.example.com
+    port: 443
+    cipher: aes-256-gcm
+    password: x
+  - name: 🇭🇰 HK Source HK-Node
+    type: ss
+    server: hk2.example.com
+    port: 443
+    cipher: aes-256-gcm
+    password: y
+proxy-groups:
+  - name: ⚡ 自动优选 · 自动切换
+    type: url-test
+    proxies:
+      - 🇭🇰 [HK Source] HK-Node
+      - 🇭🇰 HK Source HK-Node
+  - name: 🎯 手动选择 · 固定线路
+    type: select
+    proxies:
+      - 🇭🇰 [HK Source] HK-Node
+rules:
+  - PROCESS-NAME,WeChat,DIRECT
+  - RULE-SET,applications,DIRECT
+  - DOMAIN-SUFFIX,example.com,🇭🇰 [HK Source] HK-Node
+  - MATCH,⚡ 自动优选 · 自动切换
+"#;
+        let result = convert_to_shadowrocket_config(yaml).unwrap();
+        let config: serde_yaml::Value = serde_yaml::from_str(&result).unwrap();
+        assert!(config.get("geodata-mode").is_none());
+        assert!(config.get("geox-url").is_none());
+        assert!(config.get("rule-providers").is_none());
+        assert!(!result.contains("PROCESS-NAME"));
+        assert!(!result.contains("RULE-SET,applications"));
+        assert!(!result.contains("[HK Source]"));
+        assert!(!result.contains('['));
+        assert!(!result.contains(']'));
+
+        let names: Vec<&str> = config["proxies"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|proxy| proxy["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["🇭🇰 HK Source HK-Node", "🇭🇰 HK Source HK-Node · 2"]
+        );
+
+        let auto = config["proxy-groups"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .find(|group| group["name"] == "⚡ 自动优选 · 自动切换")
+            .unwrap();
+        let members: Vec<&str> = auto["proxies"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            members,
+            vec!["🇭🇰 HK Source HK-Node", "🇭🇰 HK Source HK-Node · 2"]
+        );
+        assert!(result.contains("DOMAIN-SUFFIX,example.com,🇭🇰 HK Source HK-Node"));
+        assert!(result.contains("⚡ 自动优选 · 自动切换"));
+        assert!(result.contains("MATCH,⚡ 自动优选 · 自动切换"));
     }
 
     #[test]
