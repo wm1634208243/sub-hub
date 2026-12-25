@@ -388,6 +388,7 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
 /// Clash Meta / Mihomo keys that Shadowrocket's Clash importer rejects or mishandles.
 const SHADOWROCKET_STRIP_GROUP_KEYS: &[&str] = &["icon", "hidden", "lazy"];
 const SHADOWROCKET_STRIP_ROOT_KEYS: &[&str] = &[
+    "dns",
     "tun",
     "tcp-concurrent",
     "unified-delay",
@@ -395,7 +396,8 @@ const SHADOWROCKET_STRIP_ROOT_KEYS: &[&str] = &[
     "geodata-mode",
     "geox-url",
 ];
-const SHADOWROCKET_RESERVED_POLICIES: &[&str] = &["DIRECT", "REJECT", "REJECT-DROP", "PASS"];
+const SHADOWROCKET_RESERVED_POLICIES: &[&str] =
+    &["DIRECT", "REJECT", "REJECT-DROP", "PASS", "PROXY", "GLOBAL"];
 
 /// Nested Clash/Verge copies that Shadowrocket cannot use as policy names.
 const SHADOWROCKET_NESTED_GROUP_PREFIX: &str = "[内置] ";
@@ -527,16 +529,16 @@ fn strip_shadowrocket_incompatible_keys(config: &mut serde_yaml::Value) {
     }
 }
 
-fn strip_shadowrocket_node_name(name: &str) -> String {
+fn strip_shadowrocket_name(name: &str) -> String {
     name.chars()
-        .filter(|ch| *ch != '[' && *ch != ']')
+        .filter(|ch| !matches!(ch, '[' | ']' | ',' | '='))
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-fn unique_shadowrocket_node_name(base: &str, used: &mut HashSet<String>) -> String {
+fn unique_shadowrocket_name(base: &str, used: &mut HashSet<String>) -> String {
     let candidate_base = if base.is_empty() { "node" } else { base };
     if used.insert(candidate_base.to_string()) {
         return candidate_base.to_string();
@@ -566,35 +568,61 @@ fn rewrite_shadowrocket_name_list(
 }
 
 fn rewrite_shadowrocket_rule_names(rule: &str, rename: &HashMap<String, String>) -> String {
-    rule.split(',')
-        .map(|part| {
-            rename
-                .get(part)
-                .map(String::as_str)
-                .unwrap_or(part)
-                .to_string()
-        })
-        .collect::<Vec<_>>()
-        .join(",")
+    if let Some(policy) = rule.strip_prefix("MATCH,") {
+        let next = rename.get(policy).map(String::as_str).unwrap_or(policy);
+        return format!("MATCH,{next}");
+    }
+    let mut parts = rule.splitn(3, ',');
+    let (Some(rule_type), Some(value), Some(rest)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return rule.to_string();
+    };
+    if let Some(policy) = rest.strip_suffix(",no-resolve") {
+        let next = rename.get(policy).map(String::as_str).unwrap_or(policy);
+        format!("{rule_type},{value},{next},no-resolve")
+    } else {
+        let next = rename.get(rest).map(String::as_str).unwrap_or(rest);
+        format!("{rule_type},{value},{next}")
+    }
 }
 
-fn sanitize_shadowrocket_node_names(config: &mut serde_yaml::Value) {
+fn sanitize_shadowrocket_names(config: &mut serde_yaml::Value) {
     let mut used = HashSet::new();
     for reserved in SHADOWROCKET_RESERVED_POLICIES {
         used.insert((*reserved).to_string());
     }
+
+    let mut rename = HashMap::new();
     if let Some(groups) = config
-        .get("proxy-groups")
-        .and_then(serde_yaml::Value::as_sequence)
+        .get_mut("proxy-groups")
+        .and_then(serde_yaml::Value::as_sequence_mut)
     {
         for group in groups {
-            if let Some(name) = group.get("name").and_then(serde_yaml::Value::as_str) {
-                used.insert(name.to_string());
+            let Some(old_name) = group
+                .get("name")
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let stripped = strip_shadowrocket_name(&old_name);
+            let next = if stripped == old_name && used.insert(old_name.clone()) {
+                old_name.clone()
+            } else {
+                unique_shadowrocket_name(&stripped, &mut used)
+            };
+            if next != old_name {
+                rename.insert(old_name, next.clone());
+            }
+            if let Some(map) = group.as_mapping_mut() {
+                map.insert(
+                    serde_yaml::Value::from("name"),
+                    serde_yaml::Value::String(next),
+                );
             }
         }
     }
 
-    let mut rename = HashMap::new();
     if let Some(proxies) = config
         .get_mut("proxies")
         .and_then(serde_yaml::Value::as_sequence_mut)
@@ -607,11 +635,11 @@ fn sanitize_shadowrocket_node_names(config: &mut serde_yaml::Value) {
             else {
                 continue;
             };
-            let stripped = strip_shadowrocket_node_name(&old_name);
+            let stripped = strip_shadowrocket_name(&old_name);
             let next = if stripped == old_name && used.insert(old_name.clone()) {
                 old_name.clone()
             } else {
-                unique_shadowrocket_node_name(&stripped, &mut used)
+                unique_shadowrocket_name(&stripped, &mut used)
             };
             if next != old_name {
                 rename.insert(old_name, next.clone());
@@ -656,17 +684,75 @@ fn sanitize_shadowrocket_node_names(config: &mut serde_yaml::Value) {
     }
 }
 
-fn drop_shadowrocket_applications_provider(config: &mut serde_yaml::Value) {
-    let Some(providers) = config
-        .get_mut("rule-providers")
-        .and_then(serde_yaml::Value::as_mapping_mut)
-    else {
-        return;
+const SHADOWROCKET_CLASH_RULES_BASE: &str =
+    "https://testingcf.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash";
+
+fn shadowrocket_provider_subpath(name: &str) -> Option<&'static str> {
+    match name {
+        "reject" => Some("AdvertisingLite/AdvertisingLite_Classical.yaml"),
+        "private" => Some("Lan/Lan.yaml"),
+        "china" => Some("China/China_Classical_No_Resolve.yaml"),
+        "proxy" => Some("Proxy/Proxy_Classical_No_Resolve.yaml"),
+        "global" => Some("Global/Global_Classical_No_Resolve.yaml"),
+        _ => None,
+    }
+}
+
+fn sync_shadowrocket_rule_providers(config: &mut serde_yaml::Value, required_providers: &[&str]) {
+    let mut providers = match config
+        .as_mapping_mut()
+        .and_then(|map| map.remove(serde_yaml::Value::from("rule-providers")))
+    {
+        Some(serde_yaml::Value::Mapping(map)) => map,
+        _ => serde_yaml::Mapping::new(),
     };
+
     providers.remove(serde_yaml::Value::from("applications"));
-    if providers.is_empty() {
+    for value in providers.values_mut() {
+        if let Some(map) = value.as_mapping_mut() {
+            // `format` is a Mihomo-only field rejected by Clash Premium / Shadowrocket.
+            map.remove(serde_yaml::Value::from("format"));
+        }
+    }
+
+    for &name in required_providers {
+        let Some(subpath) = shadowrocket_provider_subpath(name) else {
+            continue;
+        };
+        let key = serde_yaml::Value::from(name);
+        if providers.contains_key(&key) {
+            continue;
+        }
+        let mut entry = serde_yaml::Mapping::new();
+        entry.insert(
+            serde_yaml::Value::from("type"),
+            serde_yaml::Value::from("http"),
+        );
+        entry.insert(
+            serde_yaml::Value::from("behavior"),
+            serde_yaml::Value::from("classical"),
+        );
+        entry.insert(
+            serde_yaml::Value::from("url"),
+            serde_yaml::Value::String(format!("{SHADOWROCKET_CLASH_RULES_BASE}/{subpath}")),
+        );
+        entry.insert(
+            serde_yaml::Value::from("path"),
+            serde_yaml::Value::String(format!("./ruleset/shadowrocket/{name}.yaml")),
+        );
+        entry.insert(
+            serde_yaml::Value::from("interval"),
+            serde_yaml::Value::from(86400u64),
+        );
+        providers.insert(key, serde_yaml::Value::Mapping(entry));
+    }
+
+    if !providers.is_empty() {
         if let Some(map) = config.as_mapping_mut() {
-            map.remove(serde_yaml::Value::from("rule-providers"));
+            map.insert(
+                serde_yaml::Value::from("rule-providers"),
+                serde_yaml::Value::Mapping(providers),
+            );
         }
     }
 }
@@ -692,7 +778,9 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
             let is_info_node = name.starts_with("📊")
                 || name.starts_with("📅")
                 || name.starts_with("⏰")
-                || server == "198.18.0.1";
+                || server == "198.18.0.1"
+                || server == "127.0.0.1"
+                || server == "0.0.0.0";
             if is_info_node {
                 removed_names.insert(name.to_string());
             }
@@ -714,40 +802,48 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
                         .as_str()
                         .is_none_or(|name| !removed_names.contains(name))
                 });
+                if candidates.is_empty() {
+                    candidates.push(serde_yaml::Value::String("DIRECT".to_string()));
+                }
             }
         }
     }
     strip_shadowrocket_incompatible_keys(&mut config);
     flatten_shadowrocket_nested_groups(&mut config);
-    sanitize_shadowrocket_node_names(&mut config);
-    drop_shadowrocket_applications_provider(&mut config);
+    sanitize_shadowrocket_names(&mut config);
 
+    let mut required_providers = Vec::new();
     if let Some(rules) = config.get("rules").and_then(serde_yaml::Value::as_sequence) {
         let original: Vec<String> = rules
             .iter()
             .filter_map(|rule| rule.as_str().map(str::to_string))
             .collect();
-        let rewritten: Vec<serde_yaml::Value> = rewrite_rules_for_shadowrocket(&original)
-            .into_iter()
-            .map(serde_yaml::Value::String)
-            .collect();
-        config["rules"] = serde_yaml::Value::Sequence(rewritten);
+        let (rewritten, providers) = rewrite_rules_for_shadowrocket(&original);
+        required_providers = providers;
+        config["rules"] = serde_yaml::Value::Sequence(
+            rewritten
+                .into_iter()
+                .map(serde_yaml::Value::String)
+                .collect(),
+        );
     }
+    sync_shadowrocket_rule_providers(&mut config, &required_providers);
 
     let yaml = serde_yaml::to_string(&config)
         .map_err(|error| format!("Shadowrocket 配置序列化失败: {error}"))?;
     Ok(format!("{SHADOWROCKET_HEADER_COMMENT}\n{yaml}"))
 }
 
-const SHADOWROCKET_SURGE_BASE: &str =
+const SURGE_RULES_BASE: &str =
     "https://testingcf.jsdelivr.net/gh/Loyalsoldier/surge-rules@release/ruleset";
 
 const SHADOWROCKET_HEADER_COMMENT: &str = "\
 # SubHub Shadowrocket 配置说明
 # ------------------------------------------------------------
-# 1. 大类分流依赖远程 RULE-SET（Loyalsoldier surge-rules @ testingcf.jsdelivr.net）。
-# 2. 墙内/离线导致 RULE-SET 拉取失败时，远程规则不会生效；下方已附带关键域名
-#    DOMAIN-SUFFIX 降级规则，保证国内直连与常用场景仍可用。
+# 1. 大类分流使用标准 Clash rule-providers（behavior: classical，
+#    blackmatrix7/ios_rule_script @ testingcf.jsdelivr.net）配合远程 RULE-SET。
+# 2. 墙内/离线导致 RULE-SET 拉取失败时，远程规则不会生效；下方已内置常用海外
+#    与国内 DOMAIN-SUFFIX 降级规则，确保核心代理与直连场景仍可用。
 # 3. 完整分流请优先保证能访问 testingcf.jsdelivr.net，或改用 Clash / Sing-Box 直链。
 # 4. 强制格式：订阅 URL 追加 &target=shadowrocket（勿仅依赖 UA 误判）。
 # ------------------------------------------------------------";
@@ -766,181 +862,564 @@ const SHADOWROCKET_CN_FALLBACK_DOMAINS: &[&str] = &[
     "jd.com",
     "zhihu.com",
     "douyin.com",
+    "weibo.com",
+    "xiaohongshu.com",
+    "meituan.com",
+    "pinduoduo.com",
+    "amap.com",
+    "ctrip.com",
+    "feishu.cn",
+    "cn",
 ];
 
-/// Shadowrocket does not match GEOSITE. Keep classical rules, and turn the large
-/// compiled categories into remote RULE-SET files instead of inlining them.
-fn push_unique_rule(rule: String, out: &mut Vec<String>, seen: &mut HashSet<String>) {
-    if seen.insert(rule.clone()) {
+const SHADOWROCKET_PROXY_FALLBACK_DOMAINS: &[&str] = &[
+    // Google
+    "google.com",
+    "google.com.hk",
+    "google.co.jp",
+    "googleapis.com",
+    "gstatic.com",
+    "googleusercontent.com",
+    "gmail.com",
+    "ggpht.com",
+    "g.co",
+    "goo.gl",
+    "android.com",
+    "chromium.org",
+    "firebaseio.com",
+    "recaptcha.net",
+    "appspot.com",
+    "withgoogle.com",
+    "googleblog.com",
+    // Video / Social / News
+    "youtube.com",
+    "youtu.be",
+    "googlevideo.com",
+    "ytimg.com",
+    "x.com",
+    "twitter.com",
+    "twimg.com",
+    "t.co",
+    "facebook.com",
+    "fbcdn.net",
+    "fb.com",
+    "instagram.com",
+    "cdninstagram.com",
+    "threads.net",
+    "whatsapp.com",
+    "whatsapp.net",
+    "reddit.com",
+    "redd.it",
+    "redditmedia.com",
+    "redditstatic.com",
+    "wikipedia.org",
+    "wikimedia.org",
+    "discord.com",
+    "discordapp.com",
+    "discord.gg",
+    "medium.com",
+    "quora.com",
+    "nytimes.com",
+    "bbc.com",
+    "bbc.co.uk",
+    "reuters.com",
+    "bloomberg.com",
+    "wsj.com",
+    "twitch.tv",
+    "pixiv.net",
+    "pximg.net",
+    "line.me",
+    "pinterest.com",
+    "vimeo.com",
+    // Dev / Cloud / AI / Messaging
+    "github.com",
+    "githubusercontent.com",
+    "githubassets.com",
+    "stackoverflow.com",
+    "sstatic.net",
+    "npmjs.org",
+    "pypi.org",
+    "docker.com",
+    "docker.io",
+    "cloudflare.com",
+    "huggingface.co",
+    "vercel.com",
+    "dropbox.com",
+    "notion.so",
+    "slack.com",
+    "zoom.us",
+    "openai.com",
+    "chatgpt.com",
+    "oaistatic.com",
+    "oaiusercontent.com",
+    "anthropic.com",
+    "claude.ai",
+    "telegram.org",
+    "t.me",
+];
+
+const SHADOWROCKET_LAN_CIDRS: &[(&str, &str)] = &[
+    ("IP-CIDR", "10.0.0.0/8"),
+    ("IP-CIDR", "100.64.0.0/10"),
+    ("IP-CIDR", "127.0.0.0/8"),
+    ("IP-CIDR", "169.254.0.0/16"),
+    ("IP-CIDR", "172.16.0.0/12"),
+    ("IP-CIDR", "192.168.0.0/16"),
+    ("IP-CIDR", "224.0.0.0/4"),
+    ("IP-CIDR6", "fc00::/7"),
+    ("IP-CIDR6", "fe80::/10"),
+];
+
+fn extract_domain_suffix(rule: &str) -> Option<String> {
+    let rest = rule.strip_prefix("DOMAIN-SUFFIX,")?;
+    let domain = rest.split(',').next()?.trim();
+    (!domain.is_empty()).then(|| domain.to_ascii_lowercase())
+}
+
+fn push_unique_rule(
+    rule: String,
+    out: &mut Vec<String>,
+    seen_rules: &mut HashSet<String>,
+    seen_domain_suffixes: &mut HashSet<String>,
+) {
+    if let Some(domain) = extract_domain_suffix(&rule) {
+        seen_domain_suffixes.insert(domain);
+    }
+    if seen_rules.insert(rule.clone()) {
         out.push(rule);
     }
 }
 
-fn inject_shadowrocket_cn_fallbacks(
+fn push_domain_suffix_fallback(
+    domain: &str,
+    policy: &str,
     out: &mut Vec<String>,
-    seen: &mut HashSet<String>,
+    seen_rules: &mut HashSet<String>,
+    seen_domain_suffixes: &mut HashSet<String>,
+) {
+    if seen_domain_suffixes.insert(domain.to_ascii_lowercase()) {
+        let rule = format!("DOMAIN-SUFFIX,{domain},{policy}");
+        if seen_rules.insert(rule.clone()) {
+            out.push(rule);
+        }
+    }
+}
+
+fn push_required_provider(name: &'static str, required: &mut Vec<&'static str>) {
+    if !required.contains(&name) {
+        required.push(name);
+    }
+}
+
+fn inject_shadowrocket_cn_fallbacks(
+    policy: &str,
+    out: &mut Vec<String>,
+    seen_rules: &mut HashSet<String>,
+    seen_domain_suffixes: &mut HashSet<String>,
     injected: &mut bool,
 ) {
     if *injected {
         return;
     }
     for domain in SHADOWROCKET_CN_FALLBACK_DOMAINS {
-        push_unique_rule(format!("DOMAIN-SUFFIX,{domain},DIRECT"), out, seen);
+        push_domain_suffix_fallback(domain, policy, out, seen_rules, seen_domain_suffixes);
     }
     *injected = true;
 }
 
-fn rewrite_rules_for_shadowrocket(rules: &[String]) -> Vec<String> {
+fn inject_shadowrocket_proxy_fallbacks(
+    policy: &str,
+    out: &mut Vec<String>,
+    seen_rules: &mut HashSet<String>,
+    seen_domain_suffixes: &mut HashSet<String>,
+    injected: &mut bool,
+) {
+    if *injected {
+        return;
+    }
+    for domain in SHADOWROCKET_PROXY_FALLBACK_DOMAINS {
+        push_domain_suffix_fallback(domain, policy, out, seen_rules, seen_domain_suffixes);
+    }
+    *injected = true;
+}
+
+/// Shadowrocket does not match GEOSITE. Keep classical rules, turn large
+/// compiled categories into Clash classical `rule-providers`, and inline
+/// overseas + domestic fallback domains so routing still works if fetches fail.
+fn rewrite_rules_for_shadowrocket(rules: &[String]) -> (Vec<String>, Vec<&'static str>) {
     let mut out = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen_rules = HashSet::new();
+    let mut seen_domain_suffixes = HashSet::new();
+    let mut required_providers = Vec::new();
     let mut injected_cn_fallback = false;
+    let mut injected_proxy_fallback = false;
 
     for rule in rules {
-        if rule.starts_with("PROCESS-NAME,") {
-            continue;
-        }
-        if rule.starts_with("RULE-SET,applications,") || rule == "RULE-SET,applications" {
+        if rule.starts_with("PROCESS-NAME,")
+            || rule.starts_with("RULE-SET,applications,")
+            || rule == "RULE-SET,applications"
+            || rule.starts_with("AND,")
+            || rule.starts_with("OR,")
+            || rule.starts_with("NOT,")
+            || rule.starts_with("SUB-RULE,")
+        {
             continue;
         }
         if let Some(rest) = rule.strip_prefix("GEOSITE,") {
             let mut parts = rest.split(',');
-            let code = parts.next().unwrap_or("");
-            let policy = parts.next().unwrap_or("DIRECT");
+            let code = parts.next().unwrap_or("").trim();
+            let raw_policy = parts.next().map(str::trim).filter(|s| !s.is_empty());
             match code {
                 "category-ads-all" => {
+                    let policy = raw_policy.unwrap_or("REJECT");
+                    push_required_provider("reject", &mut required_providers);
                     push_unique_rule(
-                        format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/reject.txt,REJECT"),
+                        format!("RULE-SET,reject,{policy}"),
                         &mut out,
-                        &mut seen,
+                        &mut seen_rules,
+                        &mut seen_domain_suffixes,
                     );
                 }
                 "private" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    push_required_provider("private", &mut required_providers);
                     push_unique_rule(
-                        format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/private.txt,DIRECT"),
+                        format!("RULE-SET,private,{policy}"),
                         &mut out,
-                        &mut seen,
+                        &mut seen_rules,
+                        &mut seen_domain_suffixes,
                     );
                 }
                 "cn" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    push_required_provider("china", &mut required_providers);
                     push_unique_rule(
-                        format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/direct.txt,{policy}"),
+                        format!("RULE-SET,china,{policy}"),
                         &mut out,
-                        &mut seen,
+                        &mut seen_rules,
+                        &mut seen_domain_suffixes,
+                    );
+                    inject_shadowrocket_cn_fallbacks(
+                        policy,
+                        &mut out,
+                        &mut seen_rules,
+                        &mut seen_domain_suffixes,
+                        &mut injected_cn_fallback,
                     );
                 }
                 "geolocation-!cn" | "gfw" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    push_required_provider("proxy", &mut required_providers);
                     push_unique_rule(
-                        format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/proxy.txt,{policy}"),
+                        format!("RULE-SET,proxy,{policy}"),
                         &mut out,
-                        &mut seen,
+                        &mut seen_rules,
+                        &mut seen_domain_suffixes,
+                    );
+                    inject_shadowrocket_proxy_fallbacks(
+                        policy,
+                        &mut out,
+                        &mut seen_rules,
+                        &mut seen_domain_suffixes,
+                        &mut injected_proxy_fallback,
                     );
                 }
                 "tld-!cn" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    push_required_provider("global", &mut required_providers);
                     push_unique_rule(
-                        format!("RULE-SET,{SHADOWROCKET_SURGE_BASE}/tld-not-cn.txt,{policy}"),
+                        format!("RULE-SET,global,{policy}"),
                         &mut out,
-                        &mut seen,
+                        &mut seen_rules,
+                        &mut seen_domain_suffixes,
+                    );
+                    inject_shadowrocket_proxy_fallbacks(
+                        policy,
+                        &mut out,
+                        &mut seen_rules,
+                        &mut seen_domain_suffixes,
+                        &mut injected_proxy_fallback,
                     );
                 }
                 "category-ai-!cn" | "openai" | "anthropic" => {
-                    for domain in ["openai.com", "chatgpt.com", "anthropic.com", "claude.ai"] {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in [
+                        "openai.com",
+                        "chatgpt.com",
+                        "oaistatic.com",
+                        "oaiusercontent.com",
+                        "anthropic.com",
+                        "claude.ai",
+                        "claude.com",
+                        "gemini.google.com",
+                        "generativelanguage.googleapis.com",
+                        "aistudio.google.com",
+                        "perplexity.ai",
+                        "x.ai",
+                        "grok.com",
+                        "poe.com",
+                        "cursor.sh",
+                        "cursor.com",
+                    ] {
                         push_unique_rule(
                             format!("DOMAIN-SUFFIX,{domain},{policy}"),
                             &mut out,
-                            &mut seen,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
                         );
                     }
                 }
-                "youtube" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,youtube.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
-                "netflix" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,netflix.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
-                "disney" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,disneyplus.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
-                "spotify" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,spotify.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
-                "hbo" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,hbo.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
-                "tiktok" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,tiktok.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
+                "youtube" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in [
+                        "youtube.com",
+                        "youtu.be",
+                        "googlevideo.com",
+                        "ytimg.com",
+                        "ggpht.com",
+                    ] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
+                "netflix" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in [
+                        "netflix.com",
+                        "nflxvideo.net",
+                        "nflximg.net",
+                        "nflxext.com",
+                        "nflxso.net",
+                    ] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
+                "disney" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in [
+                        "disneyplus.com",
+                        "disney-plus.net",
+                        "bamgrid.com",
+                        "dssott.com",
+                    ] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
+                "spotify" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in ["spotify.com", "scdn.co", "spoti.fi"] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
+                "hbo" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in ["hbo.com", "hbomax.com", "max.com"] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
+                "tiktok" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in ["tiktok.com", "tiktokv.com", "tiktokcdn.com", "musical.ly"] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
                 "telegram" => {
-                    push_unique_rule(
-                        format!("DOMAIN-SUFFIX,telegram.org,{policy}"),
-                        &mut out,
-                        &mut seen,
-                    );
-                    push_unique_rule(format!("DOMAIN-SUFFIX,t.me,{policy}"), &mut out, &mut seen);
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in [
+                        "telegram.org",
+                        "t.me",
+                        "telegra.ph",
+                        "tdesktop.com",
+                        "telesco.pe",
+                    ] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
                 }
-                "github" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,github.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
-                "gitlab" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,gitlab.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
-                "steam" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,steampowered.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
-                "epicgames" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,epicgames.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
+                "github" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in [
+                        "github.com",
+                        "githubusercontent.com",
+                        "githubassets.com",
+                        "github.io",
+                        "github.dev",
+                    ] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
+                "gitlab" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in ["gitlab.com", "gitlab.io"] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
+                "steam" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in [
+                        "steampowered.com",
+                        "steamcommunity.com",
+                        "steamstatic.com",
+                        "steamgames.com",
+                    ] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
+                "epicgames" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in ["epicgames.com", "unrealengine.com"] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
                 "apple" => {
-                    push_unique_rule(
-                        format!("DOMAIN-SUFFIX,apple.com,{policy}"),
-                        &mut out,
-                        &mut seen,
-                    );
-                    push_unique_rule(
-                        format!("DOMAIN-SUFFIX,icloud.com,{policy}"),
-                        &mut out,
-                        &mut seen,
-                    );
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in ["apple.com", "icloud.com", "mzstatic.com", "cdn-apple.com"] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
                 }
-                "microsoft" => push_unique_rule(
-                    format!("DOMAIN-SUFFIX,microsoft.com,{policy}"),
-                    &mut out,
-                    &mut seen,
-                ),
+                "microsoft" => {
+                    let policy = raw_policy.unwrap_or("DIRECT");
+                    for domain in [
+                        "microsoft.com",
+                        "live.com",
+                        "office.com",
+                        "office365.com",
+                        "bing.com",
+                    ] {
+                        push_unique_rule(
+                            format!("DOMAIN-SUFFIX,{domain},{policy}"),
+                            &mut out,
+                            &mut seen_rules,
+                            &mut seen_domain_suffixes,
+                        );
+                    }
+                }
                 _ => {}
             }
-        } else if rule.starts_with("AND,") {
-            // Shadowrocket's Clash import does not implement this matcher.
-        } else {
-            // Classical CN domain fallbacks before GEOIP/MATCH so DIRECT still
-            // works when remote RULE-SET fetch fails.
-            if rule.starts_with("GEOIP,") || rule.starts_with("MATCH,") {
-                inject_shadowrocket_cn_fallbacks(&mut out, &mut seen, &mut injected_cn_fallback);
+        } else if let Some(rest) = rule.strip_prefix("GEOIP,") {
+            let mut parts = rest.split(',');
+            let code = parts.next().unwrap_or("").trim();
+            let policy = parts
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("DIRECT");
+            if code.eq_ignore_ascii_case("LAN") {
+                for (rule_type, cidr) in SHADOWROCKET_LAN_CIDRS {
+                    push_unique_rule(
+                        format!("{rule_type},{cidr},{policy},no-resolve"),
+                        &mut out,
+                        &mut seen_rules,
+                        &mut seen_domain_suffixes,
+                    );
+                }
+            } else if code.eq_ignore_ascii_case("CN") {
+                inject_shadowrocket_cn_fallbacks(
+                    "DIRECT",
+                    &mut out,
+                    &mut seen_rules,
+                    &mut seen_domain_suffixes,
+                    &mut injected_cn_fallback,
+                );
+                // Omit `,no-resolve` so Shadowrocket resolves and matches CN domains.
+                push_unique_rule(
+                    format!("GEOIP,CN,{policy}"),
+                    &mut out,
+                    &mut seen_rules,
+                    &mut seen_domain_suffixes,
+                );
+            } else {
+                push_unique_rule(
+                    rule.clone(),
+                    &mut out,
+                    &mut seen_rules,
+                    &mut seen_domain_suffixes,
+                );
             }
-            push_unique_rule(rule.clone(), &mut out, &mut seen);
+        } else {
+            if rule.starts_with("MATCH,") {
+                inject_shadowrocket_cn_fallbacks(
+                    "DIRECT",
+                    &mut out,
+                    &mut seen_rules,
+                    &mut seen_domain_suffixes,
+                    &mut injected_cn_fallback,
+                );
+            }
+            push_unique_rule(
+                rule.clone(),
+                &mut out,
+                &mut seen_rules,
+                &mut seen_domain_suffixes,
+            );
         }
     }
-    inject_shadowrocket_cn_fallbacks(&mut out, &mut seen, &mut injected_cn_fallback);
-    out
+    inject_shadowrocket_cn_fallbacks(
+        "DIRECT",
+        &mut out,
+        &mut seen_rules,
+        &mut seen_domain_suffixes,
+        &mut injected_cn_fallback,
+    );
+    (out, required_providers)
 }
 
 pub fn convert_to_base64(proxies: &[ProxyNode]) -> String {
@@ -1172,18 +1651,10 @@ pub fn convert_to_surge_conf_with(
     lines.push("DOMAIN-SUFFIX,github.com,🚀 节点选择".into());
     lines.push("DOMAIN-SUFFIX,wmxhub.com,DIRECT".into());
     // Remote RULE-SET aligned with Clash GEOSITE categories (jsDelivr/testingcf)
-    lines.push(format!(
-        "RULE-SET,{SHADOWROCKET_SURGE_BASE}/reject.txt,REJECT"
-    ));
-    lines.push(format!(
-        "RULE-SET,{SHADOWROCKET_SURGE_BASE}/private.txt,DIRECT"
-    ));
-    lines.push(format!(
-        "RULE-SET,{SHADOWROCKET_SURGE_BASE}/direct.txt,DIRECT"
-    ));
-    lines.push(format!(
-        "RULE-SET,{SHADOWROCKET_SURGE_BASE}/proxy.txt,🚀 节点选择"
-    ));
+    lines.push(format!("RULE-SET,{SURGE_RULES_BASE}/reject.txt,REJECT"));
+    lines.push(format!("RULE-SET,{SURGE_RULES_BASE}/private.txt,DIRECT"));
+    lines.push(format!("RULE-SET,{SURGE_RULES_BASE}/direct.txt,DIRECT"));
+    lines.push(format!("RULE-SET,{SURGE_RULES_BASE}/proxy.txt,🚀 节点选择"));
     // Classical fallbacks if RULE-SET cannot be fetched
     lines.push("DOMAIN-SUFFIX,cn,DIRECT".into());
     lines.push("GEOIP,CN,DIRECT".into());
@@ -1811,14 +2282,22 @@ proxy-groups:
     tolerance: 50
     proxies: [node1]
 rules: [MATCH,🚀 节点选择]
+dns:
+  enable: true
+  direct-nameserver: [223.5.5.5]
+  fallback: [https://1.1.1.1/dns-query]
+  nameserver-policy:
+    "geosite:cn,private": [223.5.5.5]
 tun:
   enable: true
 "#;
         let result = convert_to_shadowrocket_config(yaml).unwrap();
+        let config: serde_yaml::Value = serde_yaml::from_str(&result).unwrap();
         assert!(!result.contains("\nicon:"));
         assert!(!result.contains("\nhidden:"));
         assert!(!result.contains("\nlazy:"));
         assert!(!result.contains("\ntun:"));
+        assert!(config.get("dns").is_none());
         assert!(result.contains("⚡ 自动优选 · 自动切换"));
         assert!(result.contains("node1"));
     }
@@ -1955,25 +2434,83 @@ rules:
         assert!(result.contains("&target=shadowrocket"));
         assert!(!result.contains("GEOSITE"));
         assert!(!result.contains("AND,"));
-        assert!(result.contains("surge-rules@release/ruleset/reject.txt"));
-        assert!(result.contains("surge-rules@release/ruleset/private.txt"));
-        assert!(result.contains("surge-rules@release/ruleset/direct.txt"));
-        assert!(result.contains("surge-rules@release/ruleset/proxy.txt"));
-        assert!(result.contains("surge-rules@release/ruleset/tld-not-cn.txt"));
-        assert!(!result.contains("surge-rules@release/reject.txt"));
-        assert!(!result.contains("surge-rules@release/private.txt"));
-        assert!(!result.contains("surge-rules@release/direct.txt"));
-        assert!(!result.contains("surge-rules@release/proxy.txt"));
-        assert!(!result.contains("surge-rules@release/tld-not-cn.txt"));
-        assert!(result.contains("DOMAIN-SUFFIX,v2ex.com,DIRECT"));
-        assert!(result.contains("DOMAIN-SUFFIX,baidu.com,DIRECT"));
-        assert!(result.contains("GEOIP,CN,DIRECT,no-resolve"));
-        assert!(result.contains("MATCH,🐟 漏网之鱼"));
-        let direct = result.find("direct.txt").unwrap();
-        let proxy = result.find("proxy.txt").unwrap();
-        let fallback = result.find("DOMAIN-SUFFIX,baidu.com,DIRECT").unwrap();
-        let geoip = result.find("GEOIP,CN").unwrap();
-        assert!(direct < proxy && proxy < fallback && fallback < geoip);
+        assert!(!result.contains("RULE-SET,https://"));
+
+        let config: serde_yaml::Value = serde_yaml::from_str(&result).unwrap();
+        let providers = config["rule-providers"].as_mapping().unwrap();
+        for name in ["reject", "private", "china", "proxy", "global"] {
+            let entry = providers
+                .get(serde_yaml::Value::from(name))
+                .and_then(serde_yaml::Value::as_mapping)
+                .unwrap_or_else(|| panic!("missing provider {name}"));
+            assert_eq!(
+                entry
+                    .get(serde_yaml::Value::from("type"))
+                    .and_then(serde_yaml::Value::as_str),
+                Some("http")
+            );
+            assert_eq!(
+                entry
+                    .get(serde_yaml::Value::from("behavior"))
+                    .and_then(serde_yaml::Value::as_str),
+                Some("classical")
+            );
+            assert!(entry
+                .get(serde_yaml::Value::from("url"))
+                .and_then(serde_yaml::Value::as_str)
+                .is_some_and(|url| url.starts_with(
+                    "https://testingcf.jsdelivr.net/gh/blackmatrix7/ios_rule_script@master/rule/Clash/"
+                )));
+            assert_eq!(
+                entry
+                    .get(serde_yaml::Value::from("interval"))
+                    .and_then(serde_yaml::Value::as_u64),
+                Some(86400)
+            );
+            assert!(entry.get(serde_yaml::Value::from("format")).is_none());
+        }
+
+        let rules: Vec<&str> = config["rules"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        let idx = |needle: &str| {
+            rules
+                .iter()
+                .position(|rule| *rule == needle)
+                .unwrap_or_else(|| panic!("missing rule {needle}"))
+        };
+
+        assert!(rules.contains(&"RULE-SET,reject,REJECT"));
+        assert!(rules.contains(&"RULE-SET,private,DIRECT"));
+        assert!(rules.contains(&"RULE-SET,china,DIRECT"));
+        assert!(rules.contains(&"RULE-SET,proxy,🚀 节点选择"));
+        assert!(rules.contains(&"RULE-SET,global,🚀 节点选择"));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,v2ex.com,DIRECT"));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,baidu.com,DIRECT"));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,cn,DIRECT"));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,google.com,🚀 节点选择"));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,x.com,🚀 节点选择"));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,googlevideo.com,🚀 节点选择"));
+        assert!(rules.contains(&"GEOIP,CN,DIRECT"));
+        assert!(!rules.contains(&"GEOIP,CN,DIRECT,no-resolve"));
+        assert!(rules.contains(&"MATCH,🐟 漏网之鱼"));
+
+        let china_rule = idx("RULE-SET,china,DIRECT");
+        let cn_fallback = idx("DOMAIN-SUFFIX,baidu.com,DIRECT");
+        let proxy_rule = idx("RULE-SET,proxy,🚀 节点选择");
+        let proxy_fallback = idx("DOMAIN-SUFFIX,google.com,🚀 节点选择");
+        let geoip = idx("GEOIP,CN,DIRECT");
+        let final_match = idx("MATCH,🐟 漏网之鱼");
+        assert!(
+            china_rule < cn_fallback
+                && cn_fallback < proxy_rule
+                && proxy_rule < proxy_fallback
+                && proxy_fallback < geoip
+                && geoip < final_match
+        );
     }
 
     #[test]
@@ -2061,6 +2598,286 @@ rules:
         assert!(result.contains("DOMAIN-SUFFIX,example.com,🇭🇰 HK Source HK-Node"));
         assert!(result.contains("⚡ 自动优选 · 自动切换"));
         assert!(result.contains("MATCH,⚡ 自动优选 · 自动切换"));
+    }
+
+    #[test]
+    fn shadowrocket_expands_geoip_lan_without_premature_cn_fallbacks() {
+        let yaml = r#"
+proxies: []
+proxy-groups: []
+rules:
+  - GEOIP,LAN,DIRECT,no-resolve
+  - GEOSITE,category-ai-!cn,🤖 AI 专线
+  - GEOSITE,youtube,🎬 国际流媒体
+  - GEOSITE,geolocation-!cn,🚀 节点选择
+  - GEOIP,CN,DIRECT,no-resolve
+  - MATCH,🐟 漏网之鱼
+"#;
+        let result = convert_to_shadowrocket_config(yaml).unwrap();
+        let config: serde_yaml::Value = serde_yaml::from_str(&result).unwrap();
+        let rules: Vec<&str> = config["rules"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+
+        assert!(!rules.iter().any(|rule| rule.starts_with("GEOIP,LAN")));
+        assert!(rules.contains(&"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"));
+        assert!(rules.contains(&"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve"));
+        assert!(rules.contains(&"IP-CIDR6,fc00::/7,DIRECT,no-resolve"));
+        assert!(rules.contains(&"IP-CIDR6,fe80::/10,DIRECT,no-resolve"));
+
+        let ai_pos = rules
+            .iter()
+            .position(|rule| *rule == "DOMAIN-SUFFIX,openai.com,🤖 AI 专线")
+            .unwrap();
+        let yt_pos = rules
+            .iter()
+            .position(|rule| *rule == "DOMAIN-SUFFIX,youtube.com,🎬 国际流媒体")
+            .unwrap();
+        let baidu_pos = rules
+            .iter()
+            .position(|rule| *rule == "DOMAIN-SUFFIX,baidu.com,DIRECT")
+            .unwrap();
+        let geoip_cn_pos = rules
+            .iter()
+            .position(|rule| *rule == "GEOIP,CN,DIRECT")
+            .unwrap();
+        assert!(ai_pos < baidu_pos && yt_pos < baidu_pos && baidu_pos < geoip_cn_pos);
+        assert!(!rules.contains(&"DOMAIN-SUFFIX,openai.com,🚀 节点选择"));
+        assert!(!rules.contains(&"DOMAIN-SUFFIX,youtube.com,🚀 节点选择"));
+        assert!(!rules.contains(&"DOMAIN-SUFFIX,googlevideo.com,🚀 节点选择"));
+        assert!(rules.contains(&"DOMAIN-SUFFIX,google.com,🚀 节点选择"));
+    }
+
+    #[test]
+    fn shadowrocket_sanitizes_group_names_commas_equals_and_empty_groups() {
+        let yaml = r#"
+proxies:
+  - name: "US, Node=1 [vip]"
+    type: ss
+    server: us.example.com
+    port: 443
+    cipher: aes-256-gcm
+    password: x
+  - name: "Loopback Info"
+    type: ss
+    server: 127.0.0.1
+    port: 80
+  - name: "Zero Info"
+    type: ss
+    server: 0.0.0.0
+    port: 80
+proxy-groups:
+  - name: "⚡ 优选 · [源A, B=1] · 自动切换"
+    type: url-test
+    proxies:
+      - "US, Node=1 [vip]"
+  - name: "Only Info"
+    type: select
+    proxies:
+      - "Loopback Info"
+      - "Zero Info"
+rules:
+  - "DOMAIN-SUFFIX,example.com,US, Node=1 [vip]"
+  - "IP-CIDR,1.1.1.1/32,US, Node=1 [vip],no-resolve"
+  - "MATCH,⚡ 优选 · [源A, B=1] · 自动切换"
+"#;
+        let result = convert_to_shadowrocket_config(yaml).unwrap();
+        let config: serde_yaml::Value = serde_yaml::from_str(&result).unwrap();
+
+        let proxies = config["proxies"].as_sequence().unwrap();
+        assert_eq!(proxies.len(), 1);
+        assert_eq!(proxies[0]["name"].as_str(), Some("US Node1 vip"));
+
+        let groups = config["proxy-groups"].as_sequence().unwrap();
+        assert_eq!(
+            groups[0]["name"].as_str(),
+            Some("⚡ 优选 · 源A B1 · 自动切换")
+        );
+        assert_eq!(
+            groups[0]["proxies"].as_sequence().unwrap()[0].as_str(),
+            Some("US Node1 vip")
+        );
+        assert_eq!(groups[1]["name"].as_str(), Some("Only Info"));
+        assert_eq!(
+            groups[1]["proxies"].as_sequence().unwrap()[0].as_str(),
+            Some("DIRECT")
+        );
+
+        let rules: Vec<&str> = config["rules"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert!(rules.contains(&"DOMAIN-SUFFIX,example.com,US Node1 vip"));
+        assert!(rules.contains(&"IP-CIDR,1.1.1.1/32,US Node1 vip,no-resolve"));
+        assert!(rules.contains(&"MATCH,⚡ 优选 · 源A B1 · 自动切换"));
+    }
+
+    #[test]
+    fn shadowrocket_end_to_end_default_config_referential_integrity() {
+        let yaml = r#"
+mixed-port: 7890
+mode: rule
+tun:
+  enable: true
+geodata-mode: true
+dns:
+  enable: true
+  direct-nameserver: [223.5.5.5]
+  fallback: [https://1.1.1.1/dns-query]
+  nameserver-policy:
+    "geosite:cn,private": [223.5.5.5]
+rule-providers:
+  applications:
+    type: http
+    behavior: classical
+    format: yaml
+    url: https://example.com/applications.txt
+    path: ./ruleset/applications.yaml
+    interval: 86400
+proxies:
+  - name: "🇭🇰 [机场] 香港01"
+    type: ss
+    server: hk.example.com
+    port: 443
+    cipher: aes-256-gcm
+    password: x
+  - name: "📅 到期时间"
+    type: ss
+    server: 198.18.0.1
+    port: 80
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+    icon: https://example.com/rocket.png
+    proxies:
+      - "⚡ 自动优选 · 自动切换"
+      - "[内置] 香港 · 自动切换"
+      - "[内置] 手动选择 · 固定线路"
+      - DIRECT
+  - name: "⚡ 自动优选 · 自动切换"
+    type: url-test
+    hidden: true
+    proxies:
+      - "🇭🇰 [机场] 香港01"
+  - name: "[内置] 香港 · 自动切换"
+    type: url-test
+    hidden: true
+    proxies:
+      - "🇭🇰 [机场] 香港01"
+  - name: "🇭🇰 香港 · 自动切换"
+    type: url-test
+    proxies:
+      - "🇭🇰 [机场] 香港01"
+  - name: "[内置] 手动选择 · 固定线路"
+    type: select
+    hidden: true
+    proxies:
+      - "🇭🇰 [机场] 香港01"
+  - name: "🎯 手动选择 · 固定线路"
+    type: select
+    proxies:
+      - "🇭🇰 [机场] 香港01"
+  - name: "🤖 AI 专线"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - DIRECT
+  - name: "🎬 国际流媒体"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - DIRECT
+  - name: "🐟 漏网之鱼"
+    type: select
+    proxies:
+      - DIRECT
+      - "🚀 节点选择"
+rules:
+  - PROCESS-NAME,WeChat,DIRECT
+  - RULE-SET,applications,DIRECT
+  - GEOSITE,private,DIRECT
+  - GEOIP,LAN,DIRECT,no-resolve
+  - GEOSITE,category-ads-all,REJECT
+  - GEOSITE,category-ai-!cn,🤖 AI 专线
+  - GEOSITE,youtube,🎬 国际流媒体
+  - GEOSITE,cn,DIRECT
+  - GEOSITE,geolocation-!cn,🚀 节点选择
+  - GEOSITE,tld-!cn,🚀 节点选择
+  - GEOIP,CN,DIRECT,no-resolve
+  - MATCH,🐟 漏网之鱼
+"#;
+        let result = convert_to_shadowrocket_config(yaml).unwrap();
+        let config: serde_yaml::Value = serde_yaml::from_str(&result).unwrap();
+
+        assert!(config.get("dns").is_none());
+        assert!(config.get("tun").is_none());
+        assert!(config.get("geodata-mode").is_none());
+        assert!(!result.contains("[内置]"));
+        assert!(!result.contains("PROCESS-NAME"));
+        assert!(!result.contains("RULE-SET,https://"));
+
+        let providers = config["rule-providers"].as_mapping().unwrap();
+        assert!(!providers.contains_key(serde_yaml::Value::from("applications")));
+
+        let mut valid_policies: HashSet<&str> =
+            SHADOWROCKET_RESERVED_POLICIES.iter().copied().collect();
+        for proxy in config["proxies"].as_sequence().unwrap() {
+            valid_policies.insert(proxy["name"].as_str().unwrap());
+        }
+        let groups = config["proxy-groups"].as_sequence().unwrap();
+        for group in groups {
+            valid_policies.insert(group["name"].as_str().unwrap());
+        }
+        for group in groups {
+            for member in group["proxies"].as_sequence().unwrap() {
+                let name = member.as_str().unwrap();
+                assert!(
+                    valid_policies.contains(name),
+                    "group member {name:?} missing from valid targets"
+                );
+            }
+        }
+
+        let rules: Vec<&str> = config["rules"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        for rule in &rules {
+            if let Some(rest) = rule.strip_prefix("RULE-SET,") {
+                let mut parts = rest.split(',');
+                let provider = parts.next().unwrap();
+                let policy = parts.next().unwrap();
+                assert!(
+                    providers.contains_key(serde_yaml::Value::from(provider)),
+                    "RULE-SET provider {provider:?} missing"
+                );
+                assert!(
+                    valid_policies.contains(policy),
+                    "RULE-SET policy {policy:?} missing"
+                );
+            }
+        }
+
+        let google_pos = rules
+            .iter()
+            .position(|rule| *rule == "DOMAIN-SUFFIX,google.com,🚀 节点选择")
+            .unwrap();
+        let geoip_pos = rules
+            .iter()
+            .position(|rule| *rule == "GEOIP,CN,DIRECT")
+            .unwrap();
+        let match_pos = rules
+            .iter()
+            .position(|rule| *rule == "MATCH,🐟 漏网之鱼")
+            .unwrap();
+        assert!(google_pos < geoip_pos && geoip_pos < match_pos);
     }
 
     #[test]
