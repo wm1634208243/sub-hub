@@ -8,7 +8,7 @@ description = "High-performance Clash / Mihomo / Sing-Box subscription aggregato
 [dependencies]
 futures = "0.3"
 tokio = { version = "1.38", features = ["full"] }
-axum = { version = "0.7", features = ["multipart"] }
+axum = { version = "0.8", features = ["multipart"] }
 tower = { version = "0.4", features = ["util"] }
 tower-http = { version = "0.5", features = ["cors", "trace", "fs", "compression-full"] }
 serde = { version = "1.0", features = ["derive"] }
