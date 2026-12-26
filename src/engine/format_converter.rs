@@ -187,6 +187,14 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
 
             let net = proxy.network.as_deref().unwrap_or("tcp");
             params.push(format!("type={net}"));
+            if let Some(flow) = proxy
+                .flow
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                params.push(format!("flow={flow}"));
+            }
 
             if let Some(ro) = &proxy.reality_opts {
                 params.push("security=reality".into());
@@ -3018,5 +3026,40 @@ rules:
         // 9. Raw links test
         let raw = convert_to_raw_links(&list);
         assert!(raw.starts_with("vless://"));
+    }
+
+    #[test]
+    fn proxy_to_uri_includes_vless_flow_when_present() {
+        let mut node = ProxyNode {
+            name: "US-Vision".into(),
+            node_type: "vless".into(),
+            server: "1.2.3.4".into(),
+            port: 443,
+            uuid: Some("11111111-2222-3333-4444-555555555555".into()),
+            cipher: Some("none".into()),
+            network: Some("tcp".into()),
+            flow: Some("xtls-rprx-vision".into()),
+            servername: Some("example.com".into()),
+            client_fingerprint: Some("chrome".into()),
+            reality_opts: Some(serde_json::json!({
+                "public-key": "test-pbk",
+                "short-id": "abcd"
+            })),
+            ..Default::default()
+        };
+
+        let uri = proxy_to_uri(&node).unwrap();
+        assert!(uri.contains("flow=xtls-rprx-vision"));
+        assert!(uri.contains("security=reality"));
+        assert!(uri.contains("pbk=test-pbk"));
+        assert!(uri.contains("sid=abcd"));
+
+        node.flow = Some("   ".into());
+        let blank_uri = proxy_to_uri(&node).unwrap();
+        assert!(!blank_uri.contains("flow="));
+
+        node.flow = None;
+        let none_uri = proxy_to_uri(&node).unwrap();
+        assert!(!none_uri.contains("flow="));
     }
 }
