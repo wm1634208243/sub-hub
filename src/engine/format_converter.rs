@@ -1493,6 +1493,9 @@ fn rewrite_rules_for_shadowrocket(rules: &[String]) -> (Vec<String>, Vec<&'stati
 pub fn convert_to_base64(proxies: &[ProxyNode]) -> String {
     let mut uris = Vec::new();
     for p in proxies {
+        if is_virtual_info_node(p) {
+            continue;
+        }
         if let Some(uri) = proxy_to_uri(p) {
             uris.push(uri);
         }
@@ -1504,6 +1507,9 @@ pub fn convert_to_base64(proxies: &[ProxyNode]) -> String {
 pub fn convert_to_raw_links(proxies: &[ProxyNode]) -> String {
     let mut uris = Vec::new();
     for p in proxies {
+        if is_virtual_info_node(p) {
+            continue;
+        }
         if let Some(uri) = proxy_to_uri(p) {
             uris.push(uri);
         }
@@ -3184,5 +3190,53 @@ rules:
         assert!(hy2_uri.contains("insecure=1"));
         assert!(hy2_uri.contains("obfs=salamander"));
         assert!(hy2_uri.contains("obfs-password=my%2Dobfs"));
+    }
+
+    #[test]
+    fn base64_and_raw_links_filter_virtual_info_nodes() {
+        let nodes = vec![
+            ProxyNode {
+                name: "📊 聚合总计 | 剩余 2.30 TB".into(),
+                node_type: "ss".into(),
+                server: "1.2.3.4".into(),
+                port: 80,
+                cipher: Some("aes-256-gcm".into()),
+                password: Some("x".into()),
+                ..Default::default()
+            },
+            ProxyNode {
+                name: "Loopback Info".into(),
+                node_type: "ss".into(),
+                server: "127.0.0.1".into(),
+                port: 80,
+                cipher: Some("aes-256-gcm".into()),
+                password: Some("x".into()),
+                ..Default::default()
+            },
+            ProxyNode {
+                name: "US-Real".into(),
+                node_type: "ss".into(),
+                server: "us.example.com".into(),
+                port: 443,
+                cipher: Some("aes-256-gcm".into()),
+                password: Some("secret".into()),
+                ..Default::default()
+            },
+        ];
+
+        let raw = convert_to_raw_links(&nodes);
+        assert_eq!(raw.lines().count(), 1);
+        assert!(raw.contains("us.example.com:443"));
+        assert!(!raw.contains("127.0.0.1"));
+        assert!(!raw.contains("1.2.3.4"));
+
+        let b64 = convert_to_base64(&nodes);
+        let decoded = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(decoded, raw);
     }
 }
