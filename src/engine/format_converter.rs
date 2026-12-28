@@ -2260,8 +2260,11 @@ pub fn resolve_client_target(
         // /api/surge defaults to full conf; .list is handled above
         return ("surge", "path");
     }
-    if path_l.contains("shadowrocket") {
+    if path_l.contains("shadowrocket.yaml") {
         return ("shadowrocket", "path");
+    }
+    if path_l.contains("shadowrocket") {
+        return ("base64", "path");
     }
     if path_l.contains("base64") || path_l.contains("sub.txt") || path_l.contains("nodes.txt") {
         return ("base64", "path");
@@ -2278,7 +2281,7 @@ fn normalize_target_name(raw: &str) -> &'static str {
         "singbox" | "sing-box" | "sfa" | "sfi" | "sfm" => "singbox",
         "surge" | "surge-conf" => "surge",
         "surge-list" | "surgelist" => "surge-list",
-        "shadowrocket" => "shadowrocket",
+        "shadowrocket" => "base64",
         "base64" | "raw" | "nodes" | "links" => "base64",
         "quanx" | "quantumult" | "quantumultx" | "quantumult_x" => "quanx",
         "loon" => "loon",
@@ -2961,6 +2964,18 @@ rules:
         assert_eq!(
             resolve_client_target("/api/surge", None, "Clash"),
             ("surge", "path")
+        );
+        assert_eq!(
+            resolve_client_target("/api/sub", Some("shadowrocket"), "Clash"),
+            ("base64", "query")
+        );
+        assert_eq!(
+            resolve_client_target("/api/shadowrocket", None, "Clash"),
+            ("base64", "path")
+        );
+        assert_eq!(
+            resolve_client_target("/api/shadowrocket.yaml", None, "Shadowrocket/2.2.0"),
+            ("shadowrocket", "path")
         );
         assert_eq!(
             resolve_client_target("/api/sub", None, "SFA/1.8.0"),

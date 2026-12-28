@@ -2264,7 +2264,7 @@
             { target: 'clash', short: 'Clash', label: 'Clash YAML', url: `${base}&target=clash` },
             { target: 'singbox', short: 'Sing-Box', label: 'Sing-Box JSON', url: `${base}&target=singbox` },
             { target: 'surge', short: 'Surge', label: 'Surge 完整配置', url: `${base}&target=surge` },
-            { target: 'shadowrocket', short: '小火箭', label: 'Shadowrocket YAML', url: `${base}&target=shadowrocket` },
+            { target: 'shadowrocket', short: '小火箭', label: 'Shadowrocket (Base64)', url: `${base}&target=base64` },
             { target: 'base64', short: 'Base64', label: 'Base64 节点列表', url: `${base}&target=base64` },
           ];
         });
