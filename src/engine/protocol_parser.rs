@@ -216,11 +216,6 @@ fn parse_vless(link: &str, prefix: &str) -> Option<ProxyNode> {
         grpc_opts = Some(serde_json::Value::Object(map));
     }
 
-    let mut extra = HashMap::new();
-    if let Some(fl) = flow {
-        extra.insert("flow".into(), serde_json::Value::String(fl));
-    }
-
     Some(ProxyNode {
         name,
         node_type: "vless".into(),
@@ -241,8 +236,8 @@ fn parse_vless(link: &str, prefix: &str) -> Option<ProxyNode> {
         ws_opts,
         grpc_opts,
         reality_opts,
+        flow,
         raw_name: Some(tag),
-        extra,
         ..Default::default()
     })
 }
@@ -421,6 +416,21 @@ fn parse_hysteria2(link: &str, prefix: &str) -> Option<ProxyNode> {
     let sni = query.get("sni").cloned();
     let insecure = query.get("insecure").map(|v| v == "1");
 
+    let mut extra = HashMap::new();
+    if let Some(obfs) = query.get("obfs").filter(|s| !s.trim().is_empty()) {
+        extra.insert("obfs".into(), serde_json::Value::String(obfs.clone()));
+    }
+    if let Some(obfs_pw) = query
+        .get("obfs-password")
+        .or_else(|| query.get("obfs_password"))
+        .filter(|s| !s.trim().is_empty())
+    {
+        extra.insert(
+            "obfs-password".into(),
+            serde_json::Value::String(obfs_pw.clone()),
+        );
+    }
+
     Some(ProxyNode {
         name,
         node_type: "hysteria2".into(),
@@ -438,6 +448,7 @@ fn parse_hysteria2(link: &str, prefix: &str) -> Option<ProxyNode> {
         auth: Some(auth),
         insecure,
         raw_name: Some(tag),
+        extra,
         ..Default::default()
     })
 }
@@ -686,5 +697,36 @@ mod tests {
             .unwrap()
             .contains("网页地址"));
         assert!(classify_node_link("# comment", "").unwrap_err().is_none());
+    }
+
+    #[test]
+    fn parse_vless_populates_flow_field() {
+        let node = parse_node_link(
+            "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?encryption=none&type=tcp&flow=xtls-rprx-vision&security=reality&pbk=test-pbk&sid=abcd&sni=example.com&fp=chrome#US-Vision",
+            "",
+        )
+        .unwrap();
+        assert_eq!(node.flow.as_deref(), Some("xtls-rprx-vision"));
+        assert!(!node.extra.contains_key("flow"));
+        assert_eq!(node.sni.as_deref(), Some("example.com"));
+        assert_eq!(node.client_fingerprint.as_deref(), Some("chrome"));
+    }
+
+    #[test]
+    fn parse_hysteria2_preserves_obfs_fields() {
+        let node = parse_node_link(
+            "hy2://secret@jp.example.com:443?sni=jp.example.com&insecure=1&obfs=salamander&obfs-password=my-obfs#JP-HY2",
+            "",
+        )
+        .unwrap();
+        assert_eq!(node.node_type, "hysteria2");
+        assert_eq!(
+            node.extra.get("obfs").and_then(|v| v.as_str()),
+            Some("salamander")
+        );
+        assert_eq!(
+            node.extra.get("obfs-password").and_then(|v| v.as_str()),
+            Some("my-obfs")
+        );
     }
 }

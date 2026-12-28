@@ -190,32 +190,58 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
             if let Some(flow) = proxy
                 .flow
                 .as_deref()
+                .or_else(|| proxy.extra.get("flow").and_then(|v| v.as_str()))
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
                 params.push(format!("flow={flow}"));
             }
 
+            let sni = proxy
+                .servername
+                .as_deref()
+                .or(proxy.sni.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let fp = proxy
+                .client_fingerprint
+                .as_deref()
+                .or_else(|| proxy.extra.get("fingerprint").and_then(|v| v.as_str()))
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
             if let Some(ro) = &proxy.reality_opts {
                 params.push("security=reality".into());
-                if let Some(pbk) = ro.get("public-key").and_then(|v| v.as_str()) {
+                if let Some(pbk) = ro
+                    .get("public-key")
+                    .or_else(|| ro.get("public_key"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     params.push(format!("pbk={pbk}"));
                 }
-                if let Some(sid) = ro.get("short-id").and_then(|v| v.as_str()) {
+                if let Some(sid) = ro
+                    .get("short-id")
+                    .or_else(|| ro.get("short_id"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     params.push(format!("sid={sid}"));
                 }
-                if let Some(sni) = &proxy.servername {
+                if let Some(sni) = sni {
                     params.push(format!("sni={sni}"));
                 }
-                if let Some(fp) = &proxy.client_fingerprint {
+                if let Some(fp) = fp {
                     params.push(format!("fp={fp}"));
                 }
             } else if proxy.tls.unwrap_or(false) {
                 params.push("security=tls".into());
-                if let Some(sni) = &proxy.servername {
+                if let Some(sni) = sni {
                     params.push(format!("sni={sni}"));
                 }
-                if let Some(fp) = &proxy.client_fingerprint {
+                if let Some(fp) = fp {
                     params.push(format!("fp={fp}"));
                 }
                 if proxy.skip_cert_verify.unwrap_or(false) {
@@ -321,7 +347,13 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
         "trojan" => {
             let pass = proxy.password.as_deref().unwrap_or_default();
             let mut params = Vec::new();
-            if let Some(sni) = &proxy.servername {
+            if let Some(sni) = proxy
+                .servername
+                .as_deref()
+                .or(proxy.sni.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 params.push(format!("sni={sni}"));
             }
             if proxy.skip_cert_verify.unwrap_or(false) {
@@ -348,18 +380,46 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
             ))
         }
 
-        "hysteria2" => {
+        "hysteria2" | "hy2" => {
             let auth = proxy
                 .auth
                 .as_deref()
                 .or(proxy.password.as_deref())
                 .unwrap_or_default();
             let mut params = Vec::new();
-            if let Some(sni) = &proxy.servername {
+            if let Some(sni) = proxy
+                .servername
+                .as_deref()
+                .or(proxy.sni.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 params.push(format!("sni={sni}"));
             }
             if proxy.skip_cert_verify.unwrap_or(false) || proxy.insecure.unwrap_or(false) {
                 params.push("insecure=1".into());
+            }
+            if let Some(obfs) = proxy
+                .extra
+                .get("obfs")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                params.push(format!("obfs={obfs}"));
+            }
+            if let Some(obfs_pw) = proxy
+                .extra
+                .get("obfs-password")
+                .or_else(|| proxy.extra.get("obfs_password"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                params.push(format!(
+                    "obfs-password={}",
+                    utf8_percent_encode(obfs_pw, NON_ALPHANUMERIC)
+                ));
             }
             Some(format!(
                 "hysteria2://{}@{}:{}?{}#{}",
@@ -3061,5 +3121,53 @@ rules:
         node.flow = None;
         let none_uri = proxy_to_uri(&node).unwrap();
         assert!(!none_uri.contains("flow="));
+
+        // Legacy/Clash-imported node where flow/fingerprint/reality keys live in extra or snake_case.
+        let mut legacy = ProxyNode {
+            name: "US-Legacy".into(),
+            node_type: "vless".into(),
+            server: "5.6.7.8".into(),
+            port: 443,
+            uuid: Some("11111111-2222-3333-4444-555555555555".into()),
+            sni: Some("sni.example.com".into()),
+            reality_opts: Some(serde_json::json!({
+                "public_key": "legacy-pbk",
+                "short_id": "1234"
+            })),
+            ..Default::default()
+        };
+        legacy
+            .extra
+            .insert("flow".into(), serde_json::json!("xtls-rprx-vision"));
+        legacy
+            .extra
+            .insert("fingerprint".into(), serde_json::json!("safari"));
+        let legacy_uri = proxy_to_uri(&legacy).unwrap();
+        assert!(legacy_uri.contains("flow=xtls-rprx-vision"));
+        assert!(legacy_uri.contains("pbk=legacy-pbk"));
+        assert!(legacy_uri.contains("sid=1234"));
+        assert!(legacy_uri.contains("sni=sni.example.com"));
+        assert!(legacy_uri.contains("fp=safari"));
+
+        let mut hy2 = ProxyNode {
+            name: "JP-HY2".into(),
+            node_type: "hy2".into(),
+            server: "jp.example.com".into(),
+            port: 443,
+            password: Some("secret".into()),
+            sni: Some("hy2.example.com".into()),
+            insecure: Some(true),
+            ..Default::default()
+        };
+        hy2.extra
+            .insert("obfs".into(), serde_json::json!("salamander"));
+        hy2.extra
+            .insert("obfs-password".into(), serde_json::json!("my-obfs"));
+        let hy2_uri = proxy_to_uri(&hy2).unwrap();
+        assert!(hy2_uri.starts_with("hysteria2://"));
+        assert!(hy2_uri.contains("sni=hy2.example.com"));
+        assert!(hy2_uri.contains("insecure=1"));
+        assert!(hy2_uri.contains("obfs=salamander"));
+        assert!(hy2_uri.contains("obfs-password=my%2Dobfs"));
     }
 }
