@@ -173,8 +173,246 @@ pub fn build_clash_yaml_from_nodes(
     serde_yaml::to_string(&clash_obj).unwrap_or_else(|_| "proxies: []".into())
 }
 
+const URI_COMPONENT: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+fn format_uri_host(server: &str) -> String {
+    let trimmed = server.trim();
+    if trimmed.contains(':') && !(trimmed.starts_with('[') && trimmed.ends_with(']')) {
+        format!("[{trimmed}]")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn is_domain_host(server: &str) -> bool {
+    let host = server.trim().trim_start_matches('[').trim_end_matches(']');
+    !host.is_empty() && host.parse::<std::net::IpAddr>().is_err()
+}
+
+fn extra_str_or_num(extra: &HashMap<String, serde_json::Value>, keys: &[&str]) -> Option<String> {
+    for &key in keys {
+        if let Some(val) = extra.get(key) {
+            match val {
+                serde_json::Value::String(s) => {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+                serde_json::Value::Number(n) => return Some(n.to_string()),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn parse_bandwidth_mbps(val: &serde_json::Value) -> Option<u64> {
+    match val {
+        serde_json::Value::Number(n) => n
+            .as_u64()
+            .or_else(|| n.as_f64().filter(|f| *f > 0.0).map(|f| f.round() as u64))
+            .filter(|&v| v > 0),
+        serde_json::Value::String(s) => {
+            let lower = s.trim().to_ascii_lowercase().replace(' ', "");
+            if lower.is_empty() {
+                return None;
+            }
+            let (num_str, multiplier_gb, is_kb) = if let Some(prefix) = lower
+                .strip_suffix("gbps")
+                .or_else(|| lower.strip_suffix('g'))
+            {
+                (prefix, true, false)
+            } else if let Some(prefix) = lower
+                .strip_suffix("kbps")
+                .or_else(|| lower.strip_suffix('k'))
+            {
+                (prefix, false, true)
+            } else if let Some(prefix) = lower
+                .strip_suffix("mbps")
+                .or_else(|| lower.strip_suffix('m'))
+            {
+                (prefix, false, false)
+            } else {
+                (lower.as_str(), false, false)
+            };
+            let parsed = num_str.trim().parse::<f64>().ok()?;
+            if parsed <= 0.0 {
+                return None;
+            }
+            let mbps = if multiplier_gb {
+                (parsed * 1000.0).round() as u64
+            } else if is_kb {
+                (parsed / 1000.0).round() as u64
+            } else {
+                parsed.round() as u64
+            };
+            (mbps > 0).then_some(mbps)
+        }
+        _ => None,
+    }
+}
+
+fn is_sha256_hex_pin(s: &str) -> bool {
+    let cleaned: String = s.chars().filter(|&c| c != ':' && c != '-').collect();
+    cleaned.len() == 64 && cleaned.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn extract_cert_pin_sha256(extra: &HashMap<String, serde_json::Value>) -> Option<String> {
+    if let Some(pin) = extra_str_or_num(
+        extra,
+        &[
+            "pinSHA256",
+            "pin-sha256",
+            "hpkp",
+            "tls-fingerprint",
+            "server-cert-fingerprint",
+        ],
+    ) {
+        return Some(pin);
+    }
+    extra
+        .get("fingerprint")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| is_sha256_hex_pin(s))
+        .map(str::to_string)
+}
+
+fn extract_hysteria2_sni(proxy: &ProxyNode) -> Option<String> {
+    let explicit = proxy
+        .servername
+        .as_deref()
+        .or(proxy.sni.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| extra_str_or_num(&proxy.extra, &["peer", "sni", "servername"]));
+    if let Some(sni) = explicit {
+        return (!sni.eq_ignore_ascii_case("off")).then_some(sni);
+    }
+    is_domain_host(&proxy.server).then(|| {
+        proxy
+            .server
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_string()
+    })
+}
+
+fn extract_hysteria2_alpn(proxy: &ProxyNode) -> Vec<String> {
+    if let Some(alpn) = &proxy.alpn {
+        let list: Vec<String> = alpn
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !list.is_empty() {
+            return list;
+        }
+    }
+    if let Some(val) = proxy.extra.get("alpn") {
+        if let Some(arr) = val.as_array() {
+            return arr
+                .iter()
+                .filter_map(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+        }
+        if let Some(s) = val.as_str() {
+            return s
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+fn extra_bool_true(extra: &HashMap<String, serde_json::Value>, keys: &[&str]) -> bool {
+    keys.iter().any(|&key| match extra.get(key) {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::Number(n)) => n.as_u64() == Some(1),
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim();
+            trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+        }
+        _ => false,
+    })
+}
+
+fn extract_hysteria2_ports(extra: &HashMap<String, serde_json::Value>) -> Option<String> {
+    extra_str_or_num(extra, &["ports", "mport"])
+        .map(|s| {
+            s.replace(';', ",")
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+}
+
+fn extract_hysteria2_hop_interval(extra: &HashMap<String, serde_json::Value>) -> Option<u64> {
+    for &key in &["hop-interval", "hop_interval", "keepalive"] {
+        if let Some(val) = extra.get(key) {
+            let secs = val
+                .as_u64()
+                .or_else(|| {
+                    val.as_str().and_then(|s| {
+                        let trimmed = s.trim();
+                        trimmed
+                            .strip_suffix(['s', 'S'])
+                            .unwrap_or(trimmed)
+                            .parse::<u64>()
+                            .ok()
+                    })
+                })
+                .filter(|&n| n > 0);
+            if secs.is_some() {
+                return secs;
+            }
+        }
+    }
+    None
+}
+
+fn extract_hysteria2_obfs(
+    extra: &HashMap<String, serde_json::Value>,
+) -> (Option<String>, Option<String>) {
+    let raw_obfs = extra_str_or_num(extra, &["obfs"]);
+    let explicit_none = raw_obfs
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("none"));
+    let obfs = raw_obfs.filter(|s| !s.eq_ignore_ascii_case("none"));
+    let obfs_pw = if explicit_none {
+        None
+    } else {
+        extra_str_or_num(
+            extra,
+            &["obfs-password", "obfs_password", "obfsParam", "obfs-param"],
+        )
+    };
+    let obfs = if obfs.is_none() && obfs_pw.is_some() {
+        Some("salamander".to_string())
+    } else {
+        obfs
+    };
+    (obfs, obfs_pw)
+}
+
 pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
     let tag = utf8_percent_encode(&proxy.name, NON_ALPHANUMERIC).to_string();
+    let host = format_uri_host(&proxy.server);
 
     match proxy.node_type.to_lowercase().as_str() {
         "vless" => {
@@ -278,7 +516,7 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
             Some(format!(
                 "vless://{}@{}:{}?{}#{}",
                 uuid,
-                proxy.server,
+                host,
                 proxy.port,
                 params.join("&"),
                 tag
@@ -362,7 +600,7 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
             Some(format!(
                 "trojan://{}@{}:{}?{}#{}",
                 pass,
-                proxy.server,
+                host,
                 proxy.port,
                 params.join("&"),
                 tag
@@ -374,10 +612,7 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
             let pass = proxy.password.as_deref().unwrap_or_default();
             let userinfo = format!("{cipher}:{pass}");
             let b64_user = base64::engine::general_purpose::STANDARD.encode(userinfo);
-            Some(format!(
-                "ss://{}@{}:{}#{}",
-                b64_user, proxy.server, proxy.port, tag
-            ))
+            Some(format!("ss://{}@{}:{}#{}", b64_user, host, proxy.port, tag))
         }
 
         "hysteria2" | "hy2" => {
@@ -385,50 +620,91 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
                 .auth
                 .as_deref()
                 .or(proxy.password.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| extra_str_or_num(&proxy.extra, &["auth", "auth-str", "auth_str"]))
                 .unwrap_or_default();
             let mut params = Vec::new();
-            if let Some(sni) = proxy
-                .servername
-                .as_deref()
-                .or(proxy.sni.as_deref())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                params.push(format!("sni={sni}"));
+            if let Some(sni) = extract_hysteria2_sni(proxy) {
+                let enc_sni = utf8_percent_encode(&sni, URI_COMPONENT);
+                params.push(format!("sni={enc_sni}"));
+                params.push(format!("peer={enc_sni}"));
             }
-            if proxy.skip_cert_verify.unwrap_or(false) || proxy.insecure.unwrap_or(false) {
+            if proxy.skip_cert_verify.unwrap_or(false)
+                || proxy.insecure.unwrap_or(false)
+                || extra_bool_true(&proxy.extra, &["skip-cert-verify", "insecure"])
+            {
                 params.push("insecure=1".into());
             }
-            if let Some(obfs) = proxy
-                .extra
-                .get("obfs")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                params.push(format!("obfs={obfs}"));
-            }
-            if let Some(obfs_pw) = proxy
-                .extra
-                .get("obfs-password")
-                .or_else(|| proxy.extra.get("obfs_password"))
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            let (obfs, obfs_pw) = extract_hysteria2_obfs(&proxy.extra);
+            if let Some(obfs) = obfs {
                 params.push(format!(
-                    "obfs-password={}",
-                    utf8_percent_encode(obfs_pw, NON_ALPHANUMERIC)
+                    "obfs={}",
+                    utf8_percent_encode(&obfs, URI_COMPONENT)
                 ));
             }
-            Some(format!(
-                "hysteria2://{}@{}:{}?{}#{}",
-                auth,
-                proxy.server,
-                proxy.port,
-                params.join("&"),
-                tag
-            ))
+            if let Some(obfs_pw) = obfs_pw {
+                params.push(format!(
+                    "obfs-password={}",
+                    utf8_percent_encode(&obfs_pw, NON_ALPHANUMERIC)
+                ));
+            }
+            if let Some(ports) = extract_hysteria2_ports(&proxy.extra) {
+                params.push(format!("mport={ports}"));
+            }
+            if let Some(secs) = extract_hysteria2_hop_interval(&proxy.extra) {
+                params.push(format!("hop-interval={secs}"));
+                params.push(format!("keepalive={secs}"));
+            }
+            let alpn = extract_hysteria2_alpn(proxy);
+            if !alpn.is_empty() {
+                params.push(format!(
+                    "alpn={}",
+                    utf8_percent_encode(&alpn.join(","), URI_COMPONENT)
+                ));
+            }
+            if let Some(up) = ["up", "up_mbps", "up-mbps", "upmbps"]
+                .iter()
+                .find_map(|k| proxy.extra.get(*k).and_then(parse_bandwidth_mbps))
+            {
+                params.push(format!("upmbps={up}"));
+            }
+            if let Some(down) = ["down", "down_mbps", "down-mbps", "downmbps"]
+                .iter()
+                .find_map(|k| proxy.extra.get(*k).and_then(parse_bandwidth_mbps))
+            {
+                params.push(format!("downmbps={down}"));
+            }
+            if let Some(pin) = extract_cert_pin_sha256(&proxy.extra) {
+                let enc_pin = utf8_percent_encode(&pin, URI_COMPONENT);
+                params.push(format!("pinSHA256={enc_pin}"));
+                params.push(format!("hpkp={enc_pin}"));
+            }
+            if proxy.udp.unwrap_or(true) {
+                params.push("udp=1".into());
+            }
+            if extra_bool_true(&proxy.extra, &["fast-open", "tfo"]) {
+                params.push("fastopen=1".into());
+            }
+            let authority = if auth.is_empty() {
+                format!("{host}:{}", proxy.port)
+            } else {
+                format!(
+                    "{}@{}:{}",
+                    utf8_percent_encode(&auth, URI_COMPONENT),
+                    host,
+                    proxy.port
+                )
+            };
+            if params.is_empty() {
+                Some(format!("hysteria2://{authority}#{tag}"))
+            } else {
+                Some(format!(
+                    "hysteria2://{authority}?{}#{tag}",
+                    params.join("&")
+                ))
+            }
         }
 
         "tuic" => {
@@ -442,7 +718,7 @@ pub fn proxy_to_uri(proxy: &ProxyNode) -> Option<String> {
                 "tuic://{}:{}@{}:{}?{}#{}",
                 uuid,
                 pass,
-                proxy.server,
+                host,
                 proxy.port,
                 params.join("&"),
                 tag
@@ -854,6 +1130,48 @@ pub fn convert_to_shadowrocket_config(clash_yaml: &str) -> Result<String, String
             }
             !is_info_node
         });
+        for proxy in proxies.iter_mut() {
+            let Some(map) = proxy.as_mapping_mut() else {
+                continue;
+            };
+            let is_hy2 = map
+                .get(serde_yaml::Value::from("type"))
+                .and_then(serde_yaml::Value::as_str)
+                .is_some_and(|t| {
+                    t.eq_ignore_ascii_case("hy2") || t.eq_ignore_ascii_case("hysteria2")
+                });
+            if !is_hy2 {
+                continue;
+            }
+            map.insert(
+                serde_yaml::Value::from("type"),
+                serde_yaml::Value::String("hysteria2".to_string()),
+            );
+            if let Some(mport) = map.remove(serde_yaml::Value::from("mport")) {
+                let non_empty = mport.as_str().is_some_and(|s| !s.trim().is_empty())
+                    || mport.as_u64().is_some();
+                let ports_key = serde_yaml::Value::from("ports");
+                if non_empty && !map.contains_key(&ports_key) {
+                    map.insert(ports_key, mport);
+                }
+            }
+            if let Some(auth) = map.remove(serde_yaml::Value::from("auth")) {
+                let non_empty = auth.as_str().is_some_and(|s| !s.trim().is_empty());
+                let pw_key = serde_yaml::Value::from("password");
+                if non_empty && !map.contains_key(&pw_key) {
+                    map.insert(pw_key, auth);
+                }
+            }
+            if let Some(insecure) = map.remove(serde_yaml::Value::from("insecure")) {
+                let scv_key = serde_yaml::Value::from("skip-cert-verify");
+                if !map.contains_key(&scv_key) {
+                    map.insert(scv_key, insecure);
+                }
+            }
+            for key in ["tls", "pinSHA256", "hpkp", "client-fingerprint"] {
+                map.remove(serde_yaml::Value::from(key));
+            }
+        }
     }
 
     if let Some(groups) = config
@@ -1617,10 +1935,26 @@ pub fn convert_to_surge_list(proxies: &[ProxyNode]) -> String {
                     .as_deref()
                     .or(p.password.as_deref())
                     .unwrap_or_default();
-                let sni = p.servername.as_deref().unwrap_or(&p.server);
+                let sni = p
+                    .servername
+                    .as_deref()
+                    .or(p.sni.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&p.server);
+                let mut params = vec![format!("password={pass}"), format!("sni={sni}")];
+                if p.skip_cert_verify.unwrap_or(false)
+                    || p.insecure.unwrap_or(false)
+                    || extra_bool_true(&p.extra, &["skip-cert-verify", "insecure"])
+                {
+                    params.push("skip-cert-verify=true".into());
+                }
                 lines.push(format!(
-                    "{} = hysteria2, {}, {}, password={}, sni={}",
-                    p.name, p.server, p.port, pass, sni
+                    "{} = hysteria2, {}, {}, {}",
+                    p.name,
+                    p.server,
+                    p.port,
+                    params.join(", ")
                 ));
             }
             _ => {}
@@ -1814,11 +2148,24 @@ pub fn convert_to_loon_conf(proxies: &[ProxyNode]) -> String {
                     .as_deref()
                     .or(p.password.as_deref())
                     .unwrap_or_default();
-                let sni = p.servername.as_deref().unwrap_or(&p.server);
-                lines.push(format!(
+                let sni = p
+                    .servername
+                    .as_deref()
+                    .or(p.sni.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&p.server);
+                let mut parts = vec![format!(
                     "{} = Hysteria2,{},{},password=\"{}\",sni={}",
                     p.name, p.server, p.port, pass, sni
-                ));
+                )];
+                if p.skip_cert_verify.unwrap_or(false)
+                    || p.insecure.unwrap_or(false)
+                    || extra_bool_true(&p.extra, &["skip-cert-verify", "insecure"])
+                {
+                    parts.push("skip-cert-verify=true".into());
+                }
+                lines.push(parts.join(","));
             }
             _ => {}
         }
@@ -1926,7 +2273,13 @@ pub fn convert_to_quanx_conf(proxies: &[ProxyNode]) -> String {
                     .as_deref()
                     .or(p.password.as_deref())
                     .unwrap_or_default();
-                let sni = p.servername.as_deref().unwrap_or(&p.server);
+                let sni = p
+                    .servername
+                    .as_deref()
+                    .or(p.sni.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&p.server);
                 lines.push(format!(
                     "hysteria2={}:{}, password={}, tls-host={}, tag={}",
                     p.server, p.port, pass, sni, p.name
@@ -2066,13 +2419,81 @@ pub fn convert_to_singbox_json_with(
             }
             "hysteria2" | "hy2" => {
                 map.insert("type".into(), serde_json::Value::String("hysteria2".into()));
-                if let Some(pass) = &p.password {
-                    map.insert("password".into(), serde_json::Value::String(pass.clone()));
+                if let Some(pass) = p
+                    .auth
+                    .as_deref()
+                    .or(p.password.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    map.insert(
+                        "password".into(),
+                        serde_json::Value::String(pass.to_string()),
+                    );
+                }
+                let (obfs, obfs_pw) = extract_hysteria2_obfs(&p.extra);
+                if let Some(obfs_type) = obfs {
+                    let mut obfs_map = serde_json::Map::new();
+                    obfs_map.insert("type".into(), serde_json::Value::String(obfs_type));
+                    if let Some(pw) = obfs_pw {
+                        obfs_map.insert("password".into(), serde_json::Value::String(pw));
+                    }
+                    map.insert("obfs".into(), serde_json::Value::Object(obfs_map));
+                }
+                if let Some(ports) = extract_hysteria2_ports(&p.extra) {
+                    let server_ports: Vec<serde_json::Value> = ports
+                        .split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(|seg| {
+                            let range = if seg.contains('-') {
+                                seg.replace('-', ":")
+                            } else {
+                                format!("{seg}:{seg}")
+                            };
+                            serde_json::Value::String(range)
+                        })
+                        .collect();
+                    if !server_ports.is_empty() {
+                        map.insert(
+                            "server_ports".into(),
+                            serde_json::Value::Array(server_ports),
+                        );
+                    }
+                }
+                if let Some(secs) = extract_hysteria2_hop_interval(&p.extra) {
+                    map.insert(
+                        "hop_interval".into(),
+                        serde_json::Value::String(format!("{secs}s")),
+                    );
                 }
                 let mut tls_map = serde_json::Map::new();
                 tls_map.insert("enabled".into(), serde_json::Value::Bool(true));
-                if let Some(sni) = &p.servername {
-                    tls_map.insert("server_name".into(), serde_json::Value::String(sni.clone()));
+                if let Some(sni) = p
+                    .servername
+                    .as_deref()
+                    .or(p.sni.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    tls_map.insert(
+                        "server_name".into(),
+                        serde_json::Value::String(sni.to_string()),
+                    );
+                }
+                if p.skip_cert_verify.unwrap_or(false)
+                    || p.insecure.unwrap_or(false)
+                    || extra_bool_true(&p.extra, &["skip-cert-verify", "insecure"])
+                {
+                    tls_map.insert("insecure".into(), serde_json::Value::Bool(true));
+                }
+                let alpn = extract_hysteria2_alpn(p);
+                if !alpn.is_empty() {
+                    tls_map.insert(
+                        "alpn".into(),
+                        serde_json::Value::Array(
+                            alpn.into_iter().map(serde_json::Value::String).collect(),
+                        ),
+                    );
                 }
                 map.insert("tls".into(), serde_json::Value::Object(tls_map));
             }
@@ -3238,5 +3659,158 @@ rules:
         )
         .unwrap();
         assert_eq!(decoded, raw);
+    }
+
+    #[test]
+    fn hysteria2_clash_to_base64_roundtrip_and_shadowrocket_fields() {
+        let fp_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let clash_yaml = format!(
+            r#"
+proxies:
+  - name: JP-HY2-Full
+    type: hy2
+    server: jp.example.com
+    port: 443
+    ports: "20000-50000"
+    hop-interval: 30
+    password: "user:pass#1"
+    sni: cdn.example.com
+    skip-cert-verify: true
+    up: "50 Mbps"
+    down: "200 Mbps"
+    alpn: [h3]
+    fingerprint: "{fp_hex}"
+    obfs: salamander
+    obfs-password: "my-obfs"
+  - name: Domain-No-SNI
+    type: hysteria2
+    server: edge.example.com
+    port: 8443
+    password: "Hy2Best2024@"
+    obfs: none
+  - name: IPv6-No-SNI
+    type: hysteria2
+    server: "2001:db8::1"
+    port: 443
+    password: "secret"
+    udp: false
+"#
+        );
+        let parsed = crate::engine::fetcher::parse_subscription_content(&clash_yaml, "");
+        assert_eq!(parsed.nodes.len(), 3);
+
+        // 1. Clash sanitizer strips fingerprint/tls/pinSHA256/hpkp and normalizes type: hy2 -> hysteria2
+        let sanitized = crate::engine::aggregator::sanitize_proxy_node_for_clash(&parsed.nodes[0]);
+        assert_eq!(sanitized["type"], "hysteria2");
+        assert!(sanitized.get("fingerprint").is_none());
+        assert!(sanitized.get("tls").is_none());
+
+        // 2. Base64 URI preserves every Shadowrocket-relevant Hysteria2 field
+        let b64 = convert_to_base64(&parsed.nodes);
+        let decoded = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .unwrap(),
+        )
+        .unwrap();
+        let lines: Vec<&str> = decoded.lines().collect();
+        assert_eq!(lines.len(), 3);
+
+        let full_uri = lines[0];
+        assert!(full_uri.starts_with("hysteria2://user%3Apass%231@jp.example.com:443?"));
+        assert!(full_uri.contains("sni=cdn.example.com"));
+        assert!(full_uri.contains("peer=cdn.example.com"));
+        assert!(full_uri.contains("insecure=1"));
+        assert!(full_uri.contains("obfs=salamander"));
+        assert!(full_uri.contains("obfs-password=my%2Dobfs"));
+        assert!(full_uri.contains("mport=20000-50000"));
+        assert!(full_uri.contains("hop-interval=30"));
+        assert!(full_uri.contains("keepalive=30"));
+        assert!(full_uri.contains("alpn=h3"));
+        assert!(full_uri.contains("upmbps=50"));
+        assert!(full_uri.contains("downmbps=200"));
+        assert!(full_uri.contains(&format!("pinSHA256={fp_hex}")));
+        assert!(full_uri.contains(&format!("hpkp={fp_hex}")));
+        assert!(full_uri.contains("udp=1"));
+
+        // Round-trip back through protocol parser
+        let reparsed = crate::engine::protocol_parser::parse_node_link(full_uri, "").unwrap();
+        assert_eq!(reparsed.auth.as_deref(), Some("user:pass#1"));
+        assert_eq!(reparsed.sni.as_deref(), Some("cdn.example.com"));
+        assert_eq!(
+            reparsed.extra.get("ports").and_then(|v| v.as_str()),
+            Some("20000-50000")
+        );
+        assert_eq!(
+            reparsed.extra.get("hop-interval").and_then(|v| v.as_u64()),
+            Some(30)
+        );
+        assert_eq!(
+            reparsed.extra.get("pinSHA256").and_then(|v| v.as_str()),
+            Some(fp_hex)
+        );
+
+        // Domain fallback SNI + special char password encoding + obfs=none ignored
+        let domain_uri = lines[1];
+        assert!(domain_uri.starts_with("hysteria2://Hy2Best2024%40@edge.example.com:8443?"));
+        assert!(domain_uri.contains("sni=edge.example.com"));
+        assert!(domain_uri.contains("peer=edge.example.com"));
+        assert!(!domain_uri.contains("obfs="));
+        assert!(domain_uri.contains("udp=1"));
+
+        // IPv6 host bracketed, no IP SNI fallback, udp=false omits udp=1
+        let v6_uri = lines[2];
+        assert!(v6_uri.starts_with("hysteria2://secret@[2001:db8::1]:443"));
+        assert!(!v6_uri.contains("sni="));
+        assert!(!v6_uri.contains("peer="));
+        assert!(!v6_uri.contains("udp=1"));
+        assert!(!v6_uri.contains('?'));
+
+        // Browser uTLS fingerprint is NOT exported as pinSHA256/hpkp
+        let mut chrome_node = parsed.nodes[1].clone();
+        chrome_node
+            .extra
+            .insert("fingerprint".into(), serde_json::json!("chrome"));
+        let chrome_uri = proxy_to_uri(&chrome_node).unwrap();
+        assert!(!chrome_uri.contains("pinSHA256="));
+        assert!(!chrome_uri.contains("hpkp="));
+    }
+
+    #[test]
+    fn shadowrocket_yaml_normalizes_hy2_and_migrates_legacy_keys() {
+        let yaml = r#"
+proxies:
+  - name: JP-HY2
+    type: hy2
+    server: jp.example.com
+    port: 443
+    mport: "20000-50000"
+    auth: "secret"
+    insecure: true
+    tls: true
+    pinSHA256: "abcdef"
+    hpkp: "abcdef"
+    client-fingerprint: chrome
+proxy-groups:
+  - name: 🚀 节点选择
+    type: select
+    proxies: [JP-HY2, DIRECT]
+rules:
+  - MATCH,🚀 节点选择
+"#;
+        let out = convert_to_shadowrocket_config(yaml).unwrap();
+        let cfg: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let p = &cfg["proxies"][0];
+        assert_eq!(p["type"], "hysteria2");
+        assert_eq!(p["ports"], "20000-50000");
+        assert_eq!(p["password"], "secret");
+        assert_eq!(p["skip-cert-verify"], true);
+        assert!(p.get("mport").is_none());
+        assert!(p.get("auth").is_none());
+        assert!(p.get("insecure").is_none());
+        assert!(p.get("tls").is_none());
+        assert!(p.get("pinSHA256").is_none());
+        assert!(p.get("hpkp").is_none());
+        assert!(p.get("client-fingerprint").is_none());
     }
 }

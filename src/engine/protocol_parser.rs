@@ -398,12 +398,101 @@ fn parse_shadowsocks(link: &str, prefix: &str) -> Option<ProxyNode> {
     })
 }
 
+fn split_hysteria2_authority_ports(clean: &str) -> (String, Option<String>) {
+    let split_idx = clean.find(['/', '?', '#']).unwrap_or(clean.len());
+    let (authority, rest) = clean.split_at(split_idx);
+    let (userinfo_prefix, host_port) = match authority.rfind('@') {
+        Some(idx) => (&authority[..=idx], &authority[idx + 1..]),
+        None => ("", authority),
+    };
+
+    let (host, port_spec) = if host_port.starts_with('[') {
+        let Some(end_bracket) = host_port.find(']') else {
+            return (clean.to_string(), None);
+        };
+        let after_bracket = &host_port[end_bracket + 1..];
+        let Some(spec) = after_bracket.strip_prefix(':') else {
+            return (clean.to_string(), None);
+        };
+        (&host_port[..=end_bracket], spec)
+    } else {
+        let Some((host, spec)) = host_port.rsplit_once(':') else {
+            return (clean.to_string(), None);
+        };
+        (host, spec)
+    };
+
+    if !port_spec.contains([',', ';', '-']) {
+        return (clean.to_string(), None);
+    }
+
+    let mut primary_port = None;
+    let mut normalized_segments = Vec::new();
+    for segment in port_spec.split([',', ';']) {
+        let seg = segment.trim();
+        if seg.is_empty() {
+            return (clean.to_string(), None);
+        }
+        if let Some((start_str, end_str)) = seg.split_once('-') {
+            let Ok(start) = start_str.trim().parse::<u16>() else {
+                return (clean.to_string(), None);
+            };
+            let Ok(end) = end_str.trim().parse::<u16>() else {
+                return (clean.to_string(), None);
+            };
+            if start == 0 || end == 0 {
+                return (clean.to_string(), None);
+            }
+            if primary_port.is_none() {
+                primary_port = Some(start);
+            }
+            normalized_segments.push(format!("{start}-{end}"));
+        } else {
+            let Ok(port) = seg.parse::<u16>() else {
+                return (clean.to_string(), None);
+            };
+            if port == 0 {
+                return (clean.to_string(), None);
+            }
+            if primary_port.is_none() {
+                primary_port = Some(port);
+            }
+            normalized_segments.push(port.to_string());
+        }
+    }
+
+    let Some(first_port) = primary_port else {
+        return (clean.to_string(), None);
+    };
+    (
+        format!("{userinfo_prefix}{host}:{first_port}{rest}"),
+        Some(normalized_segments.join(",")),
+    )
+}
+
 fn parse_hysteria2(link: &str, prefix: &str) -> Option<ProxyNode> {
     let clean = link
         .strip_prefix("hysteria2://")
         .or_else(|| link.strip_prefix("hy2://"))?;
-    let url = Url::parse(&format!("hysteria2://{clean}")).ok()?;
-    let auth = url.username().to_string();
+    let (normalized_clean, authority_hop_ports) = split_hysteria2_authority_ports(clean);
+    let url = Url::parse(&format!("hysteria2://{normalized_clean}")).ok()?;
+    let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
+
+    let decoded_user = percent_decode_str(url.username()).decode_utf8_lossy();
+    let auth = if let Some(pw) = url.password() {
+        let decoded_pw = percent_decode_str(pw).decode_utf8_lossy();
+        format!("{decoded_user}:{decoded_pw}")
+    } else {
+        decoded_user.into_owned()
+    };
+    let auth = if auth.is_empty() {
+        query
+            .get("auth")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    } else {
+        auth
+    };
     let server = url.host_str()?.to_string();
     let port = url.port().unwrap_or(443);
     let tag = url
@@ -412,23 +501,115 @@ fn parse_hysteria2(link: &str, prefix: &str) -> Option<ProxyNode> {
         .unwrap_or_default();
     let name = build_name(&tag, prefix);
 
-    let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
-    let sni = query.get("sni").cloned();
-    let insecure = query.get("insecure").map(|v| v == "1");
+    let sni = query
+        .get("sni")
+        .or_else(|| query.get("peer"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let insecure = query
+        .get("insecure")
+        .or_else(|| query.get("allowInsecure"))
+        .or_else(|| query.get("allow_insecure"))
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"));
 
     let mut extra = HashMap::new();
-    if let Some(obfs) = query.get("obfs").filter(|s| !s.trim().is_empty()) {
-        extra.insert("obfs".into(), serde_json::Value::String(obfs.clone()));
+    let explicit_obfs_none = query
+        .get("obfs")
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("none"));
+    if let Some(obfs) = query
+        .get("obfs")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+    {
+        extra.insert("obfs".into(), serde_json::Value::String(obfs.to_string()));
     }
     if let Some(obfs_pw) = query
         .get("obfs-password")
         .or_else(|| query.get("obfs_password"))
-        .filter(|s| !s.trim().is_empty())
+        .or_else(|| query.get("obfsParam"))
+        .or_else(|| query.get("obfs-param"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
     {
         extra.insert(
             "obfs-password".into(),
-            serde_json::Value::String(obfs_pw.clone()),
+            serde_json::Value::String(obfs_pw.to_string()),
         );
+        if !extra.contains_key("obfs") && !explicit_obfs_none {
+            extra.insert(
+                "obfs".into(),
+                serde_json::Value::String("salamander".into()),
+            );
+        }
+    }
+
+    if let Some(ports) = query
+        .get("mport")
+        .or_else(|| query.get("ports"))
+        .map(|s| {
+            s.replace(';', ",")
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .or(authority_hop_ports)
+    {
+        extra.insert("ports".into(), serde_json::Value::String(ports));
+    }
+
+    if let Some(secs) = query
+        .get("hop-interval")
+        .or_else(|| query.get("hop_interval"))
+        .or_else(|| query.get("keepalive"))
+        .and_then(|s| {
+            let trimmed = s.trim();
+            trimmed
+                .strip_suffix(['s', 'S'])
+                .unwrap_or(trimmed)
+                .parse::<u64>()
+                .ok()
+        })
+        .filter(|&n| n > 0)
+    {
+        extra.insert("hop-interval".into(), serde_json::json!(secs));
+    }
+
+    if let Some(pin) = query
+        .get("pinSHA256")
+        .or_else(|| query.get("pin-sha256"))
+        .or_else(|| query.get("hpkp"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        extra.insert(
+            "pinSHA256".into(),
+            serde_json::Value::String(pin.to_string()),
+        );
+    }
+
+    if let Some(up) = query
+        .get("upmbps")
+        .or_else(|| query.get("up"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        extra.insert("up".into(), serde_json::Value::String(up.to_string()));
+    }
+    if let Some(down) = query
+        .get("downmbps")
+        .or_else(|| query.get("down"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        extra.insert("down".into(), serde_json::Value::String(down.to_string()));
+    }
+    if query
+        .get("fastopen")
+        .or_else(|| query.get("tfo"))
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    {
+        extra.insert("fast-open".into(), serde_json::Value::Bool(true));
     }
 
     Some(ProxyNode {
@@ -443,7 +624,13 @@ fn parse_hysteria2(link: &str, prefix: &str) -> Option<ProxyNode> {
         sni,
         alpn: query
             .get("alpn")
-            .map(|a| a.split(',').map(|s| s.trim().to_string()).collect()),
+            .map(|a| {
+                a.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty()),
         skip_cert_verify: insecure,
         auth: Some(auth),
         insecure,
@@ -558,6 +745,29 @@ pub fn parse_singbox_outbounds(val: &serde_json::Value, prefix: &str) -> Vec<Pro
             if let Some(insecure) = tls.get("insecure").and_then(|v| v.as_bool()) {
                 node.skip_cert_verify = Some(insecure);
             }
+            if let Some(alpn_val) = tls.get("alpn") {
+                let list: Vec<String> = if let Some(arr) = alpn_val.as_array() {
+                    arr.iter()
+                        .filter_map(|v| {
+                            v.as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                        })
+                        .collect()
+                } else if let Some(s) = alpn_val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    s.split(',')
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if !list.is_empty() {
+                    node.alpn = Some(list);
+                }
+            }
             if let Some(reality) = tls.get("reality").and_then(|v| v.as_object()) {
                 let mut ropts = serde_json::Map::new();
                 if let Some(pbk) = reality.get("public_key").and_then(|v| v.as_str()) {
@@ -573,6 +783,103 @@ pub fn parse_singbox_outbounds(val: &serde_json::Value, prefix: &str) -> Vec<Pro
                     );
                 }
                 node.reality_opts = Some(serde_json::Value::Object(ropts));
+            }
+        }
+
+        if ob_type == "hysteria2" {
+            if let Some(obfs) = ob.get("obfs").and_then(|v| v.as_object()) {
+                let obfs_type = obfs
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let is_none = obfs_type.is_some_and(|s| s.eq_ignore_ascii_case("none"));
+                if !is_none {
+                    if let Some(t) = obfs_type {
+                        node.extra
+                            .insert("obfs".into(), serde_json::Value::String(t.to_string()));
+                    }
+                    if let Some(pw) = obfs
+                        .get("password")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        node.extra.insert(
+                            "obfs-password".into(),
+                            serde_json::Value::String(pw.to_string()),
+                        );
+                    }
+                }
+            }
+            if let Some(sp) = ob.get("server_ports") {
+                let parts: Vec<String> = if let Some(arr) = sp.as_array() {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .map(|s| s.trim().replace(':', "-"))
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                } else if let Some(s) = sp.as_str() {
+                    s.split(',')
+                        .map(|item| item.trim().replace(':', "-"))
+                        .filter(|item| !item.is_empty())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if !parts.is_empty() {
+                    node.extra
+                        .insert("ports".into(), serde_json::Value::String(parts.join(",")));
+                }
+            }
+            if let Some(hop_val) = ob.get("hop_interval") {
+                let secs = hop_val
+                    .as_u64()
+                    .or_else(|| {
+                        hop_val.as_str().and_then(|s| {
+                            let trimmed = s.trim();
+                            trimmed
+                                .strip_suffix(['s', 'S'])
+                                .unwrap_or(trimmed)
+                                .parse::<u64>()
+                                .ok()
+                        })
+                    })
+                    .filter(|&n| n > 0);
+                if let Some(n) = secs {
+                    node.extra
+                        .insert("hop-interval".into(), serde_json::json!(n));
+                }
+            }
+            if let Some(up) = ob.get("up_mbps") {
+                let val = up
+                    .as_u64()
+                    .filter(|&n| n > 0)
+                    .map(|n| serde_json::json!(n))
+                    .or_else(|| {
+                        up.as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| serde_json::Value::String(s.to_string()))
+                    });
+                if let Some(v) = val {
+                    node.extra.insert("up".into(), v);
+                }
+            }
+            if let Some(down) = ob.get("down_mbps") {
+                let val = down
+                    .as_u64()
+                    .filter(|&n| n > 0)
+                    .map(|n| serde_json::json!(n))
+                    .or_else(|| {
+                        down.as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| serde_json::Value::String(s.to_string()))
+                    });
+                if let Some(v) = val {
+                    node.extra.insert("down".into(), v);
+                }
             }
         }
 
@@ -728,5 +1035,130 @@ mod tests {
             node.extra.get("obfs-password").and_then(|v| v.as_str()),
             Some("my-obfs")
         );
+    }
+
+    #[test]
+    fn parse_hysteria2_userpass_shadowrocket_and_multiport_authority() {
+        // user:pass and percent-encoded characters
+        let userpass = parse_node_link(
+            "hysteria2://alice%40home:p%3Ass%231@us.example.com:8443?peer=sni.example.com&obfs=none&mport=20000-50000&keepalive=30&hpkp=AABBCC&upmbps=50&downmbps=200&fastopen=1&alpn=h3#US-SR",
+            "",
+        )
+        .unwrap();
+        assert_eq!(userpass.auth.as_deref(), Some("alice@home:p:ss#1"));
+        assert_eq!(userpass.password.as_deref(), Some("alice@home:p:ss#1"));
+        assert_eq!(userpass.sni.as_deref(), Some("sni.example.com"));
+        assert_eq!(userpass.servername.as_deref(), Some("sni.example.com"));
+        assert!(!userpass.extra.contains_key("obfs"));
+        assert_eq!(
+            userpass.extra.get("ports").and_then(|v| v.as_str()),
+            Some("20000-50000")
+        );
+        assert_eq!(
+            userpass.extra.get("hop-interval").and_then(|v| v.as_u64()),
+            Some(30)
+        );
+        assert_eq!(
+            userpass.extra.get("pinSHA256").and_then(|v| v.as_str()),
+            Some("AABBCC")
+        );
+        assert_eq!(
+            userpass.extra.get("up").and_then(|v| v.as_str()),
+            Some("50")
+        );
+        assert_eq!(
+            userpass.extra.get("down").and_then(|v| v.as_str()),
+            Some("200")
+        );
+        assert_eq!(
+            userpass.extra.get("fast-open").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        assert_eq!(userpass.alpn, Some(vec!["h3".to_string()]));
+
+        // Official multi-port authority + insecure=true
+        let hop = parse_node_link(
+            "hy2://secret@jp.example.com:443,20000-50000/?sni=jp.example.com&insecure=true#JP-Hop",
+            "",
+        )
+        .unwrap();
+        assert_eq!(hop.port, 443);
+        assert_eq!(
+            hop.extra.get("ports").and_then(|v| v.as_str()),
+            Some("443,20000-50000")
+        );
+        assert_eq!(hop.insecure, Some(true));
+        assert_eq!(hop.skip_cert_verify, Some(true));
+
+        // IPv6 multi-port authority
+        let v6 = parse_node_link("hy2://pw@[2001:db8::1]:443;5000-6000#V6", "").unwrap();
+        assert_eq!(v6.server, "[2001:db8::1]");
+        assert_eq!(v6.port, 443);
+        assert_eq!(
+            v6.extra.get("ports").and_then(|v| v.as_str()),
+            Some("443,5000-6000")
+        );
+
+        // Invalid multi-port authority is rejected
+        assert!(parse_node_link("hy2://pw@jp.example.com:443,abc#Bad", "").is_none());
+
+        // Plain user:pass auth without percent-encoding colon
+        let plain_userpass = parse_node_link("hy2://user:pass@jp.example.com:443#UP", "").unwrap();
+        assert_eq!(plain_userpass.auth.as_deref(), Some("user:pass"));
+    }
+
+    #[test]
+    fn parse_singbox_hysteria2_outbound_preserves_extra_fields() {
+        let sb_json = serde_json::json!({
+            "outbounds": [
+                {
+                    "type": "hysteria2",
+                    "tag": "SG-HY2",
+                    "server": "sg.example.com",
+                    "server_port": 443,
+                    "server_ports": ["20000:50000"],
+                    "hop_interval": "30s",
+                    "up_mbps": 50,
+                    "down_mbps": 200,
+                    "password": "secret",
+                    "obfs": {
+                        "type": "salamander",
+                        "password": "obfs-pw"
+                    },
+                    "tls": {
+                        "enabled": true,
+                        "server_name": "sg.example.com",
+                        "insecure": true,
+                        "alpn": ["h3"]
+                    }
+                }
+            ]
+        });
+
+        let nodes = parse_singbox_outbounds(&sb_json, "");
+        assert_eq!(nodes.len(), 1);
+        let n = &nodes[0];
+        assert_eq!(n.node_type, "hysteria2");
+        assert_eq!(n.sni.as_deref(), Some("sg.example.com"));
+        assert_eq!(n.skip_cert_verify, Some(true));
+        assert_eq!(n.alpn, Some(vec!["h3".to_string()]));
+        assert_eq!(
+            n.extra.get("obfs").and_then(|v| v.as_str()),
+            Some("salamander")
+        );
+        assert_eq!(
+            n.extra.get("obfs-password").and_then(|v| v.as_str()),
+            Some("obfs-pw")
+        );
+        assert_eq!(
+            n.extra.get("ports").and_then(|v| v.as_str()),
+            Some("20000-50000")
+        );
+        assert_eq!(
+            n.extra.get("hop-interval").and_then(|v| v.as_u64()),
+            Some(30)
+        );
+        assert_eq!(n.extra.get("up").and_then(|v| v.as_u64()), Some(50));
+        assert_eq!(n.extra.get("down").and_then(|v| v.as_u64()), Some(200));
     }
 }

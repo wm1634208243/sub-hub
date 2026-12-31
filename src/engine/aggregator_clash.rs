@@ -85,9 +85,30 @@ pub fn sanitize_proxy_node_for_clash(node: &ProxyNode) -> serde_json::Value {
                 .unwrap_or("")
                 .to_lowercase();
             if node_type == "hysteria2" || node_type == "hy2" {
+                obj.insert("type".into(), serde_json::Value::String("hysteria2".into()));
+                if let Some(mport) = obj.remove("mport") {
+                    let non_empty =
+                        mport.as_str().is_some_and(|s| !s.trim().is_empty()) || mport.is_number();
+                    if non_empty && !obj.contains_key("ports") {
+                        obj.insert("ports".into(), mport);
+                    }
+                }
+                if let Some(auth) = obj.remove("auth") {
+                    let non_empty = auth.as_str().is_some_and(|s| !s.trim().is_empty());
+                    if non_empty && !obj.contains_key("password") {
+                        obj.insert("password".into(), auth);
+                    }
+                }
+                if let Some(insecure) = obj.remove("insecure") {
+                    if !obj.contains_key("skip-cert-verify") {
+                        obj.insert("skip-cert-verify".into(), insecure);
+                    }
+                }
+                obj.remove("tls");
                 obj.remove("fingerprint");
                 obj.remove("client-fingerprint");
-                obj.remove("mport");
+                obj.remove("pinSHA256");
+                obj.remove("hpkp");
             }
 
             // 8. Remove duplicate client-fingerprint if fingerprint is same
